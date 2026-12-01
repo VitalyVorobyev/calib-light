@@ -1,0 +1,24 @@
+[package]
+name = "calib-light-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Local Axum HTTP/JSON server for CalibLight"
+
+[dependencies]
+axum = { workspace = true }
+base64 = { workspace = true }
+calib-light-core = { workspace = true }
+calib-light-eval = { workspace = true }
+clap = { workspace = true }
+image = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tower-http = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }

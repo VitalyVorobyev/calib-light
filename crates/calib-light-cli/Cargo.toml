@@ -1,0 +1,20 @@
+[package]
+name = "calib-light-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Headless CLI for CalibLight simulation, sweeps, comparison, and rig import"
+
+[[bin]]
+name = "calib-light"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+calib-light-core = { workspace = true }
+calib-light-eval = { workspace = true }
+clap = { workspace = true }
+image = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

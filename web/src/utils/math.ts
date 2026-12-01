@@ -1,6 +1,8 @@
 import * as THREE from "three";
+import { colormapRgb } from "@vitavision/charts";
 import type { Quaternion, RotationView, Vec3 } from "@vitavision/ui";
 import type { ValuePlane } from "@vitavision/stage2d";
+import type { IrradianceGrid } from "../types/api";
 
 /**
  * RotationView converting between wire quaternions `[qx, qy, qz, qw]` and intrinsic XYZ Euler radians,
@@ -46,4 +48,31 @@ export function makeValuePlane(width: number, height: number, data: readonly num
     channels: 1,
     values: Float32Array.from(data),
   };
+}
+
+/** Rasterize an `IrradianceGrid` onto an offscreen canvas using a shared `[minV, maxV]` inferno scale. */
+export function rasterizeIrradianceToDataUrl(
+  grid: IrradianceGrid,
+  minV: number,
+  maxV: number,
+): string {
+  const canvas = document.createElement("canvas");
+  canvas.width = grid.nx;
+  canvas.height = grid.ny;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+  const img = ctx.createImageData(grid.nx, grid.ny);
+  const span = Math.max(maxV - minV, 1e-6);
+  for (let i = 0; i < grid.nx * grid.ny; i++) {
+    const val = grid.values_w_m2[i] ?? 0;
+    const t = Math.min(1, Math.max(0, (val - minV) / span));
+    const [r, g, b] = colormapRgb("inferno", t);
+    const p = i * 4;
+    img.data[p] = r;
+    img.data[p + 1] = g;
+    img.data[p + 2] = b;
+    img.data[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas.toDataURL("image/png");
 }

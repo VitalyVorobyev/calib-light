@@ -182,11 +182,11 @@ export function CameraSynthPanel() {
             </Badge>
             <ReadoutStrip
               items={[
-                { label: "RMS", value: Number.isFinite(rep.rms_error_px) ? `${rep.rms_error_px.toFixed(3)} px` : "—" },
-                { label: "p95", value: Number.isFinite(rep.p95_error_px) ? `${rep.p95_error_px.toFixed(3)} px` : "—" },
+                { label: "RMS", value: rep.rms_error_px !== null && Number.isFinite(rep.rms_error_px) ? `${rep.rms_error_px.toFixed(3)} px` : "—" },
+                { label: "p95", value: rep.p95_error_px !== null && Number.isFinite(rep.p95_error_px) ? `${rep.p95_error_px.toFixed(3)} px` : "—" },
                 {
                   label: "Bias",
-                  value: Number.isFinite(rep.rms_error_px)
+                  value: rep.rms_error_px !== null && Number.isFinite(rep.rms_error_px)
                     ? `(${rep.mean_bias_px[0].toFixed(2)}, ${rep.mean_bias_px[1].toFixed(2)}) px`
                     : "—",
                 },

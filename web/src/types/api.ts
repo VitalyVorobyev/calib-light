@@ -340,9 +340,9 @@ export interface DetectorEvalReport {
   matched_count: number;
   detection_rate: number;
   mean_bias_px: [number, number];
-  rms_error_px: number;
-  p95_error_px: number;
-  max_error_px: number;
+  rms_error_px: number | null;
+  p95_error_px: number | null;
+  max_error_px: number | null;
   matches: FeatureMatchError[];
   unmatched_detections: [number, number][];
   rings: DetectedRingOverlay[];

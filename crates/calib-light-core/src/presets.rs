@@ -333,7 +333,7 @@ pub fn scheimpflug_hex_rig() -> SceneConfig {
                 SpectralCurve::from_points(vec![[395.0, 0.85], [405.0, 0.88], [450.0, 0.90]]),
                 Some("405 nm AR-coated S-mount lens estimate".into()),
             );
-            cam.exposure_ms = 0.6;
+            cam.exposure_ms = 0.5;
             cam.cam_se3_rig = world_cam.inverse();
             cam
         })
@@ -342,11 +342,11 @@ pub fn scheimpflug_hex_rig() -> SceneConfig {
     let sources = generate_layout(&LayoutGeneratorParams {
         kind: LayoutKind::FourQuadrant,
         count: 12,
-        radius_or_spacing_m: 0.075,
+        radius_or_spacing_m: 0.095,
         bar_length_m: 0.10,
         z_m: 0.01,
         aim_point_m: [0.0, 0.0, focus_z],
-        total_optical_power_w: 3.6,
+        total_optical_power_w: 1.8,
         wavelength_nm: 405.0,
         fwhm_deg: 45.0,
         mount: MountFrame::Rig,

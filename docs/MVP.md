@@ -6,8 +6,8 @@ Implement a small end-to-end application before investing in advanced optics or 
 
 1. Interactive 3D view of the sensor, planar target, and multiple configurable LEDs. Edit target pose, source placement, orientation, beam width, and optical power. Include representative ring and bar layouts.
 2. Fast direct-illumination calculation and target-plane irradiance heatmap. Display absolute values where inputs are calibrated and clearly label assumed or normalized values otherwise.
-3. Simple reflected-light and camera model, with configurable black/white reflectance, glare, wavelength-dependent parameters, and exposure. Generate a predicted grayscale image of a calibration pattern using a documented simplified camera model.
-4. Evaluate the same lighting configuration over a configurable set of target poses. Compare irradiance uniformity, usable signal, contrast, glare/saturation, and worst-case performance. Save and reload configurations and export numerical results.
+3. Simple reflected-light and camera model, with configurable black/white reflectance, glare, wavelength-dependent parameters, and exposure. Generate a predicted linear grayscale camera image of a calibration pattern using a documented simplified camera model. Keep the physical signal distinct from the display tone mapping.
+4. Evaluate the same lighting configuration over a configurable set of target poses. Compare irradiance uniformity, usable signal, contrast, glare/saturation, and worst-case performance. Allow a fixed optical power budget when comparing layouts. Save and reload configurations and export numerical results.
 
 Keep the UI responsive while editing parameters. A simple working implementation is more valuable than a complete but unfinished optical framework.
 
@@ -29,6 +29,8 @@ Keep the UI responsive while editing parameters. A simple working implementation
 - Add secondary optics, occlusion, multiple reflections, or a more complete ray-tracing backend if justified by measured discrepancies or design needs.
 
 The final project's success is a validated lighting design that achieves reliable calibration images across the working pose range, with low ambient-light sensitivity and short exposure. Numerical performance targets must be established from actual hardware measurements and calibration requirements; no unverified subpixel-accuracy or exposure guarantee is implied by the MVP.
+
+The hypotheses and experiments in [RESEARCH.md](RESEARCH.md) guide these extensions; do not make all of them prerequisites for the first usable version.
 
 ## Implementation guidance
 

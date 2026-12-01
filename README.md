@@ -23,3 +23,36 @@ The ultimate objective is accurate and repeatable calibration feature localizati
 - Do not build a general-purpose ray tracer, distributed platform, plugin system, or elaborate framework upfront.
 
 Read [PROBLEM.md](docs/PROBLEM.md) for the physical scope and [MVP.md](docs/MVP.md) for priorities and acceptance criteria. Read [RESEARCH.md](docs/RESEARCH.md) for promising physical models, experiments, and design hypotheses worth preserving beyond the MVP. See [SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md), [ROADMAP.md](docs/ROADMAP.md), and [ADRs](docs/adrs/) for the architecture and implementation plan.
+
+## Quickstart
+
+### 1. Run all Rust tests and lints
+```bash
+cargo test --workspace
+```
+
+### 2. Development mode (backend + hot-reload web studio)
+Start the local Rust simulation server:
+```bash
+cargo run -p calib-light-server
+```
+In another terminal, start the frontend studio (built with `@vitavision/*` / `lab-ui`):
+```bash
+cd web && bun install && bun run dev
+```
+Open `http://127.0.0.1:5173`.
+
+### 3. Single-server production mode
+```bash
+cd web && bun install && bun run build && cd ..
+cargo run --release -p calib-light-server -- --static-dir web/dist
+```
+Open `http://127.0.0.1:3030`.
+
+### 4. Headless CLI
+```bash
+cargo run -p calib-light-cli -- presets
+cargo run -p calib-light-cli -- dump-preset upward_eink_mono -o /tmp/scene.json
+cargo run -p calib-light-cli -- render /tmp/scene.json --out-png /tmp/frame.png --eval-detector
+cargo run -p calib-light-cli -- sweep /tmp/scene.json --out-csv /tmp/sweep.csv
+```

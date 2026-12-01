@@ -1,16 +1,18 @@
 import { useEffect } from "react";
-import { Tabs, ThemeToggle, Toaster, TooltipProvider, initTheme } from "@vitavision/ui";
+import { Tabs, Toaster, TooltipProvider, initTheme } from "@vitavision/ui";
 import { AppShell, NavRail, NavRailItem, StatusBar } from "@vitavision/workbench";
-import { Activity, Camera, GitCompare, Sun } from "lucide-react";
+import { Activity, GitCompare, Sun } from "lucide-react";
 import { CameraSynthPanel } from "./components/CameraSynthPanel";
+import { ComparePanel } from "./components/ComparePanel";
 import { IrradiancePanel } from "./components/IrradiancePanel";
 import { SceneControls } from "./components/SceneControls";
+import { SweepPanel } from "./components/SweepPanel";
+import { Toolbar } from "./components/Toolbar";
 import { Viewport3D } from "./components/Viewport3D";
 import { useCalibLightStore, type WorkspaceTab } from "./store/useCalibLightStore";
 
 export function App() {
   const init = useCalibLightStore((s) => s.init);
-  const scene = useCalibLightStore((s) => s.scene);
   const irrData = useCalibLightStore((s) => s.irradianceData);
   const renderData = useCalibLightStore((s) => s.renderData);
   const workspaceTab = useCalibLightStore((s) => s.workspaceTab);
@@ -45,12 +47,10 @@ export function App() {
   const mainSurface =
     workspaceTab === "studio" ? (
       <Viewport3D />
+    ) : workspaceTab === "sweep" ? (
+      <SweepPanel />
     ) : (
-      <div className="grid h-full place-items-center bg-ground p-6 text-center text-sm text-fg-muted">
-        {workspaceTab === "sweep"
-          ? "Pose Sweep dashboard arrives in PR 7."
-          : "A/B Design Comparison workspace arrives in PR 7."}
-      </div>
+      <ComparePanel />
     );
 
   return (
@@ -59,21 +59,7 @@ export function App() {
         storageKey="calib-light-shell"
         leftSize={{ defaultSize: 320, minSize: 260, maxSize: 460, collapsible: true }}
         rightSize={{ defaultSize: 440, minSize: 320, maxSize: 720, collapsible: true }}
-        header={
-          <div className="flex h-11 items-center justify-between border-b border-line bg-surface px-3">
-            <div className="flex items-center gap-2.5">
-              <span className="font-mono text-sm font-semibold tracking-tight text-fg">
-                CalibLight
-              </span>
-              {scene && (
-                <span className="text-xs text-fg-muted">{scene.name}</span>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              <ThemeToggle />
-            </div>
-          </div>
-        }
+        header={<Toolbar />}
         rail={
           <NavRail
             value={workspaceTab}
@@ -82,15 +68,13 @@ export function App() {
             <NavRailItem value="studio" label="Studio" icon={<Sun className="size-4" />} />
             <NavRailItem value="sweep" label="Sweep" icon={<Activity className="size-4" />} />
             <NavRailItem value="compare" label="Compare" icon={<GitCompare className="size-4" />} />
-            <NavRailItem
-              value="camera_jump"
-              label="Camera"
-              icon={<Camera className="size-4" />}
-              disabled
-            />
           </NavRail>
         }
-        left={<div className="h-full overflow-y-auto"><SceneControls /></div>}
+        left={
+          <div className="h-full overflow-y-auto">
+            <SceneControls />
+          </div>
+        }
         main={mainSurface}
         right={rightPanel}
         bottom={
@@ -125,7 +109,11 @@ export function App() {
               {
                 label: "Detector",
                 value: renderData?.detector_eval
-                  ? `${(renderData.detector_eval.detection_rate * 100).toFixed(0)}% (${renderData.detector_eval.rms_error_px.toFixed(2)} px)`
+                  ? `${(renderData.detector_eval.detection_rate * 100).toFixed(0)}%${
+                      renderData.detector_eval.rms_error_px !== null
+                        ? ` (${renderData.detector_eval.rms_error_px.toFixed(2)} px)`
+                        : ""
+                    }`
                   : undefined,
               },
             ]}
@@ -136,4 +124,5 @@ export function App() {
     </TooltipProvider>
   );
 }
+
 export default App;

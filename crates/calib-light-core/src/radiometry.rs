@@ -1,0 +1,249 @@
+use std::collections::BTreeMap;
+
+use nalgebra::{Point3, Vector3};
+use serde::{Deserialize, Serialize};
+
+use crate::geometry::Pose3;
+use crate::material::{BrdfComponents, TargetMaterial};
+use crate::scene::SceneConfig;
+use crate::source::{PolarizationState, ResolvedSource, resolve_world_sources};
+
+/// Direct irradiance map sampled over the front reflective face of the planar target (`z_target = 0`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IrradianceGrid {
+    pub nx: usize,
+    pub ny: usize,
+    pub target_width_m: f64,
+    pub target_height_m: f64,
+    /// Total direct active irradiance per sample in `W/m^2` (row-major `y * nx + x`).
+    pub values_w_m2: Vec<f64>,
+    /// Per-group irradiance contributions in `W/m^2` (exact linear superposition).
+    pub per_group_w_m2: BTreeMap<String, Vec<f64>>,
+    /// Ambient irradiance added uniformly across the target (`W/m^2`).
+    pub ambient_w_m2: f64,
+    /// `true` only if active sources and ambient provenance are `Measured` or `Datasheet`.
+    pub is_calibrated_absolute: bool,
+    pub total_optical_power_w: f64,
+    pub summary: IrradianceSummary,
+}
+
+/// Summary statistics of an [`IrradianceGrid`] in `W/m^2`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct IrradianceSummary {
+    pub min_w_m2: f64,
+    pub max_w_m2: f64,
+    pub mean_w_m2: f64,
+    pub std_dev_w_m2: f64,
+    /// Coefficient of variation (`std_dev / mean`).
+    pub cv: f64,
+    /// `min / max` in `[0, 1]`.
+    pub uniformity_min_over_max: f64,
+    /// `min / mean` in `[0, 1]`.
+    pub uniformity_min_over_mean: f64,
+}
+
+impl IrradianceSummary {
+    pub fn from_slice(values: &[f64]) -> Self {
+        if values.is_empty() {
+            return Self {
+                min_w_m2: 0.0,
+                max_w_m2: 0.0,
+                mean_w_m2: 0.0,
+                std_dev_w_m2: 0.0,
+                cv: 0.0,
+                uniformity_min_over_max: 0.0,
+                uniformity_min_over_mean: 0.0,
+            };
+        }
+        let mut min_v = f64::INFINITY;
+        let mut max_v = f64::NEG_INFINITY;
+        let mut sum = 0.0;
+        for &v in values {
+            min_v = min_v.min(v);
+            max_v = max_v.max(v);
+            sum += v;
+        }
+        let n = values.len() as f64;
+        let mean = sum / n;
+        let var = values.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / n;
+        let std_dev = var.sqrt();
+        Self {
+            min_w_m2: min_v,
+            max_w_m2: max_v,
+            mean_w_m2: mean,
+            std_dev_w_m2: std_dev,
+            cv: if mean > 1e-18 { std_dev / mean } else { 0.0 },
+            uniformity_min_over_max: if max_v > 1e-18 { min_v / max_v } else { 0.0 },
+            uniformity_min_over_mean: if mean > 1e-18 { min_v / mean } else { 0.0 },
+        }
+    }
+}
+
+/// Evaluate direct irradiance (`W/m^2`) from one resolved LED source onto surface point `p_world` with unit normal `n_world`.
+#[inline]
+pub fn source_irradiance_at(
+    src: &ResolvedSource,
+    p_world: Point3<f64>,
+    n_world: Vector3<f64>,
+) -> f64 {
+    let to_surf = p_world - Point3::from(src.position_world_m);
+    let r2 = to_surf.norm_squared();
+    if r2 <= 1e-12 {
+        return 0.0;
+    }
+    let r = r2.sqrt();
+    let dir_out = to_surf / r;
+    let aim = Vector3::from(src.aim_world);
+    let cos_emit = dir_out.dot(&aim);
+    if cos_emit <= 0.0 {
+        return 0.0;
+    }
+    let wi = -dir_out;
+    let cos_inc = n_world.dot(&wi);
+    if cos_inc <= 0.0 {
+        return 0.0;
+    }
+    let i_norm = src.beam.normalized_intensity(cos_emit);
+    src.effective_power_w * i_norm * cos_inc / r2
+}
+
+/// Compute target-plane direct active irradiance grid over `[-W/2, W/2] x [-H/2, H/2]` at `target_pose`.
+pub fn compute_target_irradiance(
+    scene: &SceneConfig,
+    target_pose: &Pose3,
+    nx: usize,
+    ny: usize,
+) -> IrradianceGrid {
+    let nx = nx.max(2);
+    let ny = ny.max(2);
+    let (w_m, h_m) = scene.target_dimensions_m();
+    let target_iso = target_pose.to_isometry();
+    // Front reflective normal of the target plane is (0, 0, -1) in Target frame.
+    let n_world = (target_iso.rotation * Vector3::new(0.0, 0.0, -1.0)).normalize();
+
+    let sources = resolve_world_sources(
+        &scene.lighting,
+        &scene.rig.rig_se3_world,
+        &scene.rig.cameras,
+        target_pose,
+    );
+
+    let total_cells = nx * ny;
+    let mut values_w_m2 = vec![0.0_f64; total_cells];
+    let mut per_group_w_m2: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    for src in &sources {
+        per_group_w_m2
+            .entry(src.group_id.clone())
+            .or_insert_with(|| vec![0.0_f64; total_cells]);
+    }
+
+    for iy in 0..ny {
+        let fy = ((iy as f64) + 0.5) / (ny as f64) - 0.5;
+        let y_t = fy * h_m;
+        for ix in 0..nx {
+            let fx = ((ix as f64) + 0.5) / (nx as f64) - 0.5;
+            let x_t = fx * w_m;
+            let p_world = target_iso.transform_point(&Point3::new(x_t, y_t, 0.0));
+            let idx = iy * nx + ix;
+            let mut sum = 0.0;
+            for src in &sources {
+                let e = source_irradiance_at(src, p_world, n_world);
+                sum += e;
+                if let Some(group_buf) = per_group_w_m2.get_mut(&src.group_id) {
+                    group_buf[idx] += e;
+                }
+            }
+            values_w_m2[idx] = sum;
+        }
+    }
+
+    let summary = IrradianceSummary::from_slice(&values_w_m2);
+    IrradianceGrid {
+        nx,
+        ny,
+        target_width_m: w_m,
+        target_height_m: h_m,
+        values_w_m2,
+        per_group_w_m2,
+        ambient_w_m2: scene.lighting.ambient.irradiance_w_m2.value.max(0.0),
+        is_calibrated_absolute: scene.lighting.is_radiometrically_calibrated(),
+        total_optical_power_w: scene.lighting.total_optical_power_w(),
+        summary,
+    }
+}
+
+/// Spectral radiance contributions at one surface hit point toward a camera.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SurfaceRadianceSample {
+    /// Total active diffuse radiance weighted by `(throughput_factor)` or split per source.
+    pub active_diffuse_e: f64,
+    /// Total active specular radiance converted to photo-electrons.
+    pub active_specular_e: f64,
+    /// Ambient diffuse contribution converted to photo-electrons.
+    pub ambient_e: f64,
+}
+
+/// Evaluate active diffuse/specular and ambient photo-electron signal at one target surface ray hit.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_surface_electrons(
+    p_world: Point3<f64>,
+    n_world: Vector3<f64>,
+    wo_world: Vector3<f64>,
+    cos_theta_cam: f64,
+    z_cam_m: f64,
+    white_fraction: f64,
+    sources: &[ResolvedSource],
+    ambient_w_m2: f64,
+    ambient_wavelength_nm: f64,
+    material: &TargetMaterial,
+    camera_pol: PolarizationState,
+    electrons_fn: impl Fn(f64, f64, f64) -> f64,
+) -> SurfaceRadianceSample {
+    let mut out = SurfaceRadianceSample::default();
+
+    for src in sources {
+        let e_inc = source_irradiance_at(src, p_world, n_world);
+        if e_inc <= 0.0 {
+            continue;
+        }
+        let wi = (Point3::from(src.position_world_m) - p_world).normalize();
+        let BrdfComponents {
+            diffuse_sr_inv,
+            specular_sr_inv,
+        } = material.evaluate_brdf(
+            white_fraction,
+            n_world,
+            wi,
+            wo_world,
+            src.wavelength_nm,
+            src.polarization,
+            camera_pol,
+        );
+        let scale = electrons_fn(cos_theta_cam, z_cam_m, src.wavelength_nm) * e_inc;
+        out.active_diffuse_e += scale * diffuse_sr_inv;
+        out.active_specular_e += scale * specular_sr_inv;
+    }
+
+    if ambient_w_m2 > 0.0 {
+        let w = white_fraction.clamp(0.0, 1.0);
+        let rho_w = material
+            .white_diffuse
+            .value
+            .sample(ambient_wavelength_nm)
+            .clamp(0.0, 1.0);
+        let rho_b = material
+            .black_diffuse
+            .value
+            .sample(ambient_wavelength_nm)
+            .clamp(0.0, 1.0);
+        let rho_d = w * rho_w + (1.0 - w) * rho_b;
+        let pol_diff = match camera_pol {
+            PolarizationState::Unpolarized => 1.0,
+            PolarizationState::LinearVertical | PolarizationState::LinearHorizontal => 0.5,
+        };
+        let l_amb = pol_diff * ambient_w_m2 * (rho_d / std::f64::consts::PI);
+        out.ambient_e = l_amb * electrons_fn(cos_theta_cam, z_cam_m, ambient_wavelength_nm);
+    }
+
+    out
+}

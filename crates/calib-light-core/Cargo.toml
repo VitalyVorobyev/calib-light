@@ -1,0 +1,13 @@
+[package]
+name = "calib-light-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Radiometric illumination, camera rig, and calibration target simulation core for CalibLight"
+
+[dependencies]
+nalgebra = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

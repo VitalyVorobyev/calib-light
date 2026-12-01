@@ -1,0 +1,452 @@
+export type Provenance = "measured" | "datasheet" | "assumed";
+
+export interface Tagged<T> {
+  value: T;
+  provenance: Provenance;
+  note?: string;
+}
+
+export interface SpectralCurve {
+  points: [number, number][];
+}
+
+export interface Pose3 {
+  rotation: [number, number, number, number];
+  translation: [number, number, number];
+}
+
+export interface NamedPose {
+  name: string;
+  pose: Pose3;
+}
+
+export interface SweepAxis {
+  min: number;
+  max: number;
+  steps: number;
+}
+
+export type PoseSweepConfig =
+  | {
+      kind: "grid";
+      x_m: SweepAxis;
+      y_m: SweepAxis;
+      z_m: SweepAxis;
+      rx_deg: SweepAxis;
+      ry_deg: SweepAxis;
+      rz_deg: SweepAxis;
+    }
+  | {
+      kind: "explicit";
+      poses: NamedPose[];
+    };
+
+export type PolarizationState = "unpolarized" | "linear_vertical" | "linear_horizontal";
+
+export type MountFrame =
+  | { frame: "world" }
+  | { frame: "rig" }
+  | { frame: "camera"; camera_id: string }
+  | { frame: "target" };
+
+export type BeamProfile =
+  | { kind: "cosine_power"; fwhm_deg: number }
+  | { kind: "tabulated_polar"; angles_deg: number[]; relative_intensity: number[] };
+
+export interface LightSource {
+  id: string;
+  name: string;
+  group_id: string;
+  enabled: boolean;
+  mount: MountFrame;
+  position_m: [number, number, number];
+  aim_direction: [number, number, number];
+  optical_power_w: Tagged<number>;
+  wavelength_nm: number;
+  beam: BeamProfile;
+  polarization: PolarizationState;
+}
+
+export interface AmbientConfig {
+  irradiance_w_m2: Tagged<number>;
+  wavelength_nm: number;
+}
+
+export interface LightingLayout {
+  sources: LightSource[];
+  group_scales: Record<string, number>;
+  ambient: AmbientConfig;
+}
+
+export interface TargetMaterial {
+  name: string;
+  white_diffuse: Tagged<SpectralCurve>;
+  black_diffuse: Tagged<SpectralCurve>;
+  specular_f0: Tagged<SpectralCurve>;
+  ggx_roughness: Tagged<number>;
+  specular_scale: Tagged<number>;
+  cross_pol_diffuse_factor: Tagged<number>;
+  cross_pol_specular_factor: Tagged<number>;
+  parallel_pol_specular_factor: Tagged<number>;
+}
+
+export type TargetPattern =
+  | {
+      kind: "ring_grid";
+      lattice: "hex" | "rect";
+      coding: "coded" | "plain_origin_dots";
+      rows: number;
+      long_row_cols: number;
+      pitch_m: number;
+      outer_radius_m: number;
+      inner_radius_m: number;
+      ring_width_m?: number;
+    }
+  | {
+      kind: "puzzle_board";
+      rows: number;
+      cols: number;
+      cell_size_m: number;
+      origin_row: number;
+      origin_col: number;
+      dot_diameter_rel: number;
+    };
+
+export interface TargetSpec {
+  width_m: number;
+  height_m: number;
+  material: TargetMaterial;
+  pattern: TargetPattern;
+}
+
+export type DistortionModel =
+  | { kind: "none" }
+  | {
+      kind: "brown_conrady5";
+      k1: number;
+      k2: number;
+      k3: number;
+      p1: number;
+      p2: number;
+      iters: number;
+    };
+
+export type SensorTilt =
+  | { kind: "identity" }
+  | { kind: "scheimpflug"; tilt_x_rad: number; tilt_y_rad: number };
+
+export type OpticalFilter =
+  | { kind: "none" }
+  | {
+      kind: "bandpass";
+      center_nm: number;
+      fwhm_nm: number;
+      peak_transmission: number;
+      out_of_band_od: number;
+    }
+  | { kind: "curve"; points: [number, number][] };
+
+export interface CameraSpec {
+  id: string;
+  name: string;
+  width_px: number;
+  height_px: number;
+  pixel_pitch_um: Tagged<number>;
+  fx: number;
+  fy: number;
+  cx: number;
+  cy: number;
+  distortion: DistortionModel;
+  sensor_tilt: SensorTilt;
+  f_number: Tagged<number>;
+  focal_length_mm: Tagged<number>;
+  lens_transmission: Tagged<SpectralCurve>;
+  filter: OpticalFilter;
+  polarizer: PolarizationState;
+  qe: Tagged<SpectralCurve>;
+  exposure_ms: number;
+  full_well_e: Tagged<number>;
+  read_noise_e: Tagged<number>;
+  dark_current_e_s: Tagged<number>;
+  bit_depth: number;
+  gain_dn_per_e: Tagged<number>;
+  black_level_dn: number;
+  psf_sigma_px: Tagged<number>;
+  enable_vignetting: boolean;
+  cam_se3_rig: Pose3;
+}
+
+export interface CameraRig {
+  name: string;
+  rig_se3_world: Pose3;
+  cameras: CameraSpec[];
+}
+
+export interface SceneConfig {
+  schema_version: number;
+  name: string;
+  description: string;
+  rig: CameraRig;
+  target: TargetSpec;
+  lighting: LightingLayout;
+  active_pose: Pose3;
+  pose_sweep: PoseSweepConfig;
+}
+
+export interface PresetSummary {
+  id: string;
+  name: string;
+  description: string;
+  camera_count: number;
+}
+
+export type LayoutKind = "ring" | "dual_bars" | "four_quadrant" | "target_mounted_ring";
+
+export interface LayoutGeneratorParams {
+  kind: LayoutKind;
+  count: number;
+  radius_or_spacing_m: number;
+  bar_length_m: number;
+  z_m: number;
+  aim_point_m: [number, number, number];
+  total_optical_power_w: number;
+  wavelength_nm: number;
+  fwhm_deg: number;
+  mount: MountFrame;
+  polarization: PolarizationState;
+}
+
+export interface IrradianceSummary {
+  min_w_m2: number;
+  max_w_m2: number;
+  mean_w_m2: number;
+  std_dev_w_m2: number;
+  cv: number;
+  uniformity_min_over_max: number;
+  uniformity_min_over_mean: number;
+}
+
+export interface IrradianceGrid {
+  nx: number;
+  ny: number;
+  target_width_m: number;
+  target_height_m: number;
+  values_w_m2: number[];
+  per_group_w_m2: Record<string, number[]>;
+  ambient_w_m2: number;
+  is_calibrated_absolute: boolean;
+  total_optical_power_w: number;
+  summary: IrradianceSummary;
+}
+
+export interface ResolvedSource3d {
+  id: string;
+  group_id: string;
+  mount: MountFrame;
+  position_world_m: [number, number, number];
+  aim_world: [number, number, number];
+  effective_power_w: number;
+  wavelength_nm: number;
+  beam: BeamProfile;
+  polarization: PolarizationState;
+  cone_angle_rad: number;
+}
+
+export interface Camera3dInfo {
+  id: string;
+  name: string;
+  world_se3_cam: Pose3;
+  border_rays_z1: number[];
+  has_scheimpflug: boolean;
+  tilt_x_deg: number;
+  tilt_y_deg: number;
+}
+
+export interface IrradianceResponse {
+  irradiance: IrradianceGrid;
+  resolved_sources: ResolvedSource3d[];
+  cameras_3d: Camera3dInfo[];
+  sweep_poses: NamedPose[];
+}
+
+export interface RenderOptions {
+  supersample: number;
+  add_noise: boolean;
+  seed: number;
+  apply_psf: boolean;
+}
+
+export interface ProjectedFeatureGt {
+  id: string;
+  numeric_id?: number;
+  grid_coord?: [number, number];
+  position_target_m: [number, number, number];
+  pixel_uv: [number, number];
+}
+
+export interface CameraImageMetrics {
+  camera_id: string;
+  white_mean_dn: number;
+  black_mean_dn: number;
+  michelson_contrast: number;
+  weber_contrast: number;
+  usable_signal_dn: number;
+  snr_white: number;
+  mean_glare_fraction: number;
+  p95_glare_fraction: number;
+  saturated_fraction: number;
+  active_to_ambient_ratio: number;
+  target_coverage_fraction: number;
+  visible_gt_features: number;
+  crlb_proxy_px: number;
+}
+
+export interface FeatureMatchError {
+  id: string;
+  gt_px: [number, number];
+  detected_px: [number, number];
+  error_px: [number, number];
+  radial_error_px: number;
+}
+
+export interface DetectedEllipse {
+  rx: number;
+  ry: number;
+  angle: number;
+}
+
+export interface DetectedRingOverlay {
+  id: string;
+  x: number;
+  y: number;
+  outer: DetectedEllipse;
+  inner?: DetectedEllipse;
+  label?: string;
+}
+
+export interface DetectedCornerOverlay {
+  id: string;
+  x: number;
+  y: number;
+  i?: number;
+  j?: number;
+  score?: number;
+}
+
+export interface DetectorEvalReport {
+  detector_name: string;
+  expected_visible_count: number;
+  detected_count: number;
+  matched_count: number;
+  detection_rate: number;
+  mean_bias_px: [number, number];
+  rms_error_px: number;
+  p95_error_px: number;
+  max_error_px: number;
+  matches: FeatureMatchError[];
+  unmatched_detections: [number, number][];
+  rings: DetectedRingOverlay[];
+  corners: DetectedCornerOverlay[];
+}
+
+export interface RenderResponse {
+  camera_id: string;
+  width: number;
+  height: number;
+  bit_depth: number;
+  png_base64: string;
+  glare_fraction_map: number[];
+  saturated_mask: number[];
+  metrics: CameraImageMetrics;
+  ground_truth_features: ProjectedFeatureGt[];
+  detector_eval: DetectorEvalReport | null;
+}
+
+export interface PoseEvalResult {
+  pose_index: number;
+  pose_name: string;
+  pose: Pose3;
+  irradiance: IrradianceSummary;
+  cameras: CameraImageMetrics[];
+  worst_camera_contrast: number;
+  worst_camera_usable_signal_dn: number;
+  worst_camera_glare_p95: number;
+  worst_camera_saturation: number;
+  worst_camera_snr: number;
+  worst_camera_crlb_px: number;
+  min_visible_gt_features: number;
+}
+
+export interface SweepAggregateSummary {
+  pose_count: number;
+  camera_count: number;
+  total_optical_power_w: number;
+  is_radiometrically_calibrated: boolean;
+  mean_irradiance_w_m2: number;
+  worst_uniformity_min_over_max: number;
+  mean_contrast: number;
+  worst_contrast: number;
+  mean_usable_signal_dn: number;
+  worst_usable_signal_dn: number;
+  mean_glare_p95: number;
+  worst_glare_p95: number;
+  worst_saturation: number;
+  worst_snr: number;
+  worst_active_to_ambient: number;
+  worst_crlb_px: number;
+  min_visible_gt_features: number;
+  worst_pose_index: number;
+}
+
+export interface PoseSweepResult {
+  poses: PoseEvalResult[];
+  summary: SweepAggregateSummary;
+}
+
+export interface SweepDetectorSummary {
+  per_pose_per_camera: DetectorEvalReport[][];
+  worst_detection_rate: number;
+  mean_detection_rate: number;
+  worst_rms_error_px: number | null;
+  mean_rms_error_px: number | null;
+}
+
+export interface SweepResponse {
+  sweep: PoseSweepResult;
+  detector_summary: SweepDetectorSummary | null;
+}
+
+export interface ComparisonDeltas {
+  total_power_a_w: number;
+  total_power_b_w: number;
+  power_matched: boolean;
+  delta_worst_uniformity: number;
+  delta_worst_contrast: number;
+  delta_worst_usable_signal_dn: number;
+  delta_worst_glare_p95: number;
+  delta_worst_saturation: number;
+  delta_worst_snr: number;
+  delta_worst_crlb_px: number;
+  delta_mean_contrast: number;
+}
+
+export interface LayoutComparison {
+  baseline: PoseSweepResult;
+  candidate: PoseSweepResult;
+  shared_irradiance_max_w_m2: number;
+  deltas: ComparisonDeltas;
+}
+
+export interface CompareResponse {
+  comparison: LayoutComparison;
+  baseline_irradiance: IrradianceGrid;
+  candidate_irradiance: IrradianceGrid;
+  baseline_detector: SweepDetectorSummary | null;
+  candidate_detector: SweepDetectorSummary | null;
+}
+
+export interface ImportedCalibration {
+  rig: CameraRig;
+  poses: NamedPose[];
+  warnings: string[];
+}

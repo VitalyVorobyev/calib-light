@@ -1,0 +1,274 @@
+import { useMemo, useState } from "react";
+import { TargetOverlay, type TargetDetection } from "@vitavision/overlays";
+import {
+  HeatmapLayer,
+  ImageLayer,
+  ImageStage,
+  PointSet,
+  PolylineSet,
+  StageLayersMenu,
+  StageReadout,
+  StageToolbar,
+  StageToolbarDivider,
+  type PointSetItem,
+  type PolylineSetItem,
+  type StageView,
+} from "@vitavision/stage2d";
+import { Badge, Button, ReadoutStrip, Section, Select, Switch } from "@vitavision/ui";
+import { RefreshCw } from "lucide-react";
+import { useCalibLightStore } from "../store/useCalibLightStore";
+import { makeValuePlane } from "../utils/math";
+
+const glareColormap = (_t: number): readonly [number, number, number] => [245, 158, 11];
+const satColormap = (_t: number): readonly [number, number, number] => [239, 68, 68];
+
+export function CameraSynthPanel() {
+  const scene = useCalibLightStore((s) => s.scene);
+  const activeCameraId = useCalibLightStore((s) => s.activeCameraId);
+  const setActiveCameraId = useCalibLightStore((s) => s.setActiveCameraId);
+  const renderData = useCalibLightStore((s) => s.renderData);
+  const loadingRender = useCalibLightStore((s) => s.loadingRender);
+  const refreshRender = useCalibLightStore((s) => s.refreshRender);
+  const runDetectorOnRender = useCalibLightStore((s) => s.runDetectorOnRender);
+  const setRunDetectorOnRender = useCalibLightStore((s) => s.setRunDetectorOnRender);
+
+  const [view, setView] = useState<StageView | null>(null);
+  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
+  const [showGlare, setShowGlare] = useState(false);
+  const [showSat, setShowSat] = useState(true);
+  const [showGt, setShowGt] = useState(true);
+  const [showDetector, setShowDetector] = useState(true);
+  const [showErrorVecs, setShowErrorVecs] = useState(true);
+
+  const cameraOptions = useMemo(
+    () =>
+      (scene?.rig.cameras ?? []).map((c) => ({
+        value: c.id,
+        label: c.name,
+        note: `${c.width_px}×${c.height_px}`,
+      })),
+    [scene],
+  );
+
+  const glarePlane = useMemo(() => {
+    if (!renderData) return null;
+    return makeValuePlane(
+      renderData.width,
+      renderData.height,
+      renderData.glare_fraction_map.map((v) => (v > 0.08 ? v : Number.NaN)),
+    );
+  }, [renderData]);
+
+  const satPlane = useMemo(() => {
+    if (!renderData) return null;
+    return makeValuePlane(
+      renderData.width,
+      renderData.height,
+      renderData.saturated_mask.map((v) => (v > 0 ? 1 : Number.NaN)),
+    );
+  }, [renderData]);
+
+  const gtPoints: PointSetItem[] = useMemo(() => {
+    if (!renderData) return [];
+    return renderData.ground_truth_features.map((f) => ({
+      id: f.id,
+      x: f.pixel_uv[0],
+      y: f.pixel_uv[1],
+      kind: "cross",
+      color: "#22c55e",
+    }));
+  }, [renderData]);
+
+  const detection: TargetDetection | null = useMemo(() => {
+    const rep = renderData?.detector_eval;
+    if (!rep) return null;
+    if (rep.rings.length > 0) {
+      return {
+        kind: "ringgrid",
+        rings: rep.rings.map((r) => ({
+          id: r.id,
+          x: r.x,
+          y: r.y,
+          outer: r.outer,
+          ...(r.inner ? { inner: r.inner } : {}),
+          ...(r.label !== undefined ? { label: r.label } : {}),
+        })),
+      };
+    }
+    return {
+      kind: "puzzleboard",
+      corners: rep.corners.map((c) => ({
+        id: c.id,
+        x: c.x,
+        y: c.y,
+        ...(c.i !== undefined ? { i: c.i } : {}),
+        ...(c.j !== undefined ? { j: c.j } : {}),
+        ...(c.score !== undefined ? { score: c.score } : {}),
+      })),
+    };
+  }, [renderData]);
+
+  const errorVectors: PolylineSetItem[] = useMemo(() => {
+    const rep = renderData?.detector_eval;
+    if (!rep) return [];
+    const scale = 25;
+    return rep.matches.map((m) => ({
+      id: `err_${m.id}`,
+      points: [
+        m.gt_px[0],
+        m.gt_px[1],
+        m.gt_px[0] + m.error_px[0] * scale,
+        m.gt_px[1] + m.error_px[1] * scale,
+      ],
+      stroke: "#f43f5e",
+    }));
+  }, [renderData]);
+
+  const m = renderData?.metrics;
+  const rep = renderData?.detector_eval;
+
+  return (
+    <div className="flex h-full flex-col gap-3 p-3">
+      <Section
+        title="Camera Synthesis"
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void refreshRender()}
+              disabled={loadingRender}
+            >
+              <RefreshCw className={`size-3.5 ${loadingRender ? "animate-spin" : ""}`} />
+              Render
+            </Button>
+          </div>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            value={activeCameraId}
+            onValueChange={setActiveCameraId}
+            options={cameraOptions}
+            aria-label="Active camera"
+            className="min-w-44 flex-1"
+          />
+          <Switch
+            checked={runDetectorOnRender}
+            onCheckedChange={setRunDetectorOnRender}
+            label="Run Detector"
+          />
+        </div>
+
+        {m && (
+          <ReadoutStrip
+            className="mt-2"
+            items={[
+              { label: "White", value: `${m.white_mean_dn.toFixed(0)} DN` },
+              { label: "Black", value: `${m.black_mean_dn.toFixed(0)} DN` },
+              { label: "Contrast", value: `${(m.michelson_contrast * 100).toFixed(1)}%` },
+              { label: "Act/Amb", value: `${m.active_to_ambient_ratio.toFixed(1)}×` },
+              { label: "Glare p95", value: `${(m.p95_glare_fraction * 100).toFixed(1)}%` },
+              { label: "Sat", value: `${(m.saturated_fraction * 100).toFixed(1)}%` },
+              { label: "CRLB", value: `${m.crlb_proxy_px.toFixed(3)} px` },
+            ]}
+          />
+        )}
+
+        {rep && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Badge tone={rep.detection_rate >= 0.8 ? "normal" : rep.detection_rate > 0.4 ? "warning" : "defect"}>
+              {rep.detector_name}: {rep.matched_count}/{rep.expected_visible_count} ({(rep.detection_rate * 100).toFixed(0)}%)
+            </Badge>
+            <ReadoutStrip
+              items={[
+                { label: "RMS", value: Number.isFinite(rep.rms_error_px) ? `${rep.rms_error_px.toFixed(3)} px` : "—" },
+                { label: "p95", value: Number.isFinite(rep.p95_error_px) ? `${rep.p95_error_px.toFixed(3)} px` : "—" },
+                {
+                  label: "Bias",
+                  value: Number.isFinite(rep.rms_error_px)
+                    ? `(${rep.mean_bias_px[0].toFixed(2)}, ${rep.mean_bias_px[1].toFixed(2)}) px`
+                    : "—",
+                },
+              ]}
+            />
+          </div>
+        )}
+      </Section>
+
+      <div className="relative min-h-0 flex-1 overflow-hidden rounded-panel border border-line bg-ground">
+        {renderData ? (
+          <ImageStage
+            image={{ width: renderData.width, height: renderData.height }}
+            view={view}
+            onView={setView}
+            onHover={setCursor}
+            initialView="fit"
+            toolbar={
+              <StageToolbar>
+                <StageToolbarDivider />
+                <StageLayersMenu
+                  layers={[
+                    { id: "sat", label: "Saturation mask", swatch: "#ef4444", visible: showSat },
+                    { id: "glare", label: "Specular glare", swatch: "#f59e0b", visible: showGlare },
+                    { id: "gt", label: "Ground truth", swatch: "#22c55e", visible: showGt },
+                    {
+                      id: "det",
+                      label: "Detected features",
+                      swatch: "#06b6d4",
+                      visible: showDetector,
+                      disabled: !detection,
+                    },
+                    {
+                      id: "err",
+                      label: "Error vectors (25×)",
+                      swatch: "#f43f5e",
+                      visible: showErrorVecs,
+                      disabled: errorVectors.length === 0,
+                    },
+                  ]}
+                  onVisibleChange={(id, vis) => {
+                    if (id === "sat") setShowSat(vis);
+                    if (id === "glare") setShowGlare(vis);
+                    if (id === "gt") setShowGt(vis);
+                    if (id === "det") setShowDetector(vis);
+                    if (id === "err") setShowErrorVecs(vis);
+                  }}
+                />
+              </StageToolbar>
+            }
+            readout={<StageReadout cursor={cursor} extra={`${renderData.bit_depth}-bit`} />}
+            className="h-full w-full"
+          >
+            <ImageLayer src={`data:image/png;base64,${renderData.png_base64}`} alt="Predicted camera image" />
+            {glarePlane && (
+              <HeatmapLayer
+                plane={glarePlane}
+                colormap={glareColormap}
+                range={{ low: 0, high: 1 }}
+                opacity={0.7}
+                visible={showGlare}
+              />
+            )}
+            {satPlane && (
+              <HeatmapLayer
+                plane={satPlane}
+                colormap={satColormap}
+                range={{ low: 0, high: 1 }}
+                opacity={0.85}
+                visible={showSat}
+              />
+            )}
+            {showGt && <PointSet items={gtPoints} />}
+            {showDetector && detection && <TargetOverlay detection={detection} />}
+            {showErrorVecs && errorVectors.length > 0 && <PolylineSet items={errorVectors} />}
+          </ImageStage>
+        ) : (
+          <div className="grid h-full place-items-center text-xs text-fg-muted">
+            Rendering camera frame…
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

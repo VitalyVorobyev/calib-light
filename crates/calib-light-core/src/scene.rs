@@ -3,17 +3,19 @@ use serde::{Deserialize, Serialize};
 use crate::camera::CameraRig;
 use crate::geometry::{Pose3, PoseSweepConfig};
 use crate::material::TargetMaterial;
+use crate::pattern::TargetPattern;
 use crate::source::LightingLayout;
 
 /// Current scene schema version.
 pub const SCENE_SCHEMA_VERSION: u32 = 1;
 
-/// Planar target specification (pattern parameters expanded in PR 3).
+/// Planar target specification.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TargetSpec {
     pub width_m: f64,
     pub height_m: f64,
     pub material: TargetMaterial,
+    pub pattern: TargetPattern,
 }
 
 /// Complete serializable CalibLight simulation scene.

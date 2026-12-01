@@ -3,10 +3,13 @@ pub mod error;
 pub mod geometry;
 pub mod importer;
 pub mod material;
+pub mod metrics;
+pub mod pattern;
 pub mod presets;
 pub mod radiometry;
 pub mod scene;
 pub mod source;
+pub mod synth;
 pub mod units;
 
 pub use camera::{CameraRig, CameraSpec, DistortionModel, OpticalFilter, SensorTilt};
@@ -14,6 +17,13 @@ pub use error::CoreError;
 pub use geometry::{NamedPose, Pose3, PoseSweepConfig, SweepAxis};
 pub use importer::{ImportedCalibration, SensorTemplate, import_vision_calibration_json};
 pub use material::{BrdfComponents, TargetMaterial};
+pub use metrics::{
+    ComparisonDeltas, LayoutComparison, PoseEvalResult, PoseSweepResult, SweepAggregateSummary,
+    compare_layouts, evaluate_pose_sweep, sweep_to_csv,
+};
+pub use pattern::{
+    CompiledPattern, RingGridCoding, RingGridLattice, TargetFeatureGt, TargetPattern,
+};
 pub use presets::{PresetSummary, get_preset, list_presets};
 pub use radiometry::{
     IrradianceGrid, IrradianceSummary, SurfaceRadianceSample, compute_target_irradiance,
@@ -23,6 +33,9 @@ pub use scene::{SCENE_SCHEMA_VERSION, SceneConfig, TargetSpec};
 pub use source::{
     AmbientConfig, BeamProfile, LayoutGeneratorParams, LayoutKind, LightSource, LightingLayout,
     MountFrame, PolarizationState, ResolvedSource, generate_layout, resolve_world_sources,
+};
+pub use synth::{
+    CameraImageMetrics, ProjectedFeatureGt, RenderOptions, SyntheticImage, render_camera_image,
 };
 pub use units::{HC_J_NM, PLANCK_H, Provenance, SPEED_OF_LIGHT_C, SpectralCurve, Tagged};
 
@@ -317,5 +330,195 @@ mod tests {
             let round2: SceneConfig = serde_json::from_str(&json2).unwrap();
             assert_eq!(round, round2);
         }
+    }
+
+    #[test]
+    fn synth_linear_power_and_exposure_invariance_of_active_to_ambient() {
+        let mut s1 = presets::upward_eink_mono();
+        s1.target.material.specular_scale = Tagged::assumed(0.0, None);
+        s1.lighting.ambient.irradiance_w_m2 = Tagged::assumed(2.0, None);
+        // Scale down resolution slightly for fast test execution while preserving physics.
+        s1.rig.cameras[0].width_px = 180;
+        s1.rig.cameras[0].height_px = 135;
+        s1.rig.cameras[0].fx = 290.0;
+        s1.rig.cameras[0].fy = 290.0;
+        s1.rig.cameras[0].cx = 90.0;
+        s1.rig.cameras[0].cy = 67.5;
+        s1.rig.cameras[0].exposure_ms = 0.5;
+
+        let compiled = s1.target.pattern.compile().unwrap();
+        let opts = RenderOptions {
+            supersample: 1,
+            add_noise: false,
+            seed: 1,
+            apply_psf: false,
+        };
+
+        // 1) Baseline
+        let img1 = render_camera_image(&s1, &compiled, &s1.rig.cameras[0], &s1.active_pose, &opts)
+            .unwrap();
+        // 2) Double optical power (no ambient change) -> active/ambient doubles
+        let mut s2 = s1.clone();
+        for src in &mut s2.lighting.sources {
+            src.optical_power_w.value *= 2.0;
+        }
+        let img2 = render_camera_image(&s2, &compiled, &s2.rig.cameras[0], &s2.active_pose, &opts)
+            .unwrap();
+        assert!(
+            (img2.metrics.active_to_ambient_ratio / img1.metrics.active_to_ambient_ratio - 2.0)
+                .abs()
+                < 1e-3
+        );
+
+        // 3) Double exposure only -> both active and ambient scale by 2x -> ratio stays invariant!
+        let mut s3 = s1.clone();
+        s3.rig.cameras[0].exposure_ms *= 2.0;
+        let img3 = render_camera_image(&s3, &compiled, &s3.rig.cameras[0], &s3.active_pose, &opts)
+            .unwrap();
+        assert!(
+            (img3.metrics.active_to_ambient_ratio - img1.metrics.active_to_ambient_ratio).abs()
+                < 1e-4
+        );
+        assert!(img3.metrics.usable_signal_dn > img1.metrics.usable_signal_dn * 1.9);
+    }
+
+    #[test]
+    fn cross_polarization_reduces_glare_and_high_exposure_triggers_saturation() {
+        // Place a single LED near the mirror reflection angle of the camera on a glossy target.
+        let mut s_unpol = presets::upward_eink_mono();
+        s_unpol.target.material = TargetMaterial::glossy_glass_display_default();
+        s_unpol.rig.cameras[0].width_px = 180;
+        s_unpol.rig.cameras[0].height_px = 135;
+        s_unpol.rig.cameras[0].fx = 290.0;
+        s_unpol.rig.cameras[0].fy = 290.0;
+        s_unpol.rig.cameras[0].cx = 90.0;
+        s_unpol.rig.cameras[0].cy = 67.5;
+        s_unpol.lighting.ambient.irradiance_w_m2 = Tagged::assumed(0.0, None);
+        s_unpol.lighting.sources = vec![LightSource {
+            id: "glare_led".into(),
+            name: "Glare LED".into(),
+            group_id: "g".into(),
+            enabled: true,
+            mount: MountFrame::World,
+            position_m: [0.0, 0.0, 0.02],
+            aim_direction: [0.0, 0.0, 1.0],
+            optical_power_w: Tagged::assumed(3.0, None),
+            wavelength_nm: 525.0,
+            beam: BeamProfile::CosinePower { fwhm_deg: 40.0 },
+            polarization: PolarizationState::Unpolarized,
+        }];
+
+        let compiled = s_unpol.target.pattern.compile().unwrap();
+        let opts = RenderOptions {
+            supersample: 1,
+            add_noise: false,
+            seed: 1,
+            apply_psf: false,
+        };
+        let img_unpol = render_camera_image(
+            &s_unpol,
+            &compiled,
+            &s_unpol.rig.cameras[0],
+            &s_unpol.active_pose,
+            &opts,
+        )
+        .unwrap();
+
+        let mut s_xpol = s_unpol.clone();
+        s_xpol.lighting.sources[0].polarization = PolarizationState::LinearVertical;
+        s_xpol.rig.cameras[0].polarizer = PolarizationState::LinearHorizontal;
+        let img_xpol = render_camera_image(
+            &s_xpol,
+            &compiled,
+            &s_xpol.rig.cameras[0],
+            &s_xpol.active_pose,
+            &opts,
+        )
+        .unwrap();
+
+        assert!(
+            img_xpol.metrics.mean_glare_fraction < img_unpol.metrics.mean_glare_fraction * 0.4,
+            "expected cross-pol glare ({}) << unpol glare ({})",
+            img_xpol.metrics.mean_glare_fraction,
+            img_unpol.metrics.mean_glare_fraction
+        );
+        assert!(
+            img_xpol.metrics.p95_glare_fraction < img_unpol.metrics.p95_glare_fraction * 0.25,
+            "expected cross-pol p95 glare ({}) << unpol p95 glare ({})",
+            img_xpol.metrics.p95_glare_fraction,
+            img_unpol.metrics.p95_glare_fraction
+        );
+
+        // Extreme exposure saturates the sensor
+        let mut s_sat = s_unpol;
+        s_sat.rig.cameras[0].exposure_ms = 250.0;
+        let img_sat = render_camera_image(
+            &s_sat,
+            &compiled,
+            &s_sat.rig.cameras[0],
+            &s_sat.active_pose,
+            &opts,
+        )
+        .unwrap();
+        assert!(img_sat.metrics.saturated_fraction > 0.2);
+    }
+
+    #[test]
+    fn multi_camera_sweep_and_ab_comparison_work_consistently() {
+        let mut base = presets::tricam_compact_rig();
+        for cam in &mut base.rig.cameras {
+            cam.width_px = 120;
+            cam.height_px = 90;
+            cam.fx = 190.0;
+            cam.fy = 190.0;
+            cam.cx = 60.0;
+            cam.cy = 45.0;
+        }
+        base.pose_sweep = PoseSweepConfig::Grid {
+            x_m: SweepAxis::fixed(0.0),
+            y_m: SweepAxis::fixed(0.0),
+            z_m: SweepAxis {
+                min: 0.20,
+                max: 0.28,
+                steps: 2,
+            },
+            rx_deg: SweepAxis {
+                min: -12.0,
+                max: 12.0,
+                steps: 2,
+            },
+            ry_deg: SweepAxis::fixed(0.0),
+            rz_deg: SweepAxis::fixed(0.0),
+        };
+
+        let mut cand = base.clone();
+        // Candidate keeps exact same total optical power (4.2 W) but uses 4-quadrant layout
+        cand.lighting.sources = generate_layout(&LayoutGeneratorParams {
+            kind: LayoutKind::FourQuadrant,
+            count: 12,
+            radius_or_spacing_m: 0.12,
+            bar_length_m: 0.12,
+            z_m: 0.02,
+            aim_point_m: [0.0, 0.0, 0.25],
+            total_optical_power_w: 4.2,
+            wavelength_nm: 405.0,
+            fwhm_deg: 65.0,
+            mount: MountFrame::Rig,
+            polarization: PolarizationState::Unpolarized,
+        });
+
+        let opts = RenderOptions {
+            supersample: 1,
+            add_noise: false,
+            seed: 7,
+            apply_psf: false,
+        };
+        let cmp = compare_layouts(&base, &cand, 15, 15, &opts).unwrap();
+        assert_eq!(cmp.baseline.poses.len(), 4);
+        assert_eq!(cmp.candidate.poses.len(), 4);
+        assert_eq!(cmp.baseline.poses[0].cameras.len(), 3);
+        assert!(cmp.deltas.power_matched);
+        let csv = sweep_to_csv(&cmp.baseline);
+        assert_eq!(csv.lines().count(), 1 + 4 * 3);
     }
 }

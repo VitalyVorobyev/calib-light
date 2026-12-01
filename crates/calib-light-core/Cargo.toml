@@ -7,7 +7,12 @@ license.workspace = true
 description = "Radiometric illumination, camera rig, and calibration target simulation core for CalibLight"
 
 [dependencies]
+calib-targets = { workspace = true }
+image = { workspace = true }
 nalgebra = { workspace = true }
+rand = { workspace = true }
+rayon = { workspace = true }
+ringgrid = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

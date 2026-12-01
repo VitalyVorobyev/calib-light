@@ -198,6 +198,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "calib-light-eval"
+version = "0.1.0"
+dependencies = [
+ "calib-light-core",
+ "calib-targets",
+ "chess-corners",
+ "image",
+ "rayon",
+ "ringgrid",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "calib-targets"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

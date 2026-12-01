@@ -1,0 +1,8 @@
+/target
+.DS_Store
+**/.DS_Store
+node_modules
+web/node_modules
+web/dist
+*.local.json
+privatedata

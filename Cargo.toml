@@ -2,6 +2,8 @@
 members = [
     "crates/calib-light-core",
     "crates/calib-light-eval",
+    "crates/calib-light-server",
+    "crates/calib-light-cli",
 ]
 resolver = "3"
 
@@ -12,9 +14,14 @@ rust-version = "1.93"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
 calib-light-core = { path = "crates/calib-light-core" }
+calib-light-eval = { path = "crates/calib-light-eval" }
 calib-targets = { version = "0.17.0", default-features = false, features = ["image"] }
 chess-corners = { version = "2.1.0", default-features = false }
+clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 nalgebra = { version = "0.34", features = ["serde-serialize"] }
 rand = { version = "0.10", default-features = false, features = ["std_rng"] }
@@ -23,6 +30,11 @@ ringgrid = "0.16.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [profile.dev.package."*"]
 opt-level = 2

@@ -180,9 +180,9 @@ pub fn stereo_highres_cmount() -> SceneConfig {
                 coding: RingGridCoding::Coded,
                 rows: 6,
                 long_row_cols: 7,
-                pitch_m: 0.007,
-                outer_radius_m: 0.0024,
-                inner_radius_m: 0.0016,
+                pitch_m: 0.0052,
+                outer_radius_m: 0.0028,
+                inner_radius_m: 0.0018,
                 ring_width_m: None,
             },
         },
@@ -228,7 +228,7 @@ pub fn tricam_compact_rig() -> SceneConfig {
                 peak_transmission: 0.90,
                 out_of_band_od: 3.0,
             };
-            cam.exposure_ms = 2.5;
+            cam.exposure_ms = 0.8;
             cam
         })
         .collect();
@@ -265,10 +265,10 @@ pub fn tricam_compact_rig() -> SceneConfig {
                 coding: RingGridCoding::Coded,
                 rows: 7,
                 long_row_cols: 7,
-                pitch_m: 0.013,
-                outer_radius_m: 0.0044,
-                inner_radius_m: 0.0029,
-                ring_width_m: None,
+                pitch_m: 0.0085,
+                outer_radius_m: 0.0046,
+                inner_radius_m: 0.0028,
+                ring_width_m: Some(0.00085),
             },
         },
         lighting: LightingLayout {

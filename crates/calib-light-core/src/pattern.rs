@@ -401,16 +401,15 @@ fn compile_puzzleboard(
     }
 
     // Interior saddle intersections: r in 1..rows, c in 1..cols (in target-centered coordinates).
-    // Note: calib-targets reports `grid_coord = (c, r)` with `target_point = ((c-1)*cell, (r-1)*cell)` or
-    // `(c * cell, r * cell)` relative to inner corner (0, 0). We tag `grid_coord = [c - 1, r - 1]` so it
-    // aligns with `calib_targets::puzzleboard` inner saddle indices `(i, j)`.
+    // `calib-targets-puzzleboard` indexes inner saddles 1-based relative to the board origin:
+    // `(origin_col + c, origin_row + r)` modulo the 501x501 master period.
     let mut gt_features = Vec::with_capacity(((rows - 1) * (cols - 1)) as usize);
     for r in 1..rows {
         for c in 1..cols {
             let x_m = (c as f64) * cell_size_m - 0.5 * board_w_m;
             let y_m = (r as f64) * cell_size_m - 0.5 * board_h_m;
-            let ic = (c - 1) as i32;
-            let ir = (r - 1) as i32;
+            let ic = ((origin_col + c) % 501) as i32;
+            let ir = ((origin_row + r) % 501) as i32;
             gt_features.push(TargetFeatureGt {
                 id: format!("pb_{ic}_{ir}"),
                 numeric_id: None,

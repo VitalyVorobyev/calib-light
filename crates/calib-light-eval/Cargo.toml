@@ -1,0 +1,17 @@
+[package]
+name = "calib-light-eval"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Calibration target detector localization evaluation for CalibLight synthetic images"
+
+[dependencies]
+calib-light-core = { workspace = true }
+calib-targets = { workspace = true }
+chess-corners = { workspace = true }
+image = { workspace = true }
+rayon = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+ringgrid = { workspace = true }

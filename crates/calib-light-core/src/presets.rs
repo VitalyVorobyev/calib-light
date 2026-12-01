@@ -6,6 +6,7 @@ use crate::camera::{
 };
 use crate::geometry::{Pose3, PoseSweepConfig, SweepAxis};
 use crate::material::TargetMaterial;
+use crate::pattern::{RingGridCoding, RingGridLattice, TargetPattern};
 use crate::scene::{SCENE_SCHEMA_VERSION, SceneConfig, TargetSpec};
 use crate::source::{
     AmbientConfig, LayoutGeneratorParams, LayoutKind, LightingLayout, MountFrame,
@@ -57,7 +58,7 @@ pub fn get_preset(id: &str) -> Option<SceneConfig> {
 /// 1. Upward-looking IMX287 + 8 mm S-mount sensor, 140x185 mm E Ink target, 4-quadrant 525 nm ring.
 pub fn upward_eink_mono() -> SceneConfig {
     let mut cam = imx287_with_8mm_smount("cam_0", "IMX287 8mm S-mount");
-    cam.exposure_ms = 2.0;
+    cam.exposure_ms = 0.8;
 
     let sources = generate_layout(&LayoutGeneratorParams {
         kind: LayoutKind::FourQuadrant,
@@ -84,8 +85,16 @@ pub fn upward_eink_mono() -> SceneConfig {
         },
         target: TargetSpec {
             width_m: 0.140,
-            height_m: 0.185,
+            height_m: 0.140,
             material: TargetMaterial::e_ink_reflective_default(),
+            pattern: TargetPattern::PuzzleBoard {
+                rows: 10,
+                cols: 10,
+                cell_size_m: 0.011,
+                origin_row: 0,
+                origin_col: 0,
+                dot_diameter_rel: 1.0 / 3.0,
+            },
         },
         lighting: LightingLayout {
             sources,
@@ -163,9 +172,19 @@ pub fn stereo_highres_cmount() -> SceneConfig {
             cameras: vec![cam_l, cam_r],
         },
         target: TargetSpec {
-            width_m: 0.090,
-            height_m: 0.070,
+            width_m: 0.072,
+            height_m: 0.056,
             material: TargetMaterial::ceramic_matte_default(),
+            pattern: TargetPattern::RingGrid {
+                lattice: RingGridLattice::Hex,
+                coding: RingGridCoding::Coded,
+                rows: 6,
+                long_row_cols: 7,
+                pitch_m: 0.007,
+                outer_radius_m: 0.0024,
+                inner_radius_m: 0.0016,
+                ring_width_m: None,
+            },
         },
         lighting: LightingLayout {
             sources,
@@ -238,9 +257,19 @@ pub fn tricam_compact_rig() -> SceneConfig {
             cameras,
         },
         target: TargetSpec {
-            width_m: 0.120,
-            height_m: 0.120,
+            width_m: 0.115,
+            height_m: 0.105,
             material: TargetMaterial::e_ink_reflective_default(),
+            pattern: TargetPattern::RingGrid {
+                lattice: RingGridLattice::Hex,
+                coding: RingGridCoding::Coded,
+                rows: 7,
+                long_row_cols: 7,
+                pitch_m: 0.013,
+                outer_radius_m: 0.0044,
+                inner_radius_m: 0.0029,
+                ring_width_m: None,
+            },
         },
         lighting: LightingLayout {
             sources,
@@ -304,7 +333,7 @@ pub fn scheimpflug_hex_rig() -> SceneConfig {
                 SpectralCurve::from_points(vec![[395.0, 0.85], [405.0, 0.88], [450.0, 0.90]]),
                 Some("405 nm AR-coated S-mount lens estimate".into()),
             );
-            cam.exposure_ms = 1.5;
+            cam.exposure_ms = 0.6;
             cam.cam_se3_rig = world_cam.inverse();
             cam
         })
@@ -334,9 +363,17 @@ pub fn scheimpflug_hex_rig() -> SceneConfig {
             cameras,
         },
         target: TargetSpec {
-            width_m: 0.070,
-            height_m: 0.055,
+            width_m: 0.056,
+            height_m: 0.044,
             material: TargetMaterial::e_ink_reflective_default(),
+            pattern: TargetPattern::PuzzleBoard {
+                rows: 8,
+                cols: 10,
+                cell_size_m: 0.0044,
+                origin_row: 0,
+                origin_col: 0,
+                dot_diameter_rel: 1.0 / 3.0,
+            },
         },
         lighting: LightingLayout {
             sources,

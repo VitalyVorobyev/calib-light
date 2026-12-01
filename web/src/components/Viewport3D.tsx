@@ -1,0 +1,181 @@
+import { useMemo } from "react";
+import * as THREE from "three";
+import { Html } from "@react-three/drei";
+import { colormapRgb } from "@vitavision/charts";
+import {
+  CameraFrustum,
+  FrameAxes,
+  LightGizmo,
+  SceneCanvas,
+  SceneColorsProvider,
+  TargetBoard,
+} from "@vitavision/three-react";
+import { useCalibLightStore } from "../store/useCalibLightStore";
+import { quaternionFromAimZ, wavelengthToHex } from "../utils/math";
+
+function IrradianceTargetOverlay() {
+  const scene = useCalibLightStore((s) => s.scene);
+  const irr = useCalibLightStore((s) => s.irradianceData?.irradiance);
+
+  const texture = useMemo(() => {
+    if (!irr || irr.nx < 2 || irr.ny < 2) return null;
+    const data = new Uint8Array(irr.nx * irr.ny * 4);
+    const minV = irr.summary.min_w_m2;
+    const maxV = irr.summary.max_w_m2;
+    const span = Math.max(maxV - minV, 1e-6);
+
+    for (let y = 0; y < irr.ny; y++) {
+      for (let x = 0; x < irr.nx; x++) {
+        const val = irr.values_w_m2[y * irr.nx + x] ?? 0;
+        const t = Math.min(1, Math.max(0, (val - minV) / span));
+        const [r, g, b] = colormapRgb("inferno", t);
+        const dst = (y * irr.nx + x) * 4;
+        data[dst] = r;
+        data[dst + 1] = g;
+        data[dst + 2] = b;
+        data[dst + 3] = 215;
+      }
+    }
+    const tex = new THREE.DataTexture(data, irr.nx, irr.ny, THREE.RGBAFormat);
+    tex.flipY = false;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    return tex;
+  }, [irr]);
+
+  if (!scene || !texture) return null;
+
+  return (
+    <mesh position={[0, 0, -0.0004]}>
+      <planeGeometry args={[scene.target.width_m, scene.target.height_m]} />
+      <meshBasicMaterial map={texture} transparent side={THREE.DoubleSide} />
+    </mesh>
+  );
+}
+
+export function Viewport3D() {
+  const scene = useCalibLightStore((s) => s.scene);
+  const irrData = useCalibLightStore((s) => s.irradianceData);
+  const activeCameraId = useCalibLightStore((s) => s.activeCameraId);
+  const setActiveCameraId = useCalibLightStore((s) => s.setActiveCameraId);
+  const showSweepEnvelope = useCalibLightStore((s) => s.showSweepEnvelope);
+
+  if (!scene) {
+    return (
+      <div className="grid h-full w-full place-items-center bg-ground text-xs text-fg-muted">
+        Waiting for CalibLight backend…
+      </div>
+    );
+  }
+
+  const targetPose = scene.active_pose;
+  const targetDepthEst = Math.max(0.12, Math.hypot(...targetPose.translation) * 0.85);
+  const cameras = irrData?.cameras_3d ?? [];
+  const sources = irrData?.resolved_sources ?? [];
+  const sweepPoses = irrData?.sweep_poses ?? [];
+
+  return (
+    <SceneColorsProvider colors={{}}>
+      <div className="relative h-full w-full bg-ground">
+        <SceneCanvas
+          className="h-full w-full"
+          up={[0, 0, 1]}
+          eye={[0.42, -0.42, 0.34]}
+          target={[0, 0, Math.max(0.1, targetPose.translation[2] * 0.65)]}
+          grid={0.6}
+          label="CalibLight 3D optical bench"
+        >
+          <FrameAxes size={0.06} />
+
+          {/* Cameras + FOV Frusta (including Scheimpflug tilted sensors) */}
+          {cameras.map((cam) => {
+            const isSelected = cam.id === activeCameraId;
+            return (
+              <group
+                key={cam.id}
+                position={cam.world_se3_cam.translation}
+                quaternion={cam.world_se3_cam.rotation}
+              >
+                <FrameAxes size={0.025} />
+                {cam.border_rays_z1.length >= 12 && (
+                  <CameraFrustum
+                    borderRays={cam.border_rays_z1}
+                    depth={targetDepthEst}
+                    active={isSelected}
+                    onSelect={() => setActiveCameraId(cam.id)}
+                  />
+                )}
+                <Html position={[0, 0, -0.015]} center style={{ pointerEvents: "none" }}>
+                  <span
+                    className={`rounded-badge px-1 py-0.5 font-mono text-[10px] whitespace-nowrap ${
+                      isSelected
+                        ? "bg-signal text-white"
+                        : "bg-surface/85 text-fg-muted border border-line"
+                    }`}
+                  >
+                    {cam.id}
+                    {cam.has_scheimpflug ? ` τy=${cam.tilt_y_deg.toFixed(1)}°` : ""}
+                  </span>
+                </Html>
+              </group>
+            );
+          })}
+
+          {/* Resolved LED Sources with wavelength-colored spot cones */}
+          {sources.map((src) => {
+            const qAim = quaternionFromAimZ(src.aim_world);
+            const hex = wavelengthToHex(src.wavelength_nm);
+            return (
+              <group key={src.id} position={src.position_world_m} quaternion={qAim}>
+                <LightGizmo
+                  shape={{ type: "spot", cone_angle: src.cone_angle_rad }}
+                  size={0.03}
+                />
+                <mesh>
+                  <sphereGeometry args={[0.0045, 10, 10]} />
+                  <meshBasicMaterial color={hex} />
+                </mesh>
+              </group>
+            );
+          })}
+
+          {/* Active Planar Calibration Target + Live Irradiance Heatmap */}
+          <group position={targetPose.translation} quaternion={targetPose.rotation}>
+            <TargetBoard
+              width={scene.target.width_m}
+              height={scene.target.height_m}
+              active
+            />
+            <IrradianceTargetOverlay />
+            <FrameAxes size={0.035} />
+          </group>
+
+          {/* Optional Pose Sweep Ghost Envelope */}
+          {showSweepEnvelope &&
+            sweepPoses.map((np, idx) => (
+              <group
+                key={`${np.name}_${idx}`}
+                position={np.pose.translation}
+                quaternion={np.pose.rotation}
+              >
+                <mesh>
+                  <boxGeometry args={[scene.target.width_m, scene.target.height_m, 0.001]} />
+                  <meshBasicMaterial color="#64748b" wireframe transparent opacity={0.28} />
+                </mesh>
+              </group>
+            ))}
+        </SceneCanvas>
+
+        {/* Quiet overlay badge in viewport corner */}
+        <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-2 rounded-control border border-line bg-surface/85 px-2 py-1 font-mono text-[11px] text-fg-muted backdrop-blur-xs">
+          <span>{scene.rig.name}</span>
+          <span>·</span>
+          <span>{cameras.length} cam</span>
+          <span>·</span>
+          <span>{sources.length} LEDs</span>
+        </div>
+      </div>
+    </SceneColorsProvider>
+  );
+}

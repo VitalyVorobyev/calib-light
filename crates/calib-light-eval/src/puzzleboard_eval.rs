@@ -76,7 +76,7 @@ pub(crate) fn evaluate_puzzleboard(
         let det_uv = [f64::from(corner.position.x), f64::from(corner.position.y)];
         let key = [corner.grid.u.rem_euclid(501), corner.grid.v.rem_euclid(501)];
         corners.push(DetectedCornerOverlay {
-            id: format!("pb_{}_{}_{}", key[0], key[1], idx),
+            id: idx.to_string(),
             x: det_uv[0],
             y: det_uv[1],
             i: Some(corner.grid.u),

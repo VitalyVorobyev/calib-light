@@ -143,11 +143,12 @@ pub(crate) fn evaluate_ringgrid(
         }
         let det_uv = marker.center;
         if let Some(outer) = marker.ellipse_outer {
+            let num_label = marker
+                .id
+                .map(|id| id.to_string())
+                .unwrap_or_else(|| idx.to_string());
             rings.push(DetectedRingOverlay {
-                id: marker
-                    .id
-                    .map(|id| format!("ring_{id}"))
-                    .unwrap_or_else(|| format!("ring_det_{idx}")),
+                id: num_label.clone(),
                 x: det_uv[0],
                 y: det_uv[1],
                 outer: DetectedEllipse {
@@ -160,7 +161,7 @@ pub(crate) fn evaluate_ringgrid(
                     ry: inner.b,
                     angle: inner.angle,
                 }),
-                label: marker.id.map(|id| id.to_string()),
+                label: Some(num_label),
             });
         }
 

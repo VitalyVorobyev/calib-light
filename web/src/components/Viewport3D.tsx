@@ -107,7 +107,7 @@ export function Viewport3D() {
             }
             const qPosf = new THREE.Quaternion().setFromUnitVectors(
               new THREE.Vector3(0, 0, 1),
-              new THREE.Vector3(...cam.posf_normal_cam).normalize(),
+              new THREE.Vector3(...(cam.posf_normal_cam ?? [0, 0, 1])).normalize(),
             );
             return (
               <group

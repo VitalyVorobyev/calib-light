@@ -59,6 +59,7 @@ pub fn get_preset(id: &str) -> Option<SceneConfig> {
 pub fn upward_eink_mono() -> SceneConfig {
     let mut cam = imx287_with_8mm_smount("cam_0", "IMX287 8mm S-mount");
     cam.exposure_ms = 0.8;
+    cam.focus_distance_m = 0.30;
 
     let sources = generate_layout(&LayoutGeneratorParams {
         kind: LayoutKind::FourQuadrant,
@@ -138,6 +139,7 @@ pub fn stereo_highres_cmount() -> SceneConfig {
     );
     cam_l.cam_se3_rig = world_l.inverse();
     cam_l.exposure_ms = 1.2;
+    cam_l.focus_distance_m = baseline_half.hypot(focus_z);
 
     let mut cam_r = imx265_with_50mm_cmount("cam_right", "IMX265 Right (50mm C-mount)");
     let world_r = Pose3::look_at_opencv(
@@ -147,6 +149,7 @@ pub fn stereo_highres_cmount() -> SceneConfig {
     );
     cam_r.cam_se3_rig = world_r.inverse();
     cam_r.exposure_ms = 1.2;
+    cam_r.focus_distance_m = baseline_half.hypot(focus_z);
 
     let sources = generate_layout(&LayoutGeneratorParams {
         kind: LayoutKind::DualBars,
@@ -229,6 +232,7 @@ pub fn tricam_compact_rig() -> SceneConfig {
                 out_of_band_od: 3.0,
             };
             cam.exposure_ms = 0.8;
+            cam.focus_distance_m = ring_r.hypot(focus_z);
             cam
         })
         .collect();
@@ -333,7 +337,9 @@ pub fn scheimpflug_hex_rig() -> SceneConfig {
                 SpectralCurve::from_points(vec![[395.0, 0.85], [405.0, 0.88], [450.0, 0.90]]),
                 Some("405 nm AR-coated S-mount lens estimate".into()),
             );
-            cam.exposure_ms = 0.5;
+            cam.f_number = Tagged::assumed(8.0, Some("Nominal compact Scheimpflug iris setting".into()));
+            cam.focus_distance_m = cam_ring_r.hypot(focus_z);
+            cam.exposure_ms = 1.6;
             cam.cam_se3_rig = world_cam.inverse();
             cam
         })

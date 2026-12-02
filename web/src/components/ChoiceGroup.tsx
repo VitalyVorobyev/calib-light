@@ -13,7 +13,7 @@ interface ChoiceGroupProps<T extends string> {
   value: T | "";
   options: readonly ChoiceOption<T>[];
   onValueChange: (value: T) => void;
-  columns?: 2 | 3 | 4 | 5;
+  columns?: 2 | 3 | 4 | 5 | 6;
   ariaLabel: string;
   className?: string;
 }
@@ -36,7 +36,9 @@ export function ChoiceGroup<T extends string>({
           ? "grid grid-cols-4 gap-1"
           : columns === 5
             ? "grid grid-cols-5 gap-1"
-            : "flex flex-wrap gap-1";
+            : columns === 6
+              ? "grid grid-cols-6 gap-1"
+              : "flex flex-wrap gap-1";
 
   return (
     <div role="radiogroup" aria-label={ariaLabel} className={`${layoutCls} ${className}`}>

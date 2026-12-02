@@ -206,11 +206,14 @@ pub fn evaluate_surface_electrons(
         if e_inc <= 0.0 {
             continue;
         }
-        let wi = (Point3::from(src.position_world_m) - p_world).normalize();
+        let to_src = Point3::from(src.position_world_m) - p_world;
+        let dist = to_src.norm().max(1.0e-6);
+        let wi = to_src / dist;
+        let half_ang = ((src.emitter_radius_mm.max(0.0) * 1.0e-3) / dist).atan();
         let BrdfComponents {
             diffuse_sr_inv,
             specular_sr_inv,
-        } = material.evaluate_brdf(
+        } = material.evaluate_brdf_with_source_angle(
             white_fraction,
             n_world,
             wi,
@@ -218,6 +221,7 @@ pub fn evaluate_surface_electrons(
             src.wavelength_nm,
             src.polarization,
             camera_pol,
+            half_ang,
         );
         let scale = electrons_fn(cos_theta_cam, z_cam_m, src.wavelength_nm) * e_inc;
         out.active_diffuse_e += scale * diffuse_sr_inv;

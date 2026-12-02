@@ -166,6 +166,15 @@ const BANDPASS_OPTIONS: ChoiceOption<string>[] = [
   { value: "850", label: "850" },
 ];
 
+const APERTURE_OPTIONS: ChoiceOption<string>[] = [
+  { value: "2", label: "f/2" },
+  { value: "2.8", label: "f/2.8" },
+  { value: "4", label: "f/4" },
+  { value: "5.6", label: "f/5.6" },
+  { value: "8", label: "f/8" },
+  { value: "11", label: "f/11" },
+];
+
 function ProvenanceBadge({ p }: { p: Provenance }) {
   const tone = p === "measured" ? "normal" : p === "datasheet" ? "neutral" : "warning";
   return <Badge tone={tone}>{p}</Badge>;
@@ -216,6 +225,9 @@ export function SceneControls() {
   const setKeepTargetOnRigSwitch = useCalibLightStore((s) => s.setKeepTargetOnRigSwitch);
   const showSweepEnvelope = useCalibLightStore((s) => s.showSweepEnvelope);
   const setShowSweepEnvelope = useCalibLightStore((s) => s.setShowSweepEnvelope);
+  const showFocusPlane = useCalibLightStore((s) => s.showFocusPlane);
+  const setShowFocusPlane = useCalibLightStore((s) => s.setShowFocusPlane);
+  const irradianceData = useCalibLightStore((s) => s.irradianceData);
   const setWorkspaceTab = useCalibLightStore((s) => s.setWorkspaceTab);
   const setSurfaceMaterial = useCalibLightStore((s) => s.setSurfaceMaterial);
   const optimizeGroups = useCalibLightStore((s) => s.optimizeGroups);
@@ -1333,6 +1345,30 @@ export function SceneControls() {
                         />
                       </Field>
                     </div>
+                    <Field label="LED Emitter Radius (mm)">
+                      <NumberInput
+                        value={Number((scene.lighting.sources[0]?.emitter_radius_mm ?? 1.5).toFixed(2))}
+                        min={0}
+                        max={20}
+                        step={0.5}
+                        onValueChange={(v) => {
+                          if (v === null) return;
+                          updateScene(
+                            (prev) => ({
+                              ...prev,
+                              lighting: {
+                                ...prev.lighting,
+                                sources: prev.lighting.sources.map((s) => ({
+                                  ...s,
+                                  emitter_radius_mm: Math.max(0, v),
+                                })),
+                              },
+                            }),
+                            true,
+                          );
+                        }}
+                      />
+                    </Field>
                     <Button size="sm" onClick={() => void applyGeneratedLayout()}>
                       Regenerate Geometry
                     </Button>
@@ -1480,15 +1516,47 @@ export function SceneControls() {
             <Section
               title="Exposure & Optics"
               actions={
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void autoExposeActiveCamera()}
-                  disabled={loadingAutoExpose}
-                >
-                  <Wand2 className="size-3" />
-                  {loadingAutoExpose ? "Solving…" : "Auto-Exp"}
-                </Button>
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title="Set focus distance to active target center"
+                    onClick={() => {
+                      const cam3d = irradianceData?.cameras_3d.find((c) => c.id === activeCam.id);
+                      const cPos = cam3d?.world_se3_cam.translation ?? [0, 0, 0];
+                      const tPos = scene.active_pose.translation;
+                      const distM = Math.max(
+                        0.05,
+                        Math.hypot(tPos[0] - cPos[0], tPos[1] - cPos[1], tPos[2] - cPos[2]),
+                      );
+                      updateScene(
+                        (prev) => ({
+                          ...prev,
+                          rig: {
+                            ...prev.rig,
+                            cameras: prev.rig.cameras.map((c) =>
+                              c.id === activeCam.id
+                                ? { ...c, focus_distance_m: Number(distM.toFixed(4)) }
+                                : c,
+                            ),
+                          },
+                        }),
+                        true,
+                      );
+                    }}
+                  >
+                    Focus Z
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void autoExposeActiveCamera()}
+                    disabled={loadingAutoExpose}
+                  >
+                    <Wand2 className="size-3" />
+                    {loadingAutoExpose ? "Solving…" : "Auto-Exp"}
+                  </Button>
+                </div>
               }
             >
               <div className="flex flex-col gap-2">
@@ -1512,6 +1580,58 @@ export function SceneControls() {
                     }
                     onValueCommit={() => updateScene((prev) => prev, true)}
                     aria-label="Camera exposure"
+                  />
+                </Field>
+
+                <Field label="Focus Distance (mm)">
+                  <Slider
+                    value={activeCam.focus_distance_m * 1000}
+                    min={50}
+                    max={1200}
+                    step={5}
+                    readout={`${(activeCam.focus_distance_m * 1000).toFixed(0)} mm`}
+                    onValueChange={(v) =>
+                      updateScene((prev) => ({
+                        ...prev,
+                        rig: {
+                          ...prev.rig,
+                          cameras: prev.rig.cameras.map((c) =>
+                            c.id === activeCam.id ? { ...c, focus_distance_m: v / 1000 } : c,
+                          ),
+                        },
+                      }))
+                    }
+                    onValueCommit={() => updateScene((prev) => prev, true)}
+                    aria-label="Camera focus distance"
+                  />
+                </Field>
+
+                <Field label="Aperture (f/#)">
+                  <ChoiceGroup
+                    columns={6}
+                    ariaLabel="Lens aperture f-number"
+                    value={
+                      ["2", "2.8", "4", "5.6", "8", "11"].find(
+                        (s) => Math.abs(Number(s) - activeCam.f_number.value) < 0.15,
+                      ) ?? ""
+                    }
+                    onValueChange={(v) =>
+                      updateScene(
+                        (prev) => ({
+                          ...prev,
+                          rig: {
+                            ...prev.rig,
+                            cameras: prev.rig.cameras.map((c) =>
+                              c.id === activeCam.id
+                                ? { ...c, f_number: { ...c.f_number, value: Number(v) } }
+                                : c,
+                            ),
+                          },
+                        }),
+                        true,
+                      )
+                    }
+                    options={APERTURE_OPTIONS}
                   />
                 </Field>
 
@@ -1577,24 +1697,111 @@ export function SceneControls() {
                     options={BANDPASS_OPTIONS}
                   />
                 </Field>
+
+                {(() => {
+                  const fovH =
+                    (2 * Math.atan(activeCam.width_px / (2 * Math.max(activeCam.fx, 1))) * 180) /
+                    Math.PI;
+                  const fovV =
+                    (2 * Math.atan(activeCam.height_px / (2 * Math.max(activeCam.fy, 1))) * 180) /
+                    Math.PI;
+                  const cam3d = irradianceData?.cameras_3d.find((c) => c.id === activeCam.id);
+                  return (
+                    <div className="rounded-control border border-line bg-ground/60 px-2 py-1 font-mono text-[10px] text-fg-muted">
+                      FOV {fovH.toFixed(1)}°×{fovV.toFixed(1)}°
+                      {cam3d && (
+                        <>
+                          {" "}
+                          · DoF {(cam3d.dof_near_m * 1000).toFixed(0)}–
+                          {cam3d.dof_far_m !== null
+                            ? `${(cam3d.dof_far_m * 1000).toFixed(0)} mm`
+                            : "∞"}
+                          {" · "}σdiff {cam3d.diffraction_sigma_px.toFixed(2)}px
+                          {cam3d.has_scheimpflug ? ` · PoSF ${cam3d.posf_tilt_deg.toFixed(1)}°` : ""}
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </Section>
 
             {uiMode === "expert" && (
-              <Section
-                title="Scheimpflug & Synth"
-                actions={<ProvenanceBadge p={activeCam.qe.provenance} />}
-              >
-                <div className="flex flex-col gap-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <Field label="Tilt τx (deg)">
+              <>
+                <Section
+                  title="Optical System & Sensor"
+                  actions={
+                    scene.rig.cameras.length > 1 ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          updateScene(
+                            (prev) => ({
+                              ...prev,
+                              rig: {
+                                ...prev.rig,
+                                cameras: prev.rig.cameras.map((c) => ({
+                                  ...c,
+                                  focal_length_mm: { ...activeCam.focal_length_mm },
+                                  fx: activeCam.fx,
+                                  fy: activeCam.fy,
+                                  f_number: { ...activeCam.f_number },
+                                  focus_distance_m: activeCam.focus_distance_m,
+                                  pixel_pitch_um: { ...activeCam.pixel_pitch_um },
+                                  psf_sigma_px: { ...activeCam.psf_sigma_px },
+                                  enable_dof: activeCam.enable_dof,
+                                })),
+                              },
+                            }),
+                            true,
+                          )
+                        }
+                      >
+                        Sync to All
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <Field label="Focal (mm)">
                       <NumberInput
-                        value={Number(tiltXDeg.toFixed(2))}
+                        value={Number(activeCam.focal_length_mm.value.toFixed(2))}
+                        min={2}
+                        max={200}
                         step={0.5}
-                        min={-30}
-                        max={30}
                         onValueChange={(v) => {
-                          if (v === null) return;
+                          if (v === null || v <= 0.5) return;
+                          updateScene(
+                            (prev) => ({
+                              ...prev,
+                              rig: {
+                                ...prev.rig,
+                                cameras: prev.rig.cameras.map((c) => {
+                                  if (c.id !== activeCam.id) return c;
+                                  const fPx = (v * 1000) / Math.max(c.pixel_pitch_um.value, 0.1);
+                                  return {
+                                    ...c,
+                                    focal_length_mm: { ...c.focal_length_mm, value: v },
+                                    fx: fPx,
+                                    fy: fPx,
+                                  };
+                                }),
+                              },
+                            }),
+                            true,
+                          );
+                        }}
+                      />
+                    </Field>
+                    <Field label="f-number">
+                      <NumberInput
+                        value={Number(activeCam.f_number.value.toFixed(2))}
+                        min={1.2}
+                        max={22}
+                        step={0.2}
+                        onValueChange={(v) => {
+                          if (v === null || v < 0.8) return;
                           updateScene(
                             (prev) => ({
                               ...prev,
@@ -1602,14 +1809,7 @@ export function SceneControls() {
                                 ...prev.rig,
                                 cameras: prev.rig.cameras.map((c) =>
                                   c.id === activeCam.id
-                                    ? {
-                                        ...c,
-                                        sensor_tilt: {
-                                          kind: "scheimpflug",
-                                          tilt_x_rad: (v * Math.PI) / 180,
-                                          tilt_y_rad: (tiltYDeg * Math.PI) / 180,
-                                        },
-                                      }
+                                    ? { ...c, f_number: { ...c.f_number, value: v } }
                                     : c,
                                 ),
                               },
@@ -1619,14 +1819,44 @@ export function SceneControls() {
                         }}
                       />
                     </Field>
-                    <Field label="Tilt τy (deg)">
+                    <Field label="Pitch (µm)">
                       <NumberInput
-                        value={Number(tiltYDeg.toFixed(2))}
-                        step={0.5}
-                        min={-30}
-                        max={30}
+                        value={Number(activeCam.pixel_pitch_um.value.toFixed(2))}
+                        min={1.0}
+                        max={20.0}
+                        step={0.05}
                         onValueChange={(v) => {
-                          if (v === null) return;
+                          if (v === null || v <= 0.2) return;
+                          updateScene(
+                            (prev) => ({
+                              ...prev,
+                              rig: {
+                                ...prev.rig,
+                                cameras: prev.rig.cameras.map((c) => {
+                                  if (c.id !== activeCam.id) return c;
+                                  const fPx = (c.focal_length_mm.value * 1000) / v;
+                                  return {
+                                    ...c,
+                                    pixel_pitch_um: { ...c.pixel_pitch_um, value: v },
+                                    fx: fPx,
+                                    fy: fPx,
+                                  };
+                                }),
+                              },
+                            }),
+                            true,
+                          );
+                        }}
+                      />
+                    </Field>
+                    <Field label="Base PSF σ">
+                      <NumberInput
+                        value={Number(activeCam.psf_sigma_px.value.toFixed(2))}
+                        min={0}
+                        max={5}
+                        step={0.05}
+                        onValueChange={(v) => {
+                          if (v === null || v < 0) return;
                           updateScene(
                             (prev) => ({
                               ...prev,
@@ -1634,14 +1864,59 @@ export function SceneControls() {
                                 ...prev.rig,
                                 cameras: prev.rig.cameras.map((c) =>
                                   c.id === activeCam.id
-                                    ? {
-                                        ...c,
-                                        sensor_tilt: {
-                                          kind: "scheimpflug",
-                                          tilt_x_rad: (tiltXDeg * Math.PI) / 180,
-                                          tilt_y_rad: (v * Math.PI) / 180,
-                                        },
-                                      }
+                                    ? { ...c, psf_sigma_px: { ...c.psf_sigma_px, value: v } }
+                                    : c,
+                                ),
+                              },
+                            }),
+                            true,
+                          );
+                        }}
+                      />
+                    </Field>
+                    <Field label="Width (px)">
+                      <NumberInput
+                        value={activeCam.width_px}
+                        min={120}
+                        max={4096}
+                        step={16}
+                        onValueChange={(v) => {
+                          if (v === null) return;
+                          const wPx = Math.max(120, Math.round(v));
+                          updateScene(
+                            (prev) => ({
+                              ...prev,
+                              rig: {
+                                ...prev.rig,
+                                cameras: prev.rig.cameras.map((c) =>
+                                  c.id === activeCam.id
+                                    ? { ...c, width_px: wPx, cx: wPx * 0.5 }
+                                    : c,
+                                ),
+                              },
+                            }),
+                            true,
+                          );
+                        }}
+                      />
+                    </Field>
+                    <Field label="Height (px)">
+                      <NumberInput
+                        value={activeCam.height_px}
+                        min={120}
+                        max={4096}
+                        step={16}
+                        onValueChange={(v) => {
+                          if (v === null) return;
+                          const hPx = Math.max(120, Math.round(v));
+                          updateScene(
+                            (prev) => ({
+                              ...prev,
+                              rig: {
+                                ...prev.rig,
+                                cameras: prev.rig.cameras.map((c) =>
+                                  c.id === activeCam.id
+                                    ? { ...c, height_px: hPx, cy: hPx * 0.5 }
                                     : c,
                                 ),
                               },
@@ -1652,33 +1927,137 @@ export function SceneControls() {
                       />
                     </Field>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <SegmentedControl
-                      size="sm"
-                      value={String(renderOptions.supersample)}
-                      onValueChange={(v) => {
-                        if (!v) return;
-                        setRenderOptions({ ...renderOptions, supersample: Number(v) });
-                      }}
-                      options={[
-                        { value: "1", label: "1× SS" },
-                        { value: "2", label: "2× SS" },
-                      ]}
-                      aria-label="Supersampling"
-                    />
-                    <Switch
-                      checked={renderOptions.apply_psf}
-                      onCheckedChange={(v) => setRenderOptions({ ...renderOptions, apply_psf: v })}
-                      label="PSF"
-                    />
-                    <Switch
-                      checked={renderOptions.add_noise}
-                      onCheckedChange={(v) => setRenderOptions({ ...renderOptions, add_noise: v })}
-                      label="Noise"
-                    />
+                </Section>
+
+                <Section
+                  title="Scheimpflug & Synth"
+                  actions={<ProvenanceBadge p={activeCam.qe.provenance} />}
+                >
+                  <div className="flex flex-col gap-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <Field label="Tilt τx (deg)">
+                        <NumberInput
+                          value={Number(tiltXDeg.toFixed(2))}
+                          step={0.5}
+                          min={-30}
+                          max={30}
+                          onValueChange={(v) => {
+                            if (v === null) return;
+                            updateScene(
+                              (prev) => ({
+                                ...prev,
+                                rig: {
+                                  ...prev.rig,
+                                  cameras: prev.rig.cameras.map((c) =>
+                                    c.id === activeCam.id
+                                      ? {
+                                          ...c,
+                                          sensor_tilt: {
+                                            kind: "scheimpflug",
+                                            tilt_x_rad: (v * Math.PI) / 180,
+                                            tilt_y_rad: (tiltYDeg * Math.PI) / 180,
+                                          },
+                                        }
+                                      : c,
+                                  ),
+                                },
+                              }),
+                              true,
+                            );
+                          }}
+                        />
+                      </Field>
+                      <Field label="Tilt τy (deg)">
+                        <NumberInput
+                          value={Number(tiltYDeg.toFixed(2))}
+                          step={0.5}
+                          min={-30}
+                          max={30}
+                          onValueChange={(v) => {
+                            if (v === null) return;
+                            updateScene(
+                              (prev) => ({
+                                ...prev,
+                                rig: {
+                                  ...prev.rig,
+                                  cameras: prev.rig.cameras.map((c) =>
+                                    c.id === activeCam.id
+                                      ? {
+                                          ...c,
+                                          sensor_tilt: {
+                                            kind: "scheimpflug",
+                                            tilt_x_rad: (tiltXDeg * Math.PI) / 180,
+                                            tilt_y_rad: (v * Math.PI) / 180,
+                                          },
+                                        }
+                                      : c,
+                                  ),
+                                },
+                              }),
+                              true,
+                            );
+                          }}
+                        />
+                      </Field>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <SegmentedControl
+                        size="sm"
+                        value={String(renderOptions.supersample)}
+                        onValueChange={(v) => {
+                          if (!v) return;
+                          setRenderOptions({ ...renderOptions, supersample: Number(v) });
+                        }}
+                        options={[
+                          { value: "1", label: "1× SS" },
+                          { value: "2", label: "2× SS" },
+                        ]}
+                        aria-label="Supersampling"
+                      />
+                      <Switch
+                        checked={renderOptions.apply_psf}
+                        onCheckedChange={(v) => setRenderOptions({ ...renderOptions, apply_psf: v })}
+                        label="PSF"
+                      />
+                      <Switch
+                        checked={activeCam.enable_dof}
+                        onCheckedChange={(v) =>
+                          updateScene(
+                            (prev) => ({
+                              ...prev,
+                              rig: {
+                                ...prev.rig,
+                                cameras: prev.rig.cameras.map((c) =>
+                                  c.id === activeCam.id ? { ...c, enable_dof: v } : c,
+                                ),
+                              },
+                            }),
+                            true,
+                          )
+                        }
+                        label="DoF"
+                      />
+                      <Switch
+                        checked={renderOptions.add_noise}
+                        onCheckedChange={(v) => setRenderOptions({ ...renderOptions, add_noise: v })}
+                        label="Noise"
+                      />
+                      <Switch
+                        checked={renderOptions.apply_cover_parallax}
+                        onCheckedChange={(v) =>
+                          setRenderOptions({ ...renderOptions, apply_cover_parallax: v })
+                        }
+                        label="Cover Refr."
+                      />
+                      <Switch
+                        checked={showFocusPlane}
+                        onCheckedChange={setShowFocusPlane}
+                        label="Focus Plane"
+                      />
+                    </div>
                   </div>
-                </div>
-              </Section>
+                </Section>
+              </>
             )}
           </div>
         )}

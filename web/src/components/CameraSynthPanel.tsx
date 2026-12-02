@@ -171,6 +171,10 @@ export function CameraSynthPanel() {
               { label: "Act/Amb", value: `${m.active_to_ambient_ratio.toFixed(1)}×` },
               { label: "Glare p95", value: `${(m.p95_glare_fraction * 100).toFixed(1)}%` },
               { label: "Sat", value: `${(m.saturated_fraction * 100).toFixed(1)}%` },
+              { label: "PSF σ", value: `${(m.mean_psf_sigma_px ?? 0).toFixed(2)} px` },
+              ...((m.mean_cover_parallax_px ?? 0) > 0.01
+                ? [{ label: "Parallax", value: `${(m.mean_cover_parallax_px ?? 0).toFixed(2)} px` }]
+                : []),
               { label: "CRLB", value: `${m.crlb_proxy_px.toFixed(3)} px` },
             ]}
           />

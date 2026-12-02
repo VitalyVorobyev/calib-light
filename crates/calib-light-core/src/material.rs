@@ -281,6 +281,32 @@ impl TargetMaterial {
         source_pol: PolarizationState,
         camera_pol: PolarizationState,
     ) -> BrdfComponents {
+        self.evaluate_brdf_with_source_angle(
+            white_fraction,
+            n,
+            wi,
+            wo,
+            wavelength_nm,
+            source_pol,
+            camera_pol,
+            0.0,
+        )
+    }
+
+    /// Evaluate diffuse and specular BRDF components (`sr^-1`) with finite-emitter solid-angle
+    /// GGX slope broadening (`source_half_angle_rad` subtended by LED emitter at the surface point).
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_brdf_with_source_angle(
+        &self,
+        white_fraction: f64,
+        n: Vector3<f64>,
+        wi: Vector3<f64>,
+        wo: Vector3<f64>,
+        wavelength_nm: f64,
+        source_pol: PolarizationState,
+        camera_pol: PolarizationState,
+        source_half_angle_rad: f64,
+    ) -> BrdfComponents {
         let ndotl = n.dot(&wi);
         let ndotv = n.dot(&wo);
         if ndotl <= 0.0 || ndotv <= 0.0 {
@@ -343,7 +369,11 @@ impl TargetMaterial {
                 let ndoth = n.dot(&h).clamp(0.0, 1.0);
                 let vdoth = wo.dot(&h).clamp(0.0, 1.0);
                 let rough = self.ggx_roughness.value.clamp(0.02, 1.0);
-                let alpha = rough * rough;
+                let alpha_base = rough * rough;
+                let half_ang = (0.5 * source_half_angle_rad.max(0.0)).min(0.75);
+                let alpha = (alpha_base * alpha_base + half_ang * half_ang)
+                    .sqrt()
+                    .min(1.0);
                 let a2 = alpha * alpha;
                 let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
                 let d_ggx = a2 / (PI * denom * denom).max(1e-18);

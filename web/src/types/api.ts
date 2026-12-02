@@ -65,6 +65,7 @@ export interface LightSource {
   wavelength_nm: number;
   beam: BeamProfile;
   polarization: PolarizationState;
+  emitter_radius_mm?: number;
 }
 
 export interface AmbientConfig {
@@ -278,6 +279,8 @@ export interface CameraSpec {
   black_level_dn: number;
   psf_sigma_px: Tagged<number>;
   enable_vignetting: boolean;
+  focus_distance_m: number;
+  enable_dof: boolean;
   cam_se3_rig: Pose3;
 }
 
@@ -354,6 +357,7 @@ export interface ResolvedSource3d {
   wavelength_nm: number;
   beam: BeamProfile;
   polarization: PolarizationState;
+  emitter_radius_mm?: number;
   cone_angle_rad: number;
 }
 
@@ -365,6 +369,12 @@ export interface Camera3dInfo {
   has_scheimpflug: boolean;
   tilt_x_deg: number;
   tilt_y_deg: number;
+  focus_distance_m: number;
+  posf_normal_cam: [number, number, number];
+  posf_tilt_deg: number;
+  dof_near_m: number;
+  dof_far_m: number | null;
+  diffraction_sigma_px: number;
 }
 
 export interface IrradianceResponse {
@@ -379,6 +389,7 @@ export interface RenderOptions {
   add_noise: boolean;
   seed: number;
   apply_psf: boolean;
+  apply_cover_parallax: boolean;
 }
 
 export interface ProjectedFeatureGt {
@@ -404,6 +415,10 @@ export interface CameraImageMetrics {
   target_coverage_fraction: number;
   visible_gt_features: number;
   crlb_proxy_px: number;
+  mean_psf_sigma_px?: number;
+  max_psf_sigma_px?: number;
+  diffraction_sigma_px?: number;
+  mean_cover_parallax_px?: number;
 }
 
 export interface FeatureMatchError {

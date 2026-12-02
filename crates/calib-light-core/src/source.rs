@@ -164,10 +164,17 @@ pub struct LightSource {
     pub beam: BeamProfile,
     #[serde(default)]
     pub polarization: PolarizationState,
+    /// Physical emitter half-width / radius in millimeters (`mm`) for specular highlight softening.
+    #[serde(default = "default_emitter_radius_mm")]
+    pub emitter_radius_mm: f64,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_emitter_radius_mm() -> f64 {
+    1.5
 }
 
 /// Ambient background illumination on the target plane.
@@ -243,6 +250,8 @@ pub struct ResolvedSource {
     pub wavelength_nm: f64,
     pub beam: BeamProfile,
     pub polarization: PolarizationState,
+    #[serde(default)]
+    pub emitter_radius_mm: f64,
 }
 
 /// Resolve every enabled source into World coordinates.
@@ -294,6 +303,7 @@ pub fn resolve_world_sources(
                 wavelength_nm: src.wavelength_nm,
                 beam: src.beam.clone(),
                 polarization: src.polarization,
+                emitter_radius_mm: src.emitter_radius_mm.max(0.0),
             })
         })
         .collect()
@@ -389,6 +399,7 @@ pub fn generate_layout(params: &LayoutGeneratorParams) -> Vec<LightSource> {
                         wavelength_nm: params.wavelength_nm,
                         beam: beam.clone(),
                         polarization: params.polarization,
+                        emitter_radius_mm: 1.5,
                     }
                 })
                 .collect()
@@ -426,6 +437,7 @@ pub fn generate_layout(params: &LayoutGeneratorParams) -> Vec<LightSource> {
                         wavelength_nm: params.wavelength_nm,
                         beam: beam.clone(),
                         polarization: params.polarization,
+                        emitter_radius_mm: 1.5,
                     });
                 }
             }
@@ -460,6 +472,7 @@ pub fn generate_layout(params: &LayoutGeneratorParams) -> Vec<LightSource> {
                     wavelength_nm: params.wavelength_nm,
                     beam: beam.clone(),
                     polarization: params.polarization,
+                    emitter_radius_mm: 1.5,
                 }
             })
             .collect(),

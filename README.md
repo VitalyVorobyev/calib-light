@@ -1,58 +1,122 @@
 # CalibLight
 
-An interactive lighting design and simulation tool for high-precision camera calibration.
+[![Handbook](https://img.shields.io/badge/handbook-GitHub%20Pages-0ea5e9)](https://vitalyvorobyev.github.io/calib-light/)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![Rust](https://img.shields.io/badge/rust-1.93%2B-orange.svg)](https://www.rust-lang.org)
 
-## Problem
+**CalibLight** is a local-first radiometric illumination, optical imaging, and calibration-target workbench built in **Rust** and **React** (`@vitavision/*` / `lab-ui`) for high-precision machine-vision calibration.
 
-A stationary industrial sensor looks upwards from a horizontal surface. A cobot moves and tilts a PocketBook E Ink reader used as a programmable planar calibration target. External LED illumination is needed to reduce sensitivity to ambient light and enable short exposures without compromising calibration quality.
+It lets camera and optical engineers co-design LED geometry, wavelengths, polarization, lenses, apertures, focus planes, and reflective calibration targets across full **6-DoF pose envelopes** — and immediately verify feature localization accuracy with real Rust detectors (`ringgrid` photometric refinement and `calib-targets` `PuzzleBoard`) rather than guessing from irradiance maps alone.
 
-The goal is to design an illumination system that works across the actual calibration pose range, rather than optimizing lighting for a single target position.
+![CalibLight Studio — Stereo 50mm C-Mount Rig with Photometric RingGrid Evaluation](docs/assets/studio-stereo-50mm.png)
+*Stereo IMX265 50 mm C-mount rig (`120 mm` baseline, dual `630 nm` LED bars) illuminating a `9×10` hexagonal `RingGrid` (`Origin Dots`) target: live 3D irradiance overlay alongside synthesized 12-bit camera capture reaching `85/85 (100%)` photometric ring localization at `0.009 px` RMS.*
 
-## Product intent
+---
 
-Build a local interactive application that lets an engineer explore illumination geometry, LED wavelengths and power, target poses, and optical components; visualize irradiance and predicted camera images; and compare candidate designs quantitatively.
+## Visual Tour
 
-The ultimate objective is accurate and repeatable calibration feature localization, not merely uniform illumination or visually attractive rendering.
+### Surface / BRDF Goniometer Lab
 
-## Technology direction
+Calibration targets behave very differently at oblique angles: an E Ink display sits behind cover glass, whereas ceramic, paper, or bare metal respond completely differently to polarized light and grazing incidence. The dedicated **Surface Lab** provides a virtual 3D optical goniometer with movable test source/observer, explicit 3-layer `LayeredDielectric` (Fresnel + Beer–Lambert + depolarizing microcapsules + Snell cover parallax) and `Conductor` models, angular glare vs. contrast plots, and an explicit **Apply to Studio** workflow.
 
-- Prefer Rust for simulation, numerical computation, optimization, and integration with existing calibration and feature-detection libraries.
-- Prefer React with TypeScript for the interactive UI. Use an existing 3D visualization library where useful.
-- Keep the application local-first. A browser-based frontend with a Rust backend or a Tauri desktop application are both acceptable; choose the simpler fit.
-- Avoid introducing Python, a separate rendering engine, or commercial optical-design software unless a demonstrated requirement cannot reasonably be met by the core stack. External solvers may be optional validation or high-fidelity tools later.
-- Do not build a general-purpose ray tracer, distributed platform, plugin system, or elaborate framework upfront.
+![CalibLight Surface Lab — 3D Optical Goniometer and Angular BRDF Analysis](docs/assets/surface-brdf-lab.png)
+*Virtual optical goniometer inspecting `E Ink AG` (`LayeredDielectric`) at `30°` incidence: live diffuse/specular BRDF lobes, `157 µm` cover-glass refraction parallax readout, and specular contrast-collapse plot.*
 
-Read [PROBLEM.md](docs/PROBLEM.md) for the physical scope and [MVP.md](docs/MVP.md) for priorities and acceptance criteria. Read [RESEARCH.md](docs/RESEARCH.md) for promising physical models, experiments, and design hypotheses worth preserving beyond the MVP. See [SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md), [ROADMAP.md](docs/ROADMAP.md), [ADRs](docs/adrs/), and the [CalibLight Handbook](https://vitalyvorobyev.github.io/calib-light/) (`book/`) for full physical equations, architecture, and the cobot measurement protocol.
+### Configurable Optics, Thin-Lens DoF & Scheimpflug Focus Planes
+
+Switch between **`Simple`** and **`Expert`** modes without leaving the workbench: adjust working distance, focal length, aperture (`f/2`–`f/11`), focus distance (`Focus Z`), pixel pitch, bandpass filters, polarizer orientation, Scheimpflug sensor tilts $(\tau_x, \tau_y)$, and preview the tilted **3D Plane of Sharp Focus** alongside spatially varying Circle-of-Confusion blur and cover-glass refraction shifts.
+
+![CalibLight Studio — 6-Camera Scheimpflug 405nm Rig with Tilted Plane of Sharp Focus](docs/assets/studio-scheimpflug-focus.png)
+*Six-camera IMX287 Scheimpflug rig ($\tau_y = 14.83^\circ$, `405 nm` bandpass) with **Focus Plane** (`PoSF 75.5°`), `PSF σ = 1.34 px`, and `calib-targets` PuzzleBoard detecting `63/63 (100%)` corners.*
+
+---
+
+## Key Capabilities
+
+- **True SI Radiometry & LED Emission**: Exact hemispherical normalization of $\cos^m\theta$ and tabulated polar curves, inverse-square falloff, $\cos\theta_i$ incidence, linear group superposition, finite emitter area GGX highlight softening, and strict `World` / `Rig` / `Camera` / `Target` mount frames.
+- **Explicit Multi-Layer BRDF & Polarization**: Exact $(R_s, R_p)$ Fresnel for dielectrics (Brewster extinction) and complex $(n, k)$ conductors, double-pass cover transmission, depolarizing subsurface substrates vs. polarized first-surface glare, and Snell's law cover-glass refraction parallax.
+- **Thin-Lens DoF, Diffraction & Scheimpflug Optics**: Brown–Conrady 5 distortion with analytic-Jacobian undistortion, OpenCV Scheimpflug homography, $\cos^4\theta$ & $f/\#$ radiometric throughput, Airy diffraction limit, Scheimpflug Plane of Sharp Focus geometry, and semigroup Gaussian defocus blur stack.
+- **EMVA 1288 Sensor Pipeline & Detector Evaluation**: Spectral QE ($\text{e}^-/\gamma$), dark current, deterministic Poisson shot + Gaussian read noise, full-well clipping, CRLB edge-localization noise floor proxy, and automated matching with `ringgrid` (`CircleRefinementMethod::Photometric`) and `calib-targets` (`PuzzleBoard`).
+- **Engineering Optimizers & Importer**: Linear-superposition per-group LED uniformity balance, camera auto-exposure solver with LED/bandpass mismatch warnings, A/B power-matched layout & frame comparison, provenance tagging (`Measured`, `Datasheet`, `Assumed`), and `vision-calibration` JSON rig/pose import.
+
+---
+
+## Documentation & Technical Handbook
+
+The physics derivations, explicit model boundaries, automated verification matrix, and step-by-step **Cobot & Camera Measurement Protocol** are published in the **CalibLight Handbook**:
+
+- **[CalibLight Handbook (GitHub Pages)](https://vitalyvorobyev.github.io/calib-light/)** *(source in [`book/`](book/))*
+- **[System Architecture & Design](docs/SYSTEM_DESIGN.md)**
+- **[Development & Release Roadmap](docs/ROADMAP.md)**
+- **[Problem Scope](docs/PROBLEM.md)** · **[Research Notes](docs/RESEARCH.md)** · **[Architecture Decision Records](docs/adrs/)**
+
+---
 
 ## Quickstart
 
-### 1. Run all Rust tests and lints
+### 1. Run All Rust Tests & Lints
+
 ```bash
 cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-### 2. Development mode (backend + hot-reload web studio)
+### 2. Development Mode (Rust API + Hot-Reload Web Studio)
+
 Start the local Rust simulation server:
+
 ```bash
 cargo run -p calib-light-server
 ```
-In another terminal, start the frontend studio (built with `@vitavision/*` / `lab-ui`):
+
+In a second terminal, start the frontend workbench (requires [Bun](https://bun.sh)):
+
 ```bash
 cd web && bun install && bun run dev
 ```
+
 Open `http://127.0.0.1:5173`.
 
-### 3. Single-server production mode
+### 3. Single-Server Production Mode
+
 ```bash
 cd web && bun install && bun run build && cd ..
 cargo run --release -p calib-light-server -- --static-dir web/dist
 ```
+
 Open `http://127.0.0.1:3030`.
 
 ### 4. Headless CLI
+
 ```bash
-cargo run -p calib-light-cli -- presets
-cargo run -p calib-light-cli -- dump-preset upward_eink_mono -o /tmp/scene.json
-cargo run -p calib-light-cli -- render /tmp/scene.json --out-png /tmp/frame.png --eval-detector
-cargo run -p calib-light-cli -- sweep /tmp/scene.json --out-csv /tmp/sweep.csv
+cargo run --release -p calib-light-cli -- presets
+cargo run --release -p calib-light-cli -- dump-preset stereo_highres_cmount -o /tmp/scene.json
+cargo run --release -p calib-light-cli -- render /tmp/scene.json --out-png /tmp/frame.png --eval-detector
+cargo run --release -p calib-light-cli -- sweep /tmp/scene.json --out-csv /tmp/sweep.csv --eval-detector
+cargo run --release -p calib-light-cli -- import-rig /path/to/calib_export.json --sensor imx287 -o /tmp/rig.json
 ```
+
+---
+
+## Workspace Layout
+
+| Path | Role |
+|---|---|
+| [`crates/calib-light-core`](crates/calib-light-core) | Radiometry, multi-layer BRDF, DoF/Scheimpflug optics, EMVA 1288 image synth, optimizers, importer |
+| [`crates/calib-light-eval`](crates/calib-light-eval) | Production Rust detector evaluation (`ringgrid` photometric & `calib-targets` PuzzleBoard) |
+| [`crates/calib-light-server`](crates/calib-light-server) | Local Axum REST API and static SPA host |
+| [`crates/calib-light-cli`](crates/calib-light-cli) | Headless CLI for scripting sweeps, A/B comparisons, and CI regression checks |
+| [`web/`](web) | React 19 + TypeScript + Tailwind v4 + Three.js interactive workbench (`@vitavision/*` / `lab-ui`) |
+| [`book/`](book) | KaTeX-enabled `mdBook` technical handbook & cobot measurement protocol |
+| [`docs/`](docs) | Architecture, ADRs, problem specification, screenshots, and roadmap |
+
+---
+
+## License
+
+Dual-licensed under either of:
+
+- **MIT License** ([`LICENSE-MIT`](LICENSE-MIT))
+- **Apache License, Version 2.0** ([`LICENSE-APACHE`](LICENSE-APACHE))
+
+at your option. Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

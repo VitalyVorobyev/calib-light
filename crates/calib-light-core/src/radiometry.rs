@@ -241,7 +241,8 @@ pub fn evaluate_surface_electrons(
             PolarizationState::Unpolarized => 1.0,
             PolarizationState::LinearVertical | PolarizationState::LinearHorizontal => 0.5,
         };
-        let l_amb = pol_diff * ambient_w_m2 * (rho_d / std::f64::consts::PI);
+        let cover_trans = material.cover_double_pass_transmittance(0.75, cos_theta_cam.max(0.1));
+        let l_amb = pol_diff * cover_trans * ambient_w_m2 * (rho_d / std::f64::consts::PI);
         out.ambient_e = l_amb * electrons_fn(cos_theta_cam, z_cam_m, ambient_wavelength_nm);
     }
 

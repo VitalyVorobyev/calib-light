@@ -4,6 +4,7 @@ pub mod geometry;
 pub mod importer;
 pub mod material;
 pub mod metrics;
+pub mod optimize;
 pub mod pattern;
 pub mod presets;
 pub mod radiometry;
@@ -16,10 +17,18 @@ pub use camera::{CameraRig, CameraSpec, DistortionModel, OpticalFilter, SensorTi
 pub use error::CoreError;
 pub use geometry::{NamedPose, Pose3, PoseSweepConfig, SweepAxis};
 pub use importer::{ImportedCalibration, SensorTemplate, import_vision_calibration_json};
-pub use material::{BrdfComponents, TargetMaterial};
+pub use material::{
+    BrdfAngleSample, BrdfComponents, BrdfEvalReport, BrdfEvalRequest, BrdfPolarGrid,
+    BrdfSpectralSample, MaterialPreset, PolarizationComparisonRow, SurfaceModel, TargetMaterial,
+    fresnel_conductor_sp, fresnel_dielectric_sp, get_material_preset, list_material_presets,
+};
 pub use metrics::{
     ComparisonDeltas, LayoutComparison, PoseEvalResult, PoseSweepResult, SweepAggregateSummary,
     compare_layouts, evaluate_pose_sweep, sweep_to_csv,
+};
+pub use optimize::{
+    AutoExposeResult, GroupOptimizationResult, check_filter_led_mismatch, optimize_group_scales,
+    suggest_camera_exposure,
 };
 pub use pattern::{
     CompiledPattern, RingGridCoding, RingGridLattice, TargetFeatureGt, TargetPattern,
@@ -520,5 +529,112 @@ mod tests {
         assert!(cmp.deltas.power_matched);
         let csv = sweep_to_csv(&cmp.baseline);
         assert_eq!(csv.lines().count(), 1 + 4 * 3);
+    }
+
+    #[test]
+    fn fresnel_layered_brdf_parallax_and_material_presets_behave_physically() {
+        // 1. Dielectric Fresnel at normal incidence and Brewster angle
+        let n = 1.5;
+        let (rs0, rp0) = fresnel_dielectric_sp(1.0, n);
+        let expected0 = ((n - 1.0) / (n + 1.0)).powi(2);
+        assert!((rs0 - expected0).abs() < 1e-12);
+        assert!((rp0 - expected0).abs() < 1e-12);
+
+        let brewster = n.atan();
+        let (_rs_b, rp_b) = fresnel_dielectric_sp(brewster.cos(), n);
+        assert!(rp_b < 1e-12, "Rp at Brewster angle should vanish, got {rp_b}");
+
+        // 2. Conductor Fresnel has much higher reflectance than glass at normal incidence
+        let (rs_m, rp_m) = fresnel_conductor_sp(1.0, 1.35, 6.2);
+        assert!(rs_m > 0.85 && rp_m > 0.85);
+
+        // 3. Five built-in material presets serialize cleanly and produce valid goniometer reports
+        let presets = list_material_presets();
+        assert_eq!(presets.len(), 5);
+        for p in &presets {
+            let report = p.material.evaluate_goniometer(&BrdfEvalRequest {
+                material: p.material.clone(),
+                incident_deg: 30.0,
+                view_deg: -30.0,
+                wavelength_nm: 525.0,
+                source_pol: PolarizationState::Unpolarized,
+                camera_pol: PolarizationState::Unpolarized,
+            });
+            assert_eq!(report.angular_slice.len(), 85);
+            assert_eq!(
+                report.polar_grid.diffuse_values.len(),
+                report.polar_grid.n_theta * report.polar_grid.n_phi
+            );
+            assert_eq!(report.polarization_comparison.len(), 3);
+            // Cross-pol should reduce glare fraction compared to unpolarized at the specular angle
+            let unpol = &report.polarization_comparison[0];
+            let xpol = &report.polarization_comparison[2];
+            assert!(xpol.specular < unpol.specular);
+        }
+
+        // 4. Layered cover parallax is 0 at normal incidence and positive at 30 deg
+        let eink = get_material_preset("eink_satin").unwrap();
+        assert!(eink.cover_parallax_shift_um(0.0).abs() < 1e-12);
+        assert!(eink.cover_parallax_shift_um(30.0_f64.to_radians()) > 100.0);
+        let paper = get_material_preset("matte_paper").unwrap();
+        assert_eq!(paper.cover_parallax_shift_um(30.0_f64.to_radians()), 0.0);
+    }
+
+    #[test]
+    fn group_optimizer_improves_tilted_uniformity_and_auto_expose_hits_target() {
+        // Tilted target under 4-quadrant lighting creates asymmetry that group scaling reduces
+        let mut s = presets::upward_eink_mono();
+        let tilted = Pose3::from_xyz_deg_translation(22.0, -14.0, 0.0, [0.02, -0.01, 0.28]);
+        let opt = optimize_group_scales(&s, &tilted, 24, 24, true);
+        assert!(opt.group_scales.len() >= 2);
+        assert!(
+            opt.after.cv < opt.before.cv,
+            "expected optimized CV ({}) < before CV ({})",
+            opt.after.cv,
+            opt.before.cv
+        );
+        assert!(
+            (opt.total_power_w - s.lighting.total_optical_power_w()).abs() < 0.05,
+            "preserve_total_power should hold: {} vs {}",
+            opt.total_power_w,
+            s.lighting.total_optical_power_w()
+        );
+
+        // Auto-exposure brings mean white DN near 70% of 12-bit dynamic range
+        s.rig.cameras[0].width_px = 120;
+        s.rig.cameras[0].height_px = 90;
+        s.rig.cameras[0].fx = 190.0;
+        s.rig.cameras[0].fy = 190.0;
+        s.rig.cameras[0].cx = 60.0;
+        s.rig.cameras[0].cy = 45.0;
+        s.rig.cameras[0].exposure_ms = 0.2;
+        let auto = suggest_camera_exposure(&s, &s.rig.cameras[0], &s.active_pose, 0.70).unwrap();
+        assert!(auto.filter_pass_warning.is_none());
+        assert!(
+            (auto.predicted_white_dn - auto.target_white_dn).abs() < auto.target_white_dn * 0.15,
+            "predicted {} vs target {}",
+            auto.predicted_white_dn,
+            auto.target_white_dn
+        );
+
+        // Mismatched filter triggers explicit warning
+        let mut mismatch = presets::tricam_compact_rig();
+        mismatch.rig.cameras[0].width_px = 120;
+        mismatch.rig.cameras[0].height_px = 90;
+        mismatch.rig.cameras[0].fx = 190.0;
+        mismatch.rig.cameras[0].fy = 190.0;
+        mismatch.rig.cameras[0].cx = 60.0;
+        mismatch.rig.cameras[0].cy = 45.0;
+        for src in &mut mismatch.lighting.sources {
+            src.wavelength_nm = 525.0;
+        }
+        let warn_res = suggest_camera_exposure(
+            &mismatch,
+            &mismatch.rig.cameras[0],
+            &mismatch.active_pose,
+            0.70,
+        )
+        .unwrap();
+        assert!(warn_res.filter_pass_warning.is_some());
     }
 }

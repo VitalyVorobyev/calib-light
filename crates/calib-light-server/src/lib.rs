@@ -9,11 +9,13 @@ use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use calib_light_core::{
-    CameraImageMetrics, CoreError, ImportedCalibration, IrradianceGrid, LayoutComparison,
-    LayoutGeneratorParams, LightSource, NamedPose, Pose3, PoseSweepResult, PresetSummary,
-    ProjectedFeatureGt, RenderOptions, ResolvedSource, SceneConfig, SensorTemplate, SensorTilt,
-    compare_layouts, compute_target_irradiance, evaluate_pose_sweep, generate_layout, get_preset,
-    import_vision_calibration_json, list_presets, render_camera_image, resolve_world_sources,
+    AutoExposeResult, BrdfEvalReport, BrdfEvalRequest, CameraImageMetrics, CoreError,
+    GroupOptimizationResult, ImportedCalibration, IrradianceGrid, LayoutComparison,
+    LayoutGeneratorParams, LightSource, MaterialPreset, NamedPose, Pose3, PoseSweepResult,
+    PresetSummary, ProjectedFeatureGt, RenderOptions, ResolvedSource, SceneConfig, SensorTemplate,
+    SensorTilt, compare_layouts, compute_target_irradiance, evaluate_pose_sweep, generate_layout,
+    get_preset, import_vision_calibration_json, list_material_presets, list_presets,
+    optimize_group_scales, render_camera_image, resolve_world_sources, suggest_camera_exposure,
     sweep_to_csv,
 };
 use calib_light_eval::{
@@ -174,6 +176,8 @@ pub struct CompareRequest {
     pub baseline: SceneConfig,
     pub candidate: SceneConfig,
     #[serde(default)]
+    pub camera_id: Option<String>,
+    #[serde(default)]
     pub grid_nx: Option<usize>,
     #[serde(default)]
     pub grid_ny: Option<usize>,
@@ -190,6 +194,39 @@ pub struct CompareResponse {
     pub candidate_irradiance: IrradianceGrid,
     pub baseline_detector: Option<SweepDetectorSummary>,
     pub candidate_detector: Option<SweepDetectorSummary>,
+    pub camera_id: String,
+    pub camera_width: u32,
+    pub camera_height: u32,
+    pub baseline_camera_png_base64: Option<String>,
+    pub candidate_camera_png_base64: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct OptimizeGroupsRequest {
+    pub scene: SceneConfig,
+    #[serde(default)]
+    pub pose: Option<Pose3>,
+    #[serde(default)]
+    pub grid_nx: Option<usize>,
+    #[serde(default)]
+    pub grid_ny: Option<usize>,
+    #[serde(default = "default_true_bool")]
+    pub preserve_total_power: bool,
+}
+
+fn default_true_bool() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+pub struct AutoExposeRequest {
+    pub scene: SceneConfig,
+    #[serde(default)]
+    pub camera_id: Option<String>,
+    #[serde(default)]
+    pub pose: Option<Pose3>,
+    #[serde(default)]
+    pub target_fraction: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -295,37 +332,78 @@ async fn irradiance_eval(
     }))
 }
 
-async fn render_frame(Json(req): Json<RenderRequest>) -> Result<Json<RenderResponse>, ApiError> {
-    let pose = req.pose.unwrap_or(req.scene.active_pose);
-    let camera = match &req.camera_id {
-        Some(cid) => req
-            .scene
+fn select_camera<'a>(
+    scene: &'a SceneConfig,
+    camera_id: Option<&str>,
+) -> Result<&'a calib_light_core::CameraSpec, ApiError> {
+    match camera_id {
+        Some(cid) => scene
             .rig
             .cameras
             .iter()
-            .find(|c| &c.id == cid)
-            .ok_or_else(|| ApiError::not_found(format!("camera '{cid}' not found")))?,
-        None => req
-            .scene
+            .find(|c| c.id == cid)
+            .ok_or_else(|| ApiError::not_found(format!("camera '{cid}' not found"))),
+        None => scene
             .rig
             .cameras
             .first()
-            .ok_or_else(|| ApiError::bad_request("rig has zero cameras"))?,
-    };
-    let opts = req.render_options.unwrap_or_default();
-    let compiled = req.scene.target.pattern.compile()?;
-    let synth = render_camera_image(&req.scene, &compiled, camera, &pose, &opts)?;
+            .ok_or_else(|| ApiError::bad_request("rig has zero cameras")),
+    }
+}
 
+fn encode_gray_png_base64(gray_u8: &[u8], width: u32, height: u32) -> Result<String, ApiError> {
     let mut png_bytes = Vec::new();
     let encoder = PngEncoder::new(Cursor::new(&mut png_bytes));
     encoder
-        .write_image(
-            &synth.gray_u8,
-            synth.width,
-            synth.height,
-            image::ExtendedColorType::L8,
-        )
+        .write_image(gray_u8, width, height, image::ExtendedColorType::L8)
         .map_err(|e| ApiError::bad_request(format!("PNG encode failed: {e}")))?;
+    Ok(BASE64.encode(&png_bytes))
+}
+
+async fn material_presets_list() -> Json<Vec<MaterialPreset>> {
+    Json(list_material_presets())
+}
+
+async fn material_evaluate(Json(req): Json<BrdfEvalRequest>) -> Json<BrdfEvalReport> {
+    Json(req.material.evaluate_goniometer(&req))
+}
+
+async fn lighting_optimize_groups(
+    Json(req): Json<OptimizeGroupsRequest>,
+) -> Json<GroupOptimizationResult> {
+    let pose = req.pose.unwrap_or(req.scene.active_pose);
+    let nx = req.grid_nx.unwrap_or(32).clamp(6, 128);
+    let ny = req.grid_ny.unwrap_or(32).clamp(6, 128);
+    Json(optimize_group_scales(
+        &req.scene,
+        &pose,
+        nx,
+        ny,
+        req.preserve_total_power,
+    ))
+}
+
+async fn camera_auto_expose(
+    Json(req): Json<AutoExposeRequest>,
+) -> Result<Json<AutoExposeResult>, ApiError> {
+    let pose = req.pose.unwrap_or(req.scene.active_pose);
+    let cam = select_camera(&req.scene, req.camera_id.as_deref())?;
+    let target_fraction = req.target_fraction.unwrap_or(0.70);
+    Ok(Json(suggest_camera_exposure(
+        &req.scene,
+        cam,
+        &pose,
+        target_fraction,
+    )?))
+}
+
+async fn render_frame(Json(req): Json<RenderRequest>) -> Result<Json<RenderResponse>, ApiError> {
+    let pose = req.pose.unwrap_or(req.scene.active_pose);
+    let camera = select_camera(&req.scene, req.camera_id.as_deref())?;
+    let opts = req.render_options.unwrap_or_default();
+    let compiled = req.scene.target.pattern.compile()?;
+    let synth = render_camera_image(&req.scene, &compiled, camera, &pose, &opts)?;
+    let png_base64 = encode_gray_png_base64(&synth.gray_u8, synth.width, synth.height)?;
 
     let detector_eval = if req.run_detector {
         Some(evaluate_synthetic_image(&synth, &req.scene.target.pattern)?)
@@ -338,7 +416,7 @@ async fn render_frame(Json(req): Json<RenderRequest>) -> Result<Json<RenderRespo
         width: synth.width,
         height: synth.height,
         bit_depth: synth.bit_depth,
-        png_base64: BASE64.encode(&png_bytes),
+        png_base64,
         glare_fraction_map: synth.glare_fraction_map,
         saturated_mask: synth.saturated_mask.into_iter().map(u8::from).collect(),
         metrics: synth.metrics,
@@ -402,12 +480,42 @@ async fn run_compare(Json(req): Json<CompareRequest>) -> Result<Json<CompareResp
         (None, None)
     };
 
+    let cam_base = select_camera(&req.baseline, req.camera_id.as_deref())?;
+    let cam_cand = req
+        .candidate
+        .rig
+        .cameras
+        .iter()
+        .find(|c| c.id == cam_base.id)
+        .or_else(|| req.candidate.rig.cameras.first())
+        .ok_or_else(|| ApiError::bad_request("candidate rig has zero cameras"))?;
+
+    let active_pose = req.baseline.active_pose;
+    let compiled_base = req.baseline.target.pattern.compile()?;
+    let compiled_cand = req.candidate.target.pattern.compile()?;
+    let synth_base =
+        render_camera_image(&req.baseline, &compiled_base, cam_base, &active_pose, &opts)?;
+    let synth_cand = render_camera_image(
+        &req.candidate,
+        &compiled_cand,
+        cam_cand,
+        &active_pose,
+        &opts,
+    )?;
+    let base_png = encode_gray_png_base64(&synth_base.gray_u8, synth_base.width, synth_base.height)?;
+    let cand_png = encode_gray_png_base64(&synth_cand.gray_u8, synth_cand.width, synth_cand.height)?;
+
     Ok(Json(CompareResponse {
         comparison,
         baseline_irradiance,
         candidate_irradiance,
         baseline_detector,
         candidate_detector,
+        camera_id: cam_base.id.clone(),
+        camera_width: synth_base.width,
+        camera_height: synth_base.height,
+        baseline_camera_png_base64: Some(base_png),
+        candidate_camera_png_base64: Some(cand_png),
     }))
 }
 
@@ -438,7 +546,11 @@ pub fn build_router(static_dir: Option<PathBuf>) -> Router {
         .route("/api/health", get(health))
         .route("/api/presets", get(presets_list))
         .route("/api/presets/{id}", get(preset_get))
+        .route("/api/materials/presets", get(material_presets_list))
+        .route("/api/material/evaluate", post(material_evaluate))
         .route("/api/layout/generate", post(layout_generate))
+        .route("/api/lighting/optimize-groups", post(lighting_optimize_groups))
+        .route("/api/camera/auto-expose", post(camera_auto_expose))
         .route("/api/irradiance", post(irradiance_eval))
         .route("/api/render", post(render_frame))
         .route("/api/sweep", post(run_sweep))
@@ -584,6 +696,69 @@ mod tests {
                 .as_bool()
                 .unwrap()
         );
+        assert!(
+            !cmp_val["baseline_camera_png_base64"]
+                .as_str()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            !cmp_val["candidate_camera_png_base64"]
+                .as_str()
+                .unwrap()
+                .is_empty()
+        );
+
+        // 4b. Material presets, BRDF evaluate, group optimize, auto-expose
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::get("/api/materials/presets")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let mat_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let mats: Vec<MaterialPreset> = serde_json::from_slice(&mat_bytes).unwrap();
+        assert_eq!(mats.len(), 5);
+
+        let (st, brdf_val) = json_post(
+            &app,
+            "/api/material/evaluate",
+            serde_json::json!({
+                "material": mats[0].material,
+                "incident_deg": 25.0,
+                "view_deg": -25.0,
+                "wavelength_nm": 525.0,
+                "source_pol": "unpolarized",
+                "camera_pol": "unpolarized"
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(brdf_val["angular_slice"].as_array().unwrap().len(), 85);
+
+        let (st, opt_val) = json_post(
+            &app,
+            "/api/lighting/optimize-groups",
+            serde_json::json!({ "scene": scene }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(opt_val["after"]["cv"].as_f64().is_some());
+
+        let (st, exp_val) = json_post(
+            &app,
+            "/api/camera/auto-expose",
+            serde_json::json!({ "scene": scene }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(exp_val["exposure_ms"].as_f64().unwrap() > 0.0);
 
         // 5. Importer endpoint
         let (st, imp_val) = json_post(

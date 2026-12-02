@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Button, Dialog, Field, Select, ThemeToggle, toast } from "@vitavision/ui";
+import { Button, Dialog, Field, SegmentedControl, ThemeToggle, toast } from "@vitavision/ui";
 import { Download, FolderOpen, Upload } from "lucide-react";
 import { api } from "../api/client";
 import { useCalibLightStore } from "../store/useCalibLightStore";
@@ -125,13 +125,16 @@ export function Toolbar() {
       >
         <div className="flex flex-col gap-3">
           <Field label="Sensor Radiometric Template">
-            <Select
+            <SegmentedControl
               value={sensorTemplate}
-              onValueChange={(v) => setSensorTemplate(v as "imx287" | "imx265")}
+              onValueChange={(v) => {
+                if (v === "imx287" || v === "imx265") setSensorTemplate(v);
+              }}
               options={[
-                { value: "imx287", label: "Sony IMX287 (6.9 µm, 720×540)" },
-                { value: "imx265", label: "Sony IMX265 (3.45 µm, 2048×1536)" },
+                { value: "imx287", label: "IMX287 (6.9 µm, 720×540)" },
+                { value: "imx265", label: "IMX265 (3.45 µm, 2048×1536)" },
               ]}
+              aria-label="Sensor radiometric template"
             />
           </Field>
           <input

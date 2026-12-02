@@ -54,3 +54,18 @@ This roadmap tracks the incremental vertical slices from initial architecture th
 - [ ] Empirical BRDF & spectral reflectance fitting from captured cobot + LED + reference-target frame sequences (moving parameters from `Assumed` to `Measured`, with goniometer JSON/CSV import in Surface Lab).
 - [ ] Pose-dependent per-group LED power optimization across full pose sweeps for Pareto frontiers (exposure vs power vs worst-case localization error).
 - [ ] Laser-line / illumination cross-talk checks and optional external ray-tracing validation (Mitsuba 3 / Optiland) for secondary reflectors and baffles.
+
+## Phase 8 — Packaging, Cross-Platform Installers & Release Strategy
+- [ ] **Standalone Single-Binary Server & CLI**:
+  - Embed built `web/dist` assets directly into `calib-light-server` (via `rust-embed` / `include_dir`) behind a `--dev-static-dir` override so bench machines run the full Studio from a single binary with zero Node/Bun runtime requirements.
+  - Ship prebuilt archives (`.tar.xz`, `.zip`), `cargo-dist` shell & PowerShell one-line installers, and a Homebrew tap formula (`brew install`) for `calib-light` CLI and `calib-light-server`.
+- [ ] **Native Desktop Installers (Tauri v2 Shell)**:
+  - Bundle `calib-light-core`, `calib-light-eval`, and the React/Vite Studio into a local-first desktop app (`calib-light-desktop`) with native file dialogs for project JSON / `vision-calibration` imports:
+    - **macOS (`aarch64` & `x86_64` / Universal)**: signed & notarized `.dmg` and `.app`.
+    - **Windows (`x86_64`)**: `.msi` (WiX) and `.exe` (NSIS) installers.
+    - **Linux (`x86_64`)**: `.AppImage`, `.deb`, and `.rpm` packages.
+- [ ] **Versioning, CI/CD Matrix & Supply-Chain Integrity**:
+  - Adopt Semantic Versioning (`v0.x` public previews through Phase 7 measurement-schema stabilization, then `v1.0.0`).
+  - Tag-triggered (`v*`) GitHub Actions release pipeline building across `macos-14`, `ubuntu-22.04`, and `windows-latest`, gated on `cargo test --workspace`, `cargo clippy -- -D warnings`, `mdbook build`, and `web` production build.
+  - Attach SHA-256 checksums, GitHub Build Provenance Attestations (`actions/attest-build-provenance`), and `git-cliff` release changelogs to every GitHub Release, plus optional opt-in Tauri desktop auto-updates (preserving offline/air-gapped operation).
+  - Publish `calib-light-core` and `calib-light-eval` crates to `crates.io` once `SceneConfig` and BRDF APIs reach `v1.0` stability.

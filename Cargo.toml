@@ -12,6 +12,9 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.93"
 license = "MIT OR Apache-2.0"
+authors = ["Vitaly Vorobyev"]
+repository = "https://github.com/VitalyVorobyev/calib-light"
+homepage = "https://vitalyvorobyev.github.io/calib-light/"
 
 [workspace.dependencies]
 anyhow = "1"

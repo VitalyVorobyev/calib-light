@@ -192,11 +192,14 @@ export interface AutoExposeResult {
   filter_pass_warning?: string;
 }
 
+export type RingGridLattice = "hex" | "rect";
+export type RingGridCoding = "coded" | "plain_origin_dots";
+
 export type TargetPattern =
   | {
       kind: "ring_grid";
-      lattice: "hex" | "rect";
-      coding: "coded" | "plain_origin_dots";
+      lattice: RingGridLattice;
+      coding: RingGridCoding;
       rows: number;
       long_row_cols: number;
       pitch_m: number;
@@ -449,6 +452,8 @@ export interface DetectorEvalReport {
   unmatched_detections: [number, number][];
   rings: DetectedRingOverlay[];
   corners: DetectedCornerOverlay[];
+  refinement_method?: string;
+  photometric_refined_count?: number;
 }
 
 export interface RenderResponse {

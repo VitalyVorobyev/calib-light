@@ -137,7 +137,7 @@ pub fn stereo_highres_cmount() -> SceneConfig {
         [0.0, 1.0, 0.0],
     );
     cam_l.cam_se3_rig = world_l.inverse();
-    cam_l.exposure_ms = 3.0;
+    cam_l.exposure_ms = 1.2;
 
     let mut cam_r = imx265_with_50mm_cmount("cam_right", "IMX265 Right (50mm C-mount)");
     let world_r = Pose3::look_at_opencv(
@@ -146,7 +146,7 @@ pub fn stereo_highres_cmount() -> SceneConfig {
         [0.0, 1.0, 0.0],
     );
     cam_r.cam_se3_rig = world_r.inverse();
-    cam_r.exposure_ms = 3.0;
+    cam_r.exposure_ms = 1.2;
 
     let sources = generate_layout(&LayoutGeneratorParams {
         kind: LayoutKind::DualBars,
@@ -165,7 +165,7 @@ pub fn stereo_highres_cmount() -> SceneConfig {
     SceneConfig {
         schema_version: SCENE_SCHEMA_VERSION,
         name: "Stereo IMX265 50mm C-Mount Rig".into(),
-        description: "Stereo IMX265 pair with 50 mm C-mount lenses (120 mm baseline) and opposing 630 nm LED bars over ceramic matte target.".into(),
+        description: "Stereo IMX265 pair with 50 mm C-mount lenses (120 mm baseline), opposing 630 nm LED bars, and plain origin-dots RingGrid on ceramic matte target.".into(),
         rig: CameraRig {
             name: "Stereo 50mm Rig".into(),
             rig_se3_world: Pose3::identity(),
@@ -177,12 +177,12 @@ pub fn stereo_highres_cmount() -> SceneConfig {
             material: TargetMaterial::ceramic_matte_default(),
             pattern: TargetPattern::RingGrid {
                 lattice: RingGridLattice::Hex,
-                coding: RingGridCoding::Coded,
-                rows: 6,
-                long_row_cols: 7,
-                pitch_m: 0.0052,
-                outer_radius_m: 0.0028,
-                inner_radius_m: 0.0018,
+                coding: RingGridCoding::PlainOriginDots,
+                rows: 9,
+                long_row_cols: 10,
+                pitch_m: 0.0036,
+                outer_radius_m: 0.0018,
+                inner_radius_m: 0.00095,
                 ring_width_m: None,
             },
         },

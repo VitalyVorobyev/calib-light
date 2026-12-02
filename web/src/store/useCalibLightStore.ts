@@ -51,6 +51,7 @@ interface CalibLightState {
   workspaceTab: WorkspaceTab;
   analysisTab: AnalysisTab;
   uiMode: UiMode;
+  keepTargetOnRigSwitch: boolean;
   showSweepEnvelope: boolean;
   runDetectorOnRender: boolean;
   runDetectorOnSweep: boolean;
@@ -83,6 +84,7 @@ interface CalibLightState {
   setWorkspaceTab: (tab: WorkspaceTab) => void;
   setAnalysisTab: (tab: AnalysisTab) => void;
   setUiMode: (mode: UiMode) => void;
+  setKeepTargetOnRigSwitch: (v: boolean) => void;
   setShowSweepEnvelope: (v: boolean) => void;
   setRunDetectorOnRender: (v: boolean) => void;
   setRunDetectorOnSweep: (v: boolean) => void;
@@ -116,6 +118,7 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
   workspaceTab: "studio",
   analysisTab: "camera",
   uiMode: "simple",
+  keepTargetOnRigSwitch: false,
   showSweepEnvelope: false,
   runDetectorOnRender: true,
   runDetectorOnSweep: false,
@@ -170,7 +173,12 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
   loadPreset: async (id: string) => {
     set({ loadingIrradiance: true, loadingRender: true, error: null });
     try {
-      const scene = await api.getPreset(id);
+      const loaded = await api.getPreset(id);
+      const prevScene = get().scene;
+      const scene =
+        get().keepTargetOnRigSwitch && prevScene
+          ? { ...loaded, target: structuredClone(prevScene.target) }
+          : loaded;
       const firstCam = scene.rig.cameras[0]?.id ?? "cam_0";
       const ledWl = scene.lighting.sources[0]?.wavelength_nm ?? 525;
       set((s) => ({
@@ -227,6 +235,7 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
   setWorkspaceTab: (workspaceTab) => set({ workspaceTab }),
   setAnalysisTab: (analysisTab) => set({ analysisTab }),
   setUiMode: (uiMode) => set({ uiMode }),
+  setKeepTargetOnRigSwitch: (keepTargetOnRigSwitch) => set({ keepTargetOnRigSwitch }),
   setShowSweepEnvelope: (showSweepEnvelope) => set({ showSweepEnvelope }),
   setRunDetectorOnRender: (runDetectorOnRender) => {
     set({ runDetectorOnRender });

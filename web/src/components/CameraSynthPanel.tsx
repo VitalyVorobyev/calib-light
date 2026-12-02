@@ -190,6 +190,11 @@ export function CameraSynthPanel() {
               {rep.detector_name}: {rep.matched_count}/{rep.expected_visible_count} (
               {(rep.detection_rate * 100).toFixed(0)}%)
             </Badge>
+            {rep.photometric_refined_count !== undefined && rep.photometric_refined_count > 0 && (
+              <Badge tone="info">
+                Photometric {rep.photometric_refined_count}/{rep.matched_count}
+              </Badge>
+            )}
             <ReadoutStrip
               items={[
                 {

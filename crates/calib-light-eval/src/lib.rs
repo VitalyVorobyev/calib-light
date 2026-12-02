@@ -80,6 +80,10 @@ pub struct DetectorEvalReport {
     pub unmatched_detections: Vec<[f64; 2]>,
     pub rings: Vec<DetectedRingOverlay>,
     pub corners: Vec<DetectedCornerOverlay>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refinement_method: Option<String>,
+    #[serde(default)]
+    pub photometric_refined_count: usize,
 }
 
 pub(crate) fn summarize_matches(
@@ -113,6 +117,8 @@ pub(crate) fn summarize_matches(
             unmatched_detections,
             rings,
             corners,
+            refinement_method: None,
+            photometric_refined_count: 0,
         };
     }
 
@@ -138,6 +144,8 @@ pub(crate) fn summarize_matches(
         unmatched_detections,
         rings,
         corners,
+        refinement_method: None,
+        photometric_refined_count: 0,
     }
 }
 
@@ -278,6 +286,48 @@ mod tests {
         assert!(
             report.rms_error_px < 0.35,
             "RingGrid rms_error_px too high: {}",
+            report.rms_error_px
+        );
+        assert!(
+            report.photometric_refined_count > 0,
+            "expected photometric refinement to run on RingGrid markers"
+        );
+    }
+
+    #[test]
+    fn stereo_50mm_plain_origin_dots_detects_with_photometric_refinement() {
+        let scene = presets::stereo_highres_cmount();
+        let compiled = scene.target.pattern.compile().unwrap();
+        let opts = RenderOptions {
+            supersample: 1,
+            add_noise: true,
+            seed: 7,
+            apply_psf: true,
+        };
+        let synth = render_camera_image(
+            &scene,
+            &compiled,
+            &scene.rig.cameras[0],
+            &scene.active_pose,
+            &opts,
+        )
+        .unwrap();
+        let report = evaluate_synthetic_image(&synth, &scene.target.pattern).unwrap();
+        assert!(
+            report.detection_rate >= 0.90,
+            "Stereo 50mm plain RingGrid detection_rate too low: {} ({}/{})",
+            report.detection_rate,
+            report.matched_count,
+            report.expected_visible_count
+        );
+        assert!(
+            report.photometric_refined_count >= 50,
+            "expected >=50 photometrically refined markers on stereo 50mm, got {}",
+            report.photometric_refined_count
+        );
+        assert!(
+            report.rms_error_px < 0.08,
+            "Stereo 50mm photometric rms_error_px too high: {}",
             report.rms_error_px
         );
     }

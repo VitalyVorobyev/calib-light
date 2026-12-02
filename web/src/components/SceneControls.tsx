@@ -23,12 +23,119 @@ import type {
   MountFrame,
   PolarizationState,
   Provenance,
+  RingGridLattice,
   SceneConfig,
+  TargetPattern,
 } from "../types/api";
 import { wavelengthToHex, XYZ_EULER_ROTATION_VIEW } from "../utils/math";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
 
-type StudioSubTab = "scene" | "light" | "camera";
+type StudioSubTab = "scene" | "target" | "light" | "camera";
+type PatternChoiceKind = "ring_coded" | "ring_plain" | "puzzleboard";
+
+const PATTERN_KIND_OPTIONS: ChoiceOption<PatternChoiceKind>[] = [
+  { value: "ring_coded", label: "Coded Rings", tooltip: "16-sector self-identifying coded RingGrid" },
+  { value: "ring_plain", label: "Origin Dots", tooltip: "Markerless RingGrid with central origin-axis dot triad" },
+  { value: "puzzleboard", label: "PuzzleBoard", tooltip: "Chessboard with edge-midpoint self-identifying code dots" },
+];
+
+const LATTICE_OPTIONS: ChoiceOption<RingGridLattice>[] = [
+  { value: "hex", label: "Hex" },
+  { value: "rect", label: "Rect" },
+];
+
+function patternChoiceKind(p: TargetPattern): PatternChoiceKind {
+  if (p.kind === "puzzle_board") return "puzzleboard";
+  return p.coding === "plain_origin_dots" ? "ring_plain" : "ring_coded";
+}
+
+function clampRingGeometry(
+  lattice: RingGridLattice,
+  coding: "coded" | "plain_origin_dots",
+  pitchM: number,
+  outerM: number,
+  innerM: number,
+  ringWidthM?: number,
+): { outer_radius_m: number; inner_radius_m: number; ring_width_m?: number } {
+  const minSpacing = lattice === "hex" ? pitchM * Math.sqrt(3) : pitchM;
+  const maxOuter = minSpacing * 0.41;
+  const outer = Math.min(maxOuter, Math.max(pitchM * 0.18, outerM));
+  const inner = Math.min(outer * 0.78, Math.max(outer * 0.3, innerM));
+  if (coding === "coded") {
+    const rw = Math.min(minSpacing * 0.48 - outer, Math.max(outer * 0.12, ringWidthM ?? outer * 0.2));
+    return {
+      outer_radius_m: Number(outer.toFixed(6)),
+      inner_radius_m: Number(inner.toFixed(6)),
+      ring_width_m: Number(Math.max(0.00015, rw).toFixed(6)),
+    };
+  }
+  return {
+    outer_radius_m: Number(outer.toFixed(6)),
+    inner_radius_m: Number(inner.toFixed(6)),
+  };
+}
+
+function buildPatternForBoard(
+  kind: PatternChoiceKind,
+  widthM: number,
+  heightM: number,
+  lattice: RingGridLattice = "hex",
+): TargetPattern {
+  const w = Math.max(0.02, widthM);
+  const h = Math.max(0.02, heightM);
+  if (kind === "puzzleboard") {
+    const cellM = Math.min(0.02, Math.max(0.003, Math.min(w, h) / 10));
+    const cols = Math.min(20, Math.max(4, Math.floor((w * 0.86) / cellM)));
+    const rows = Math.min(20, Math.max(4, Math.floor((h * 0.86) / cellM)));
+    return {
+      kind: "puzzle_board",
+      rows,
+      cols,
+      cell_size_m: Number(cellM.toFixed(5)),
+      origin_row: 0,
+      origin_col: 0,
+      dot_diameter_rel: 1 / 3,
+    };
+  }
+  const coding = kind === "ring_plain" ? "plain_origin_dots" : "coded";
+  const targetCols = 8;
+  const pitchM =
+    lattice === "hex"
+      ? Math.min(0.025, Math.max(0.0025, (w * 0.82) / ((targetCols - 1) * Math.sqrt(3))))
+      : Math.min(0.025, Math.max(0.004, (w * 0.82) / (targetCols - 1)));
+  const stepX = lattice === "hex" ? pitchM * Math.sqrt(3) : pitchM;
+  const stepY = lattice === "hex" ? pitchM * 1.5 : pitchM;
+  const cols = Math.min(18, Math.max(4, Math.floor((w * 0.84) / stepX) + 1));
+  const rows = Math.min(18, Math.max(4, Math.floor((h * 0.84) / stepY) + 1));
+  const baseOuter = lattice === "hex" ? pitchM * 0.5 : pitchM * 0.34;
+  const geom = clampRingGeometry(lattice, coding, pitchM, baseOuter, baseOuter * 0.55);
+  return {
+    kind: "ring_grid",
+    lattice,
+    coding,
+    rows,
+    long_row_cols: cols,
+    pitch_m: Number(pitchM.toFixed(5)),
+    ...geom,
+  };
+}
+
+function fitBoardToPattern(pattern: TargetPattern): { width_m: number; height_m: number } {
+  if (pattern.kind === "puzzle_board") {
+    return {
+      width_m: Number((pattern.cols * pattern.cell_size_m * 1.15).toFixed(4)),
+      height_m: Number((pattern.rows * pattern.cell_size_m * 1.15).toFixed(4)),
+    };
+  }
+  const stepX = pattern.lattice === "hex" ? pattern.pitch_m * Math.sqrt(3) : pattern.pitch_m;
+  const stepY = pattern.lattice === "hex" ? pattern.pitch_m * 1.5 : pattern.pitch_m;
+  const spanX = Math.max(0, pattern.long_row_cols - 1) * stepX + 2 * pattern.outer_radius_m;
+  const spanY = Math.max(0, pattern.rows - 1) * stepY + 2 * pattern.outer_radius_m;
+  return {
+    width_m: Number((spanX * 1.18).toFixed(4)),
+    height_m: Number((spanY * 1.18).toFixed(4)),
+  };
+}
 
 const WAVELENGTH_OPTIONS: ChoiceOption<string>[] = [
   { value: "405", label: "405", colorDot: wavelengthToHex(405), tooltip: "405 nm UV-Violet" },
@@ -105,6 +212,8 @@ export function SceneControls() {
   const setActiveCameraId = useCalibLightStore((s) => s.setActiveCameraId);
   const uiMode = useCalibLightStore((s) => s.uiMode);
   const setUiMode = useCalibLightStore((s) => s.setUiMode);
+  const keepTargetOnRigSwitch = useCalibLightStore((s) => s.keepTargetOnRigSwitch);
+  const setKeepTargetOnRigSwitch = useCalibLightStore((s) => s.setKeepTargetOnRigSwitch);
   const showSweepEnvelope = useCalibLightStore((s) => s.showSweepEnvelope);
   const setShowSweepEnvelope = useCalibLightStore((s) => s.setShowSweepEnvelope);
   const setWorkspaceTab = useCalibLightStore((s) => s.setWorkspaceTab);
@@ -318,18 +427,25 @@ export function SceneControls() {
           <span className="text-[11px] font-semibold tracking-wide text-fg-muted uppercase">
             Hardware Rig
           </span>
-          <SegmentedControl
-            size="sm"
-            value={uiMode}
-            onValueChange={(v) => {
-              if (v === "simple" || v === "expert") setUiMode(v as UiMode);
-            }}
-            options={[
-              { value: "simple", label: "Simple" },
-              { value: "expert", label: "Expert" },
-            ]}
-            aria-label="Controls complexity mode"
-          />
+          <div className="flex items-center gap-2">
+            <Switch
+              checked={keepTargetOnRigSwitch}
+              onCheckedChange={setKeepTargetOnRigSwitch}
+              label="Keep target"
+            />
+            <SegmentedControl
+              size="sm"
+              value={uiMode}
+              onValueChange={(v) => {
+                if (v === "simple" || v === "expert") setUiMode(v as UiMode);
+              }}
+              options={[
+                { value: "simple", label: "Simple" },
+                { value: "expert", label: "Expert" },
+              ]}
+              aria-label="Controls complexity mode"
+            />
+          </div>
         </div>
         <ChoiceGroup
           columns={2}
@@ -353,6 +469,7 @@ export function SceneControls() {
           onSelect={setSubTab}
           items={[
             { id: "scene", label: "Scene" },
+            { id: "target", label: "Target" },
             { id: "light", label: "Light" },
             { id: "camera", label: "Camera" },
           ]}
@@ -446,7 +563,33 @@ export function SceneControls() {
             </Section>
 
             <Section
-              title="Target Surface"
+              title="Active Target"
+              actions={<ProvenanceBadge p={scene.target.material.white_diffuse.provenance} />}
+            >
+              <div className="flex flex-col gap-2">
+                <div className="rounded-control border border-line bg-ground/60 px-2.5 py-2 text-xs">
+                  <div className="font-medium text-fg">{scene.target.material.name}</div>
+                  <div className="mt-0.5 font-mono text-[11px] text-fg-muted">
+                    {scene.target.pattern.kind === "puzzle_board"
+                      ? `PuzzleBoard ${scene.target.pattern.rows}×${scene.target.pattern.cols} (${(scene.target.pattern.cell_size_m * 1000).toFixed(1)} mm)`
+                      : `RingGrid ${scene.target.pattern.coding === "plain_origin_dots" ? "Origin Dots" : "Coded"} ${scene.target.pattern.lattice} ${scene.target.pattern.rows}×${scene.target.pattern.long_row_cols}`}{" "}
+                    · {(scene.target.width_m * 1000).toFixed(0)}×
+                    {(scene.target.height_m * 1000).toFixed(0)} mm
+                  </div>
+                </div>
+                <Button size="sm" variant="secondary" onClick={() => setSubTab("target")}>
+                  Configure Surface & Pattern
+                  <ArrowRight className="size-3.5" />
+                </Button>
+              </div>
+            </Section>
+          </div>
+        )}
+
+        {subTab === "target" && (
+          <div className="flex flex-col gap-2.5">
+            <Section
+              title="Surface Material"
               actions={<ProvenanceBadge p={scene.target.material.white_diffuse.provenance} />}
             >
               <div className="flex flex-col gap-2">
@@ -473,7 +616,7 @@ export function SceneControls() {
                 />
 
                 {uiMode === "expert" && (
-                  <div className="flex flex-col gap-1.5 pt-1">
+                  <div className="flex flex-col gap-1 pt-0.5">
                     <Field label="White Diffuse">
                       <Slider
                         value={midWhite}
@@ -573,6 +716,463 @@ export function SceneControls() {
                   Inspect BRDF in Surface Lab
                   <ArrowRight className="size-3.5" />
                 </Button>
+              </div>
+            </Section>
+
+            <Section
+              title="Calibration Pattern & Size"
+              actions={
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    updateScene((prev) => {
+                      const fitted = fitBoardToPattern(prev.target.pattern);
+                      return { ...prev, target: { ...prev.target, ...fitted } };
+                    }, true)
+                  }
+                >
+                  Auto-fit
+                </Button>
+              }
+            >
+              <div className="flex flex-col gap-2">
+                <ChoiceGroup
+                  columns={3}
+                  ariaLabel="Pattern type"
+                  value={patternChoiceKind(scene.target.pattern)}
+                  onValueChange={(kind) =>
+                    updateScene((prev) => {
+                      const lat =
+                        prev.target.pattern.kind === "ring_grid"
+                          ? prev.target.pattern.lattice
+                          : "hex";
+                      return {
+                        ...prev,
+                        target: {
+                          ...prev.target,
+                          pattern: buildPatternForBoard(
+                            kind,
+                            prev.target.width_m,
+                            prev.target.height_m,
+                            lat,
+                          ),
+                        },
+                      };
+                    }, true)
+                  }
+                  options={PATTERN_KIND_OPTIONS}
+                />
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Field label="Board Width (mm)">
+                    <NumberInput
+                      value={Number((scene.target.width_m * 1000).toFixed(1))}
+                      min={20}
+                      max={1000}
+                      step={5}
+                      onValueChange={(v) => {
+                        if (v === null) return;
+                        updateScene(
+                          (prev) => ({
+                            ...prev,
+                            target: { ...prev.target, width_m: Math.max(0.02, v / 1000) },
+                          }),
+                          true,
+                        );
+                      }}
+                    />
+                  </Field>
+                  <Field label="Board Height (mm)">
+                    <NumberInput
+                      value={Number((scene.target.height_m * 1000).toFixed(1))}
+                      min={20}
+                      max={1000}
+                      step={5}
+                      onValueChange={(v) => {
+                        if (v === null) return;
+                        updateScene(
+                          (prev) => ({
+                            ...prev,
+                            target: { ...prev.target, height_m: Math.max(0.02, v / 1000) },
+                          }),
+                          true,
+                        );
+                      }}
+                    />
+                  </Field>
+                </div>
+
+                {scene.target.pattern.kind === "ring_grid" ? (
+                  <>
+                    <Field label="Lattice">
+                      <ChoiceGroup
+                        columns={2}
+                        ariaLabel="RingGrid lattice"
+                        value={scene.target.pattern.lattice}
+                        onValueChange={(lattice) =>
+                          updateScene((prev) => {
+                            if (prev.target.pattern.kind !== "ring_grid") return prev;
+                            const pat = prev.target.pattern;
+                            const geom = clampRingGeometry(
+                              lattice,
+                              pat.coding,
+                              pat.pitch_m,
+                              pat.outer_radius_m,
+                              pat.inner_radius_m,
+                              pat.ring_width_m,
+                            );
+                            return {
+                              ...prev,
+                              target: { ...prev.target, pattern: { ...pat, lattice, ...geom } },
+                            };
+                          }, true)
+                        }
+                        options={LATTICE_OPTIONS}
+                      />
+                    </Field>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <Field label="Rows">
+                        <NumberInput
+                          value={scene.target.pattern.rows}
+                          min={3}
+                          max={24}
+                          onValueChange={(v) => {
+                            if (v === null) return;
+                            updateScene(
+                              (prev) =>
+                                prev.target.pattern.kind === "ring_grid"
+                                  ? {
+                                      ...prev,
+                                      target: {
+                                        ...prev.target,
+                                        pattern: {
+                                          ...prev.target.pattern,
+                                          rows: Math.max(3, Math.round(v)),
+                                        },
+                                      },
+                                    }
+                                  : prev,
+                              true,
+                            );
+                          }}
+                        />
+                      </Field>
+                      <Field label="Cols">
+                        <NumberInput
+                          value={scene.target.pattern.long_row_cols}
+                          min={3}
+                          max={24}
+                          onValueChange={(v) => {
+                            if (v === null) return;
+                            updateScene(
+                              (prev) =>
+                                prev.target.pattern.kind === "ring_grid"
+                                  ? {
+                                      ...prev,
+                                      target: {
+                                        ...prev.target,
+                                        pattern: {
+                                          ...prev.target.pattern,
+                                          long_row_cols: Math.max(3, Math.round(v)),
+                                        },
+                                      },
+                                    }
+                                  : prev,
+                              true,
+                            );
+                          }}
+                        />
+                      </Field>
+                      <Field label="Pitch (mm)">
+                        <NumberInput
+                          value={Number((scene.target.pattern.pitch_m * 1000).toFixed(2))}
+                          min={1.5}
+                          max={40}
+                          step={0.2}
+                          onValueChange={(v) => {
+                            if (v === null || v <= 0.5) return;
+                            updateScene((prev) => {
+                              if (prev.target.pattern.kind !== "ring_grid") return prev;
+                              const pat = prev.target.pattern;
+                              const newPitch = v / 1000;
+                              const ratio = newPitch / Math.max(pat.pitch_m, 1e-4);
+                              const geom = clampRingGeometry(
+                                pat.lattice,
+                                pat.coding,
+                                newPitch,
+                                pat.outer_radius_m * ratio,
+                                pat.inner_radius_m * ratio,
+                                pat.ring_width_m ? pat.ring_width_m * ratio : undefined,
+                              );
+                              return {
+                                ...prev,
+                                target: {
+                                  ...prev.target,
+                                  pattern: { ...pat, pitch_m: newPitch, ...geom },
+                                },
+                              };
+                            }, true);
+                          }}
+                        />
+                      </Field>
+                    </div>
+                    {uiMode === "expert" && (
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <Field label="Outer R (mm)">
+                          <NumberInput
+                            value={Number((scene.target.pattern.outer_radius_m * 1000).toFixed(2))}
+                            min={0.3}
+                            max={15}
+                            step={0.1}
+                            onValueChange={(v) => {
+                              if (v === null) return;
+                              updateScene((prev) => {
+                                if (prev.target.pattern.kind !== "ring_grid") return prev;
+                                const pat = prev.target.pattern;
+                                const geom = clampRingGeometry(
+                                  pat.lattice,
+                                  pat.coding,
+                                  pat.pitch_m,
+                                  v / 1000,
+                                  pat.inner_radius_m,
+                                  pat.ring_width_m,
+                                );
+                                return {
+                                  ...prev,
+                                  target: { ...prev.target, pattern: { ...pat, ...geom } },
+                                };
+                              }, true);
+                            }}
+                          />
+                        </Field>
+                        <Field label="Inner R (mm)">
+                          <NumberInput
+                            value={Number((scene.target.pattern.inner_radius_m * 1000).toFixed(2))}
+                            min={0.15}
+                            max={12}
+                            step={0.1}
+                            onValueChange={(v) => {
+                              if (v === null) return;
+                              updateScene((prev) => {
+                                if (prev.target.pattern.kind !== "ring_grid") return prev;
+                                const pat = prev.target.pattern;
+                                const geom = clampRingGeometry(
+                                  pat.lattice,
+                                  pat.coding,
+                                  pat.pitch_m,
+                                  pat.outer_radius_m,
+                                  v / 1000,
+                                  pat.ring_width_m,
+                                );
+                                return {
+                                  ...prev,
+                                  target: { ...prev.target, pattern: { ...pat, ...geom } },
+                                };
+                              }, true);
+                            }}
+                          />
+                        </Field>
+                        {scene.target.pattern.coding === "coded" && (
+                          <Field label="Ring W (mm)">
+                            <NumberInput
+                              value={Number(
+                                (
+                                  (scene.target.pattern.ring_width_m ??
+                                    scene.target.pattern.outer_radius_m * 0.2) * 1000
+                                ).toFixed(2),
+                              )}
+                              min={0.1}
+                              max={5}
+                              step={0.05}
+                              onValueChange={(v) => {
+                                if (v === null) return;
+                                updateScene((prev) => {
+                                  if (prev.target.pattern.kind !== "ring_grid") return prev;
+                                  const pat = prev.target.pattern;
+                                  const geom = clampRingGeometry(
+                                    pat.lattice,
+                                    pat.coding,
+                                    pat.pitch_m,
+                                    pat.outer_radius_m,
+                                    pat.inner_radius_m,
+                                    v / 1000,
+                                  );
+                                  return {
+                                    ...prev,
+                                    target: { ...prev.target, pattern: { ...pat, ...geom } },
+                                  };
+                                }, true);
+                              }}
+                            />
+                          </Field>
+                        )}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <Field label="Rows">
+                      <NumberInput
+                        value={scene.target.pattern.rows}
+                        min={3}
+                        max={30}
+                        onValueChange={(v) => {
+                          if (v === null) return;
+                          updateScene(
+                            (prev) =>
+                              prev.target.pattern.kind === "puzzle_board"
+                                ? {
+                                    ...prev,
+                                    target: {
+                                      ...prev.target,
+                                      pattern: {
+                                        ...prev.target.pattern,
+                                        rows: Math.max(3, Math.round(v)),
+                                      },
+                                    },
+                                  }
+                                : prev,
+                            true,
+                          );
+                        }}
+                      />
+                    </Field>
+                    <Field label="Cols">
+                      <NumberInput
+                        value={scene.target.pattern.cols}
+                        min={3}
+                        max={30}
+                        onValueChange={(v) => {
+                          if (v === null) return;
+                          updateScene(
+                            (prev) =>
+                              prev.target.pattern.kind === "puzzle_board"
+                                ? {
+                                    ...prev,
+                                    target: {
+                                      ...prev.target,
+                                      pattern: {
+                                        ...prev.target.pattern,
+                                        cols: Math.max(3, Math.round(v)),
+                                      },
+                                    },
+                                  }
+                                : prev,
+                            true,
+                          );
+                        }}
+                      />
+                    </Field>
+                    <Field label="Cell (mm)">
+                      <NumberInput
+                        value={Number((scene.target.pattern.cell_size_m * 1000).toFixed(2))}
+                        min={1.5}
+                        max={40}
+                        step={0.5}
+                        onValueChange={(v) => {
+                          if (v === null || v <= 0.5) return;
+                          updateScene(
+                            (prev) =>
+                              prev.target.pattern.kind === "puzzle_board"
+                                ? {
+                                    ...prev,
+                                    target: {
+                                      ...prev.target,
+                                      pattern: { ...prev.target.pattern, cell_size_m: v / 1000 },
+                                    },
+                                  }
+                                : prev,
+                            true,
+                          );
+                        }}
+                      />
+                    </Field>
+                    {uiMode === "expert" && (
+                      <>
+                        <Field label="Origin R">
+                          <NumberInput
+                            value={scene.target.pattern.origin_row}
+                            min={0}
+                            max={490}
+                            onValueChange={(v) => {
+                              if (v === null) return;
+                              updateScene(
+                                (prev) =>
+                                  prev.target.pattern.kind === "puzzle_board"
+                                    ? {
+                                        ...prev,
+                                        target: {
+                                          ...prev.target,
+                                          pattern: {
+                                            ...prev.target.pattern,
+                                            origin_row: Math.max(0, Math.round(v)),
+                                          },
+                                        },
+                                      }
+                                    : prev,
+                                true,
+                              );
+                            }}
+                          />
+                        </Field>
+                        <Field label="Origin C">
+                          <NumberInput
+                            value={scene.target.pattern.origin_col}
+                            min={0}
+                            max={490}
+                            onValueChange={(v) => {
+                              if (v === null) return;
+                              updateScene(
+                                (prev) =>
+                                  prev.target.pattern.kind === "puzzle_board"
+                                    ? {
+                                        ...prev,
+                                        target: {
+                                          ...prev.target,
+                                          pattern: {
+                                            ...prev.target.pattern,
+                                            origin_col: Math.max(0, Math.round(v)),
+                                          },
+                                        },
+                                      }
+                                    : prev,
+                                true,
+                              );
+                            }}
+                          />
+                        </Field>
+                        <Field label="Dot Ratio">
+                          <NumberInput
+                            value={Number(scene.target.pattern.dot_diameter_rel.toFixed(2))}
+                            min={0.15}
+                            max={0.6}
+                            step={0.05}
+                            onValueChange={(v) => {
+                              if (v === null) return;
+                              updateScene(
+                                (prev) =>
+                                  prev.target.pattern.kind === "puzzle_board"
+                                    ? {
+                                        ...prev,
+                                        target: {
+                                          ...prev.target,
+                                          pattern: {
+                                            ...prev.target.pattern,
+                                            dot_diameter_rel: Math.min(0.6, Math.max(0.15, v)),
+                                          },
+                                        },
+                                      }
+                                    : prev,
+                                true,
+                              );
+                            }}
+                          />
+                        </Field>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             </Section>
           </div>

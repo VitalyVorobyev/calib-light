@@ -263,6 +263,12 @@ pub struct CameraSpec {
     pub psf_sigma_px: Tagged<f64>,
     #[serde(default = "default_true")]
     pub enable_vignetting: bool,
+    /// Focus distance along the optical axis in meters (`m`).
+    #[serde(default = "default_focus_distance_m")]
+    pub focus_distance_m: f64,
+    /// Enable physical thin-lens Depth-of-Field (Circle of Confusion + Scheimpflug PoSF + diffraction).
+    #[serde(default = "default_true")]
+    pub enable_dof: bool,
     /// Extrinsics mapping Rig coordinates into this Camera's OpenCV frame (`T_cam_from_rig`).
     #[serde(default)]
     pub cam_se3_rig: Pose3,
@@ -272,11 +278,117 @@ fn default_true() -> bool {
     true
 }
 
+fn default_focus_distance_m() -> f64 {
+    0.30
+}
+
 impl CameraSpec {
     /// Maximum ADC digital number (`2^bit_depth - 1`).
     pub fn max_dn(&self) -> u16 {
         let bits = self.bit_depth.clamp(8, 16);
         ((1_u32 << bits) - 1) as u16
+    }
+
+    /// Returns `(tx, ty, n_sz)` describing the tilted sensor plane normal in camera coordinates.
+    pub fn scheimpflug_tilt_slopes(&self) -> (f64, f64, f64) {
+        match self.sensor_tilt {
+            SensorTilt::Identity => (0.0, 0.0, 1.0),
+            SensorTilt::Scheimpflug {
+                tilt_x_rad,
+                tilt_y_rad,
+            } => {
+                let n_sx = tilt_y_rad.sin();
+                let n_sy = -tilt_x_rad.sin() * tilt_y_rad.cos();
+                let n_sz = (tilt_x_rad.cos() * tilt_y_rad.cos()).max(0.1);
+                (n_sx / n_sz, n_sy / n_sz, n_sz)
+            }
+        }
+    }
+
+    /// Airy disk diffraction Gaussian sigma approximation in pixels:
+    /// `sigma_diff ~ 0.42 * lambda_um * N / pitch_um`.
+    pub fn diffraction_sigma_px(&self, wavelength_nm: f64) -> f64 {
+        let lambda_um = wavelength_nm.max(200.0) * 1.0e-3;
+        let n_f = self.f_number.value.max(0.5);
+        let pitch_um = self.pixel_pitch_um.value.max(0.1);
+        0.42 * lambda_um * n_f / pitch_um
+    }
+
+    /// Thin-lens Circle-of-Confusion diameter in pixels at `(ray_dir_cam, z_cam_m)`,
+    /// accounting for Scheimpflug sensor tilt when enabled.
+    pub fn defocus_coc_px(&self, ray_dir_cam: Vector3<f64>, z_cam_m: f64) -> f64 {
+        if !self.enable_dof {
+            return 0.0;
+        }
+        let f = (self.focal_length_mm.value * 1.0e-3).max(1.0e-4);
+        let n_f = self.f_number.value.max(0.5);
+        let s0 = self.focus_distance_m.max(f * 1.05);
+        let z = z_cam_m.max(f * 1.02);
+
+        let s0_prime = f * s0 / (s0 - f);
+        let z_prime = f * z / (z - f);
+        let aperture_d = f / n_f;
+
+        let ray_z = ray_dir_cam.z.max(1.0e-4);
+        let xn = ray_dir_cam.x / ray_z;
+        let yn = ray_dir_cam.y / ray_z;
+        let (tx, ty, n_sz) = self.scheimpflug_tilt_slopes();
+        let denom = (1.0 + tx * xn + ty * yn).max(0.15);
+        let zs_prime = s0_prime / denom;
+
+        let coc_m = (aperture_d / n_sz) * (z_prime - zs_prime).abs() / z_prime.max(1.0e-6);
+        let pitch_m = self.pixel_pitch_um.value.max(0.1) * 1.0e-6;
+        coc_m / pitch_m
+    }
+
+    /// Total effective optical PSF sigma in pixels combining base lens PSF, diffraction, and DoF.
+    pub fn effective_psf_sigma_px(
+        &self,
+        ray_dir_cam: Vector3<f64>,
+        z_cam_m: f64,
+        wavelength_nm: f64,
+    ) -> f64 {
+        let base = self.psf_sigma_px.value.max(0.0);
+        if !self.enable_dof {
+            return base;
+        }
+        let diff = self.diffraction_sigma_px(wavelength_nm);
+        let defocus = 0.25 * self.defocus_coc_px(ray_dir_cam, z_cam_m);
+        (base * base + diff * diff + defocus * defocus)
+            .sqrt()
+            .min(20.0)
+    }
+
+    /// 3D Plane of Sharp Focus (PoSF) in camera coordinates: `(center_cam, unit_normal_cam, posf_tilt_deg)`.
+    pub fn posf_plane_cam(&self) -> ([f64; 3], [f64; 3], f64) {
+        let f = (self.focal_length_mm.value * 1.0e-3).max(1.0e-4);
+        let s0 = self.focus_distance_m.max(f * 1.05);
+        let s0_prime = f * s0 / (s0 - f);
+        let (tx, ty, _) = self.scheimpflug_tilt_slopes();
+        let raw_n = Vector3::new(-tx / s0_prime, -ty / s0_prime, 1.0 / s0);
+        let mut n = raw_n.normalize();
+        if n.z < 0.0 {
+            n = -n;
+        }
+        let tilt_deg = n.z.clamp(-1.0, 1.0).acos().to_degrees();
+        ([0.0, 0.0, s0], [n.x, n.y, n.z], tilt_deg)
+    }
+
+    /// Standard thin-lens on-axis Depth-of-Field near and far limits in meters for a given CoC limit in pixels.
+    pub fn on_axis_dof_bounds_m(&self, coc_limit_px: f64) -> (f64, f64) {
+        let f = (self.focal_length_mm.value * 1.0e-3).max(1.0e-4);
+        let n_f = self.f_number.value.max(0.5);
+        let s0 = self.focus_distance_m.max(f * 1.05);
+        let pitch_m = self.pixel_pitch_um.value.max(0.1) * 1.0e-6;
+        let coc_m = (coc_limit_px.max(0.1) * pitch_m).max(1.0e-9);
+        let h = (f * f) / (n_f * coc_m) + f;
+        let near = (h * s0) / (h + (s0 - f));
+        let far = if s0 < h {
+            (h * s0) / (h - (s0 - f)).max(1.0e-6)
+        } else {
+            f64::INFINITY
+        };
+        (near, far)
     }
 
     /// World-to-camera isometry `T_cam_from_world = T_cam_from_rig * T_rig_from_world`.
@@ -454,6 +566,8 @@ pub fn imx287_with_8mm_smount(id: impl Into<String>, name: impl Into<String>) ->
         black_level_dn: 32.0,
         psf_sigma_px: Tagged::assumed(0.55, Some("Nominal lens + pixel sampling PSF".into())),
         enable_vignetting: true,
+        focus_distance_m: 0.30,
+        enable_dof: true,
         cam_se3_rig: Pose3::identity(),
     }
 }
@@ -507,6 +621,8 @@ pub fn imx265_with_50mm_cmount(id: impl Into<String>, name: impl Into<String>) -
         black_level_dn: 32.0,
         psf_sigma_px: Tagged::assumed(0.60, Some("Nominal lens PSF".into())),
         enable_vignetting: true,
+        focus_distance_m: 0.55,
+        enable_dof: true,
         cam_se3_rig: Pose3::identity(),
     }
 }

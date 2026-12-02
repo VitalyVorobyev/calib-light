@@ -23,6 +23,9 @@ pub struct RenderOptions {
     pub seed: u64,
     /// Apply isotropic Gaussian lens/sampling PSF blur before sensor noise.
     pub apply_psf: bool,
+    /// Apply Snell's law cover-glass refraction parallax shift on layered dielectric targets.
+    #[serde(default)]
+    pub apply_cover_parallax: bool,
 }
 
 impl Default for RenderOptions {
@@ -32,6 +35,7 @@ impl Default for RenderOptions {
             add_noise: true,
             seed: 42,
             apply_psf: true,
+            apply_cover_parallax: false,
         }
     }
 }
@@ -76,6 +80,18 @@ pub struct CameraImageMetrics {
     pub visible_gt_features: usize,
     /// Cramér–Rao-inspired edge localization noise floor proxy (pixels).
     pub crlb_proxy_px: f64,
+    /// Mean effective optical PSF sigma in pixels across target pixels.
+    #[serde(default)]
+    pub mean_psf_sigma_px: f64,
+    /// Maximum effective optical PSF sigma in pixels across target pixels.
+    #[serde(default)]
+    pub max_psf_sigma_px: f64,
+    /// Airy disk diffraction sigma in pixels at dominant wavelength.
+    #[serde(default)]
+    pub diffraction_sigma_px: f64,
+    /// Mean cover-glass Snell refraction parallax shift in pixels across target pixels.
+    #[serde(default)]
+    pub mean_cover_parallax_px: f64,
 }
 
 /// Synthesized linear camera frame with per-pixel masks and independent ground truth.
@@ -151,6 +167,75 @@ fn convolve_separable_gaussian(buf: &[f64], w: usize, h: usize, sigma: f64) -> V
     out
 }
 
+/// Fast multi-scale Gaussian stack convolution for spatially varying optical PSF/DoF blur.
+fn convolve_spatially_varying_gaussian(
+    buf: &[f64],
+    sigma_map: &[f32],
+    w: usize,
+    h: usize,
+) -> Vec<f64> {
+    if buf.is_empty() || sigma_map.len() != buf.len() {
+        return buf.to_vec();
+    }
+    let mut s_min = f64::INFINITY;
+    let mut s_max = 0.0_f64;
+    for &s in sigma_map {
+        let sf = f64::from(s).max(0.0);
+        s_min = s_min.min(sf);
+        s_max = s_max.max(sf);
+    }
+    if s_max <= 0.05 {
+        return buf.to_vec();
+    }
+    if (s_max - s_min) < 0.08 {
+        return convolve_separable_gaussian(buf, w, h, 0.5 * (s_min + s_max));
+    }
+
+    let mut levels = Vec::with_capacity(10);
+    levels.push(s_min);
+    let mut cur = s_min;
+    while cur + 0.05 < s_max && levels.len() < 10 {
+        let next = (cur * 1.35).max(cur + 0.25);
+        if next >= s_max * 0.96 || levels.len() == 9 {
+            levels.push(s_max);
+            break;
+        }
+        levels.push(next);
+        cur = next;
+    }
+    if levels.len() == 1 {
+        return convolve_separable_gaussian(buf, w, h, s_min);
+    }
+
+    let mut level_bufs: Vec<Vec<f64>> = Vec::with_capacity(levels.len());
+    level_bufs.push(convolve_separable_gaussian(buf, w, h, levels[0]));
+    for k in 1..levels.len() {
+        let s_prev = levels[k - 1];
+        let s_k = levels[k];
+        let delta = (s_k * s_k - s_prev * s_prev).max(0.0).sqrt();
+        let next_buf = convolve_separable_gaussian(&level_bufs[k - 1], w, h, delta);
+        level_bufs.push(next_buf);
+    }
+
+    (0..buf.len())
+        .into_par_iter()
+        .map(|i| {
+            let s = f64::from(sigma_map[i]).clamp(levels[0], s_max);
+            let mut hi = levels.len() - 1;
+            for (k, &lvl) in levels.iter().enumerate().skip(1) {
+                if s <= lvl {
+                    hi = k;
+                    break;
+                }
+            }
+            let lo = hi.saturating_sub(1);
+            let span = (levels[hi] - levels[lo]).max(1.0e-6);
+            let t = ((s - levels[lo]) / span).clamp(0.0, 1.0);
+            (1.0 - t) * level_bufs[lo][i] + t * level_bufs[hi][i]
+        })
+        .collect()
+}
+
 fn sample_standard_normal(rng: &mut StdRng) -> f64 {
     let u1: f64 = rng.random::<f64>().clamp(1e-12, 1.0 - 1e-12);
     let u2: f64 = rng.random::<f64>();
@@ -214,6 +299,24 @@ pub fn render_camera_image(
     );
     let ambient_w_m2 = scene.lighting.ambient.irradiance_w_m2.value.max(0.0);
     let ambient_nm = scene.lighting.ambient.wavelength_nm;
+    let (wl_weighted, power_sum) = sources.iter().fold((0.0, 0.0), |(ws, ps), s| {
+        (
+            ws + s.wavelength_nm * s.effective_power_w,
+            ps + s.effective_power_w,
+        )
+    });
+    let dom_wl_nm = if power_sum > 1.0e-9 {
+        wl_weighted / power_sum
+    } else {
+        ambient_nm
+    };
+    let diffraction_sigma_px = if camera.enable_dof {
+        camera.diffraction_sigma_px(dom_wl_nm)
+    } else {
+        0.0
+    };
+    let bg_psf_sigma =
+        camera.effective_psf_sigma_px(Vector3::z(), camera.focus_distance_m, dom_wl_nm) as f32;
 
     let ss = opts.supersample.clamp(1, 4) as usize;
     let ss_inv = 1.0 / ((ss * ss) as f64);
@@ -235,6 +338,8 @@ pub fn render_camera_image(
         white_frac: f64,
         active_e: f64,
         ambient_e: f64,
+        psf_sigma_px: f32,
+        parallax_px: f64,
     }
 
     let pixel_accums: Vec<PixelAccum> = (0..h)
@@ -247,6 +352,8 @@ pub fn render_camera_image(
                 let mut total_active_e = 0.0;
                 let mut total_amb_e = 0.0;
                 let mut total_white = 0.0;
+                let mut total_sigma = 0.0;
+                let mut total_parallax_px = 0.0;
                 let mut hit_count = 0_usize;
 
                 for sy in 0..ss {
@@ -279,11 +386,32 @@ pub fn render_camera_image(
                         }
 
                         hit_count += 1;
-                        let white_frac =
-                            compiled_pattern.sample_white_fraction(p_local.x, p_local.y);
+                        let cos_view = (-dir_world).dot(&n_world).clamp(1.0e-4, 1.0);
+                        let theta_view = cos_view.acos();
+                        let shift_m =
+                            scene.target.material.cover_parallax_shift_um(theta_view) * 1.0e-6;
+                        let p_local_pattern = if opts.apply_cover_parallax && shift_m > 1.0e-9 {
+                            let d_tan = dir_world - dir_world.dot(&n_world) * n_world;
+                            let d_tan_norm = d_tan.norm();
+                            if d_tan_norm > 1.0e-9 {
+                                let p_pigment_world = p_world - (shift_m / d_tan_norm) * d_tan;
+                                target_inv.transform_point(&p_pigment_world)
+                            } else {
+                                p_local
+                            }
+                        } else {
+                            p_local
+                        };
+
+                        let white_frac = compiled_pattern
+                            .sample_white_fraction(p_local_pattern.x, p_local_pattern.y);
                         total_white += white_frac;
 
                         let p_cam_z = (dir_cam.z * t).max(1e-3);
+                        total_sigma +=
+                            camera.effective_psf_sigma_px(dir_cam, p_cam_z, dom_wl_nm);
+                        total_parallax_px += shift_m * camera.fx / p_cam_z;
+
                         let cos_cam = dir_cam.z.clamp(0.0, 1.0);
                         let wo_world = -dir_world;
                         let rad = evaluate_surface_electrons(
@@ -328,6 +456,16 @@ pub fn render_camera_image(
                     },
                     active_e: total_active_e * ss_inv,
                     ambient_e: total_amb_e * ss_inv,
+                    psf_sigma_px: if hit_count > 0 {
+                        (total_sigma / (hit_count as f64)) as f32
+                    } else {
+                        bg_psf_sigma
+                    },
+                    parallax_px: if hit_count > 0 {
+                        total_parallax_px / (hit_count as f64)
+                    } else {
+                        0.0
+                    },
                 });
             }
             row
@@ -335,8 +473,9 @@ pub fn render_camera_image(
         .collect();
 
     let raw_e: Vec<f64> = pixel_accums.iter().map(|p| p.total_e).collect();
+    let sigma_map: Vec<f32> = pixel_accums.iter().map(|p| p.psf_sigma_px).collect();
     let blurred_e = if opts.apply_psf {
-        convolve_separable_gaussian(&raw_e, w, h, camera.psf_sigma_px.value)
+        convolve_spatially_varying_gaussian(&raw_e, &sigma_map, w, h)
     } else {
         raw_e
     };
@@ -362,6 +501,9 @@ pub fn render_camera_image(
     let mut target_pixels = 0_usize;
     let mut saturated_target_pixels = 0_usize;
     let mut white_e_sum = 0.0;
+    let mut target_sigma_sum = 0.0;
+    let mut max_psf_sigma_px = 0.0_f64;
+    let mut target_parallax_sum = 0.0;
 
     for (i, acc) in pixel_accums.iter().enumerate() {
         let mu_e = (blurred_e[i] + dark_e).max(0.0);
@@ -383,6 +525,10 @@ pub fn render_camera_image(
 
         if acc.hit_target {
             target_pixels += 1;
+            let psf_s = f64::from(acc.psf_sigma_px);
+            target_sigma_sum += psf_s;
+            max_psf_sigma_px = max_psf_sigma_px.max(psf_s);
+            target_parallax_sum += acc.parallax_px;
             if is_sat {
                 saturated_target_pixels += 1;
             }
@@ -484,11 +630,21 @@ pub fn render_camera_image(
     };
 
     let target_coverage_fraction = (target_pixels as f64) / ((w * h) as f64);
+    let mean_psf_sigma_px = if target_pixels > 0 {
+        target_sigma_sum / (target_pixels as f64)
+    } else {
+        f64::from(bg_psf_sigma)
+    };
+    let mean_cover_parallax_px = if target_pixels > 0 {
+        target_parallax_sum / (target_pixels as f64)
+    } else {
+        0.0
+    };
     let visible_gt_features = gt_features.len();
     let crlb_proxy_px = if usable_signal_dn > 1.0 && visible_gt_features > 0 {
         let mid_e = 0.5 * (mean_white_e + (black_mean_dn / gain));
         let sigma_dn = gain * (mid_e + read_noise * read_noise).sqrt();
-        let edge_w = (2.0 * camera.psf_sigma_px.value).max(1.0);
+        let edge_w = (2.0 * mean_psf_sigma_px.max(camera.psf_sigma_px.value)).max(1.0);
         (sigma_dn * edge_w) / (usable_signal_dn * (visible_gt_features as f64).sqrt())
     } else {
         10.0
@@ -519,6 +675,10 @@ pub fn render_camera_image(
             target_coverage_fraction,
             visible_gt_features,
             crlb_proxy_px,
+            mean_psf_sigma_px,
+            max_psf_sigma_px,
+            diffraction_sigma_px,
+            mean_cover_parallax_px,
         },
     })
 }

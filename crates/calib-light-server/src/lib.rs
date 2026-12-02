@@ -115,6 +115,12 @@ pub struct Camera3dInfo {
     pub has_scheimpflug: bool,
     pub tilt_x_deg: f64,
     pub tilt_y_deg: f64,
+    pub focus_distance_m: f64,
+    pub posf_normal_cam: [f64; 3],
+    pub posf_tilt_deg: f64,
+    pub dof_near_m: f64,
+    pub dof_far_m: Option<f64>,
+    pub diffraction_sigma_px: f64,
 }
 
 #[derive(Serialize)]
@@ -279,7 +285,7 @@ async fn irradiance_eval(
     let ny = req.grid_ny.unwrap_or(48).clamp(4, 256);
     let irradiance = compute_target_irradiance(&req.scene, &pose, nx, ny);
 
-    let resolved_sources = resolve_world_sources(
+    let resolved_sources: Vec<ResolvedSource3d> = resolve_world_sources(
         &req.scene.lighting,
         &req.scene.rig.rig_se3_world,
         &req.scene.rig.cameras,
@@ -294,6 +300,18 @@ async fn irradiance_eval(
         }
     })
     .collect();
+
+    let (wl_weighted, power_sum) = resolved_sources.iter().fold((0.0, 0.0), |(ws, ps), s| {
+        (
+            ws + s.source.wavelength_nm * s.source.effective_power_w,
+            ps + s.source.effective_power_w,
+        )
+    });
+    let dom_wl_nm = if power_sum > 1.0e-9 {
+        wl_weighted / power_sum
+    } else {
+        req.scene.lighting.ambient.wavelength_nm
+    };
 
     let cameras_3d = req
         .scene
@@ -310,6 +328,13 @@ async fn irradiance_eval(
                     tilt_y_rad,
                 } => (true, tilt_x_rad.to_degrees(), tilt_y_rad.to_degrees()),
             };
+            let (_, posf_normal_cam, posf_tilt_deg) = cam.posf_plane_cam();
+            let (dof_near_m, dof_far_raw) = cam.on_axis_dof_bounds_m(1.0);
+            let dof_far_m = if dof_far_raw.is_finite() && dof_far_raw <= 100.0 {
+                Some(dof_far_raw)
+            } else {
+                None
+            };
             Camera3dInfo {
                 id: cam.id.clone(),
                 name: cam.name.clone(),
@@ -318,6 +343,12 @@ async fn irradiance_eval(
                 has_scheimpflug,
                 tilt_x_deg,
                 tilt_y_deg,
+                focus_distance_m: cam.focus_distance_m,
+                posf_normal_cam,
+                posf_tilt_deg,
+                dof_near_m,
+                dof_far_m,
+                diffraction_sigma_px: cam.diffraction_sigma_px(dom_wl_nm),
             }
         })
         .collect();
@@ -430,9 +461,7 @@ async fn run_sweep(Json(req): Json<SweepRequest>) -> Result<Json<SweepResponse>,
     let ny = req.grid_ny.unwrap_or(24).clamp(4, 128);
     let opts = req.render_options.unwrap_or(RenderOptions {
         supersample: 1,
-        add_noise: true,
-        seed: 42,
-        apply_psf: true,
+        ..RenderOptions::default()
     });
     let sweep = evaluate_pose_sweep(&req.scene, nx, ny, &opts)?;
     let detector_summary = if req.run_detector {
@@ -451,9 +480,7 @@ async fn run_compare(Json(req): Json<CompareRequest>) -> Result<Json<CompareResp
     let ny = req.grid_ny.unwrap_or(24).clamp(4, 128);
     let opts = req.render_options.unwrap_or(RenderOptions {
         supersample: 1,
-        add_noise: true,
-        seed: 42,
-        apply_psf: true,
+        ..RenderOptions::default()
     });
     let comparison = compare_layouts(&req.baseline, &req.candidate, nx, ny, &opts)?;
     let baseline_irradiance =

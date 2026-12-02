@@ -1,0 +1,69 @@
+# Multi-Layer Surface BRDF & Polarization
+
+*Implementation: `crates/calib-light-core/src/material.rs`*
+
+---
+
+## Surface Stack Models (`SurfaceModel`)
+
+Reflective targets differ fundamentally in how light enters and scatters:
+
+1. **`LayeredDielectric`** (e.g., **E Ink AG** satin cover glass or **E Ink Gloss** bare glass): explicitly models an air–dielectric Fresnel interface of index $n_{\text{cover}}$ and thickness $d_{\text{cover}}$, optional anti-reflection scaling $s_{\text{AR}}$, optical spacer absorption $\alpha$, and an internal depolarizing pigment/microcapsule substrate.
+2. **`EmpiricalDielectric`** (e.g., **Ceramic Matte**, **Matte Paper**): Lambertian spectral diffuse reflectance paired with a Schlick–GGX microfacet cover lobe parameterized by normal reflectance $F_0(\lambda)$.
+3. **`Conductor`** (e.g., **Brushed Aluminum / Steel**): metallic reflection governed by complex refractive index $\tilde{n}(\lambda) = n(\lambda) + i k(\lambda)$.
+
+---
+
+## Exact Polarization-Resolved Fresnel Reflectances
+
+### Dielectric Interface ($s$ and $p$ Polarizations)
+
+Given incidence cosine $\cos\theta_i = \hat{\mathbf{v}} \cdot \hat{\mathbf{h}}$ and cover refractive index $n_2$, Snell's law gives $\sin^2\theta_t = (1 - \cos^2\theta_i)/n_2^2$ and:
+
+$$
+R_s = \left|\frac{\cos\theta_i - n_2\cos\theta_t}{\cos\theta_i + n_2\cos\theta_t}\right|^2, \qquad
+R_p = \left|\frac{n_2\cos\theta_i - \cos\theta_t}{n_2\cos\theta_i + \cos\theta_t}\right|^2.
+$$
+
+At Brewster's angle $\theta_B = \arctan(n_2)$, $R_p(\theta_B) = 0$ identically — verified in unit test `fresnel_layered_brdf_parallax_and_material_presets_behave_physically` to $< 10^{-12}$.
+
+### Complex Conductor Fresnel
+
+For conductive metals with $(n, k)$, `fresnel_conductor_sp` evaluates the standard exact complex Fresnel equations using $a^2 + b^2 = \sqrt{(n^2 - k^2 - \sin^2\theta_i)^2 + 4 n^2 k^2}$ and $a = \sqrt{\frac{1}{2}(a^2+b^2 + n^2 - k^2 - \sin^2\theta_i)}$, capturing both high baseline reflectance and grazing-angle polarization dip without Schlick approximation error.
+
+---
+
+## Double-Pass Cover Transmission & Cross-Polarization
+
+For `LayeredDielectric`, light illuminating and reflecting off the internal pigment layer traverses the cover interface **twice**: once entering at angle $\theta_i$, and once exiting toward the camera at angle $\theta_o$:
+
+$$
+T_{\text{double}}(\theta_i, \theta_o) = \bigl(1 - R_{\text{cover}}(\theta_i)\bigr)\,\bigl(1 - R_{\text{cover}}(\theta_o)\bigr) \, \exp\!\left[-\alpha_{\text{abs}}\,d_{\text{cover}}\left(\frac{1}{\cos\theta_{t,i}} + \frac{1}{\cos\theta_{t,o}}\right)\right],
+$$
+
+where $R_{\text{cover}} = s_{\text{AR}} \cdot \frac{1}{2}(R_s + R_p)$.
+
+The total bidirectional reflectance distribution function ($\text{sr}^{-1}$) splits cleanly into diffuse and Cook–Torrance GGX specular lobes:
+
+$$
+f_r(\hat{\omega}_i, \hat{\omega}_o, \lambda) =
+\underbrace{p_{\text{diff}} \, T_{\text{double}} \, \frac{\rho_d(w, \lambda)}{\pi}}_{\text{subsurface / substrate diffuse}}
+\;+\;
+\underbrace{p_{\text{spec}} \, k_s \, \frac{D_{\text{GGX}}(\hat{\mathbf{h}}; \alpha_{\text{eff}})\,F(\hat{\mathbf{v}}\cdot\hat{\mathbf{h}})\,G_{\text{Smith}}(\hat{\mathbf{n}},\hat{\omega}_i,\hat{\omega}_o)}{4(\hat{\mathbf{n}}\cdot\hat{\omega}_i)(\hat{\mathbf{n}}\cdot\hat{\omega}_o)}}_{\text{first-surface specular glare}}.
+$$
+
+Here $\rho_d(w, \lambda) = w\,\rho_{\text{white}}(\lambda) + (1-w)\,\rho_{\text{black}}(\lambda)$. Under cross-polarization (linearly polarized LED $\perp$ camera analyzer):
+- Subsurface multiple scattering in E Ink microcapsules depolarizes light (`substrate_depolarization` $\approx 0.90\text{–}0.94$), passing nearly $\frac{1}{2}$ of the diffuse signal through the crossed analyzer.
+- First-surface specular reflection preserves polarization state, so `cross_pol_specular_factor` attenuates glare by $90\text{–}98\%$.
+
+---
+
+## Optical Cover-Glass Refraction Parallax
+
+When a planar calibration pattern lies beneath a cover glass of thickness $d$ and refractive index $n$, oblique viewing rays at angle $\theta_v$ refract inside the glass to $\theta_t = \arcsin(\sin\theta_v / n)$, creating an apparent radial shift of features across the glass–pigment interface:
+
+$$
+\Delta x_{\text{parallax}}(\theta_v) = d \left(\tan\theta_v - \tan\theta_t\right).
+$$
+
+For $n = 1.51$, $d = 0.8\text{ mm}$ at $\theta_v = 30^\circ$, $\Delta x \approx 224\,\mu\text{m}$ — comparable to entire RingGrid sub-pixel tolerances. CalibLight reports this shift analytically in **Surface Lab** and can inject it directly into image synthesis (`Cover Refr.` toggle / `RenderOptions::apply_cover_parallax`) so users can quantify oblique calibration bias.

@@ -227,6 +227,7 @@ pub fn suggest_camera_exposure(
         add_noise: false,
         seed: 1,
         apply_psf: false,
+        apply_cover_parallax: false,
     };
 
     let mut probe_cam = camera.clone();

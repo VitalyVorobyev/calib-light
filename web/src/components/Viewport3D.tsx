@@ -60,6 +60,7 @@ export function Viewport3D() {
   const activeCameraId = useCalibLightStore((s) => s.activeCameraId);
   const setActiveCameraId = useCalibLightStore((s) => s.setActiveCameraId);
   const showSweepEnvelope = useCalibLightStore((s) => s.showSweepEnvelope);
+  const showFocusPlane = useCalibLightStore((s) => s.showFocusPlane);
 
   if (!scene) {
     return (
@@ -91,6 +92,23 @@ export function Viewport3D() {
           {/* Cameras + FOV Frusta (including Scheimpflug tilted sensors) */}
           {cameras.map((cam) => {
             const isSelected = cam.id === activeCameraId;
+            let posfW = 0.14;
+            let posfH = 0.11;
+            if (isSelected && showFocusPlane && cam.border_rays_z1.length >= 12) {
+              let maxX = 0.15;
+              let maxY = 0.12;
+              for (let k = 0; k + 2 < cam.border_rays_z1.length; k += 3) {
+                const rz = Math.max(1e-3, cam.border_rays_z1[k + 2] ?? 1);
+                maxX = Math.max(maxX, Math.abs((cam.border_rays_z1[k] ?? 0) / rz));
+                maxY = Math.max(maxY, Math.abs((cam.border_rays_z1[k + 1] ?? 0) / rz));
+              }
+              posfW = Math.max(0.05, 2 * cam.focus_distance_m * maxX);
+              posfH = Math.max(0.05, 2 * cam.focus_distance_m * maxY);
+            }
+            const qPosf = new THREE.Quaternion().setFromUnitVectors(
+              new THREE.Vector3(0, 0, 1),
+              new THREE.Vector3(...cam.posf_normal_cam).normalize(),
+            );
             return (
               <group
                 key={cam.id}
@@ -105,6 +123,28 @@ export function Viewport3D() {
                     active={isSelected}
                     onSelect={() => setActiveCameraId(cam.id)}
                   />
+                )}
+                {isSelected && showFocusPlane && (
+                  <group position={[0, 0, cam.focus_distance_m]} quaternion={qPosf}>
+                    <mesh>
+                      <planeGeometry args={[posfW, posfH]} />
+                      <meshBasicMaterial
+                        color="#22d3ee"
+                        transparent
+                        opacity={0.18}
+                        side={THREE.DoubleSide}
+                      />
+                    </mesh>
+                    <mesh>
+                      <planeGeometry args={[posfW, posfH, 4, 4]} />
+                      <meshBasicMaterial
+                        color="#06b6d4"
+                        wireframe
+                        transparent
+                        opacity={0.6}
+                      />
+                    </mesh>
+                  </group>
                 )}
                 <Html position={[0, 0, -0.015]} center style={{ pointerEvents: "none" }}>
                   <span

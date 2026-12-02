@@ -256,7 +256,7 @@ pub fn import_vision_calibration_json(
                 convert_camera(i, c, ext, template, &mut warnings)
             })
             .collect();
-        let poses = parsed
+        let poses: Vec<NamedPose> = parsed
             .rig_se3_target
             .unwrap_or_default()
             .into_iter()
@@ -275,7 +275,7 @@ pub fn import_vision_calibration_json(
             template,
             &mut warnings,
         )];
-        let poses = parsed
+        let poses: Vec<NamedPose> = parsed
             .cam_se3_target
             .unwrap_or_default()
             .into_iter()
@@ -296,6 +296,20 @@ pub fn import_vision_calibration_json(
         return Err(CoreError::ImportError(
             "imported export has zero cameras".into(),
         ));
+    }
+
+    let mut cameras = cameras;
+    let mut z_vals: Vec<f64> = poses
+        .iter()
+        .map(|p| p.pose.translation[2])
+        .filter(|&z| z > 0.05)
+        .collect();
+    if !z_vals.is_empty() {
+        z_vals.sort_by(|a, b| a.total_cmp(b));
+        let median_z = z_vals[z_vals.len() / 2].clamp(0.05, 5.0);
+        for cam in &mut cameras {
+            cam.focus_distance_m = median_z;
+        }
     }
 
     Ok(ImportedCalibration {

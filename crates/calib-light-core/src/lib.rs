@@ -72,6 +72,7 @@ mod tests {
             wavelength_nm: 525.0,
             beam: BeamProfile::CosinePower { fwhm_deg },
             polarization: PolarizationState::Unpolarized,
+            emitter_radius_mm: 0.0,
         }];
         s.lighting.ambient.irradiance_w_m2 = Tagged::measured(0.0, None);
         s
@@ -95,6 +96,7 @@ mod tests {
             wavelength_nm: 525.0,
             beam: BeamProfile::CosinePower { fwhm_deg: fwhm },
             polarization: PolarizationState::Unpolarized,
+            emitter_radius_mm: 0.0,
         };
 
         let n = Vector3::new(0.0, 0.0, -1.0);
@@ -186,6 +188,7 @@ mod tests {
                 wavelength_nm: 525.0,
                 beam: BeamProfile::CosinePower { fwhm_deg: 60.0 },
                 polarization: PolarizationState::Unpolarized,
+                emitter_radius_mm: 1.5,
             },
             LightSource {
                 id: "moving_target".into(),
@@ -199,6 +202,7 @@ mod tests {
                 wavelength_nm: 525.0,
                 beam: BeamProfile::CosinePower { fwhm_deg: 60.0 },
                 polarization: PolarizationState::Unpolarized,
+                emitter_radius_mm: 1.5,
             },
         ];
 
@@ -361,6 +365,7 @@ mod tests {
             add_noise: false,
             seed: 1,
             apply_psf: false,
+            apply_cover_parallax: false,
         };
 
         // 1) Baseline
@@ -415,6 +420,7 @@ mod tests {
             wavelength_nm: 525.0,
             beam: BeamProfile::CosinePower { fwhm_deg: 40.0 },
             polarization: PolarizationState::Unpolarized,
+            emitter_radius_mm: 1.5,
         }];
 
         let compiled = s_unpol.target.pattern.compile().unwrap();
@@ -423,6 +429,7 @@ mod tests {
             add_noise: false,
             seed: 1,
             apply_psf: false,
+            apply_cover_parallax: false,
         };
         let img_unpol = render_camera_image(
             &s_unpol,
@@ -521,6 +528,7 @@ mod tests {
             add_noise: false,
             seed: 7,
             apply_psf: false,
+            apply_cover_parallax: false,
         };
         let cmp = compare_layouts(&base, &cand, 15, 15, &opts).unwrap();
         assert_eq!(cmp.baseline.poses.len(), 4);
@@ -636,5 +644,131 @@ mod tests {
         )
         .unwrap();
         assert!(warn_res.filter_pass_warning.is_some());
+    }
+
+    #[test]
+    fn thin_lens_dof_diffraction_scheimpflug_posf_and_finite_led_physics() {
+        let mut cam = crate::camera::imx265_with_50mm_cmount("c", "50mm");
+        cam.focus_distance_m = 0.50;
+        cam.f_number.value = 2.0;
+
+        // 1. Exact zero CoC at focus plane on axis
+        let coc_at_focus = cam.defocus_coc_px(Vector3::z(), 0.50);
+        assert!(
+            coc_at_focus < 1e-12,
+            "CoC at focus plane must be 0, got {coc_at_focus}"
+        );
+
+        // 2. Stopping down f/2 -> f/8 quarters CoC and quadruples diffraction sigma
+        let coc_f2 = cam.defocus_coc_px(Vector3::z(), 0.54);
+        let diff_f2 = cam.diffraction_sigma_px(525.0);
+        cam.f_number.value = 8.0;
+        let coc_f8 = cam.defocus_coc_px(Vector3::z(), 0.54);
+        let diff_f8 = cam.diffraction_sigma_px(525.0);
+        assert!(coc_f2 > 1.0);
+        assert!((coc_f8 - coc_f2 * 0.25).abs() < 1e-9);
+        assert!((diff_f8 - diff_f2 * 4.0).abs() < 1e-12);
+
+        // 3. Scheimpflug Plane of Sharp Focus: an off-axis point on PoSF has zero CoC,
+        // while a point at constant z = s0 off-axis is out of focus.
+        let mut scam = imx287_with_8mm_smount("s", "Scheimpflug");
+        scam.focus_distance_m = 0.20;
+        scam.sensor_tilt = SensorTilt::Scheimpflug {
+            tilt_x_rad: 0.0,
+            tilt_y_rad: 10.0_f64.to_radians(),
+        };
+        let (center, norm_arr, tilt_deg) = scam.posf_plane_cam();
+        assert!(tilt_deg > 45.0, "expected steep PoSF tilt, got {tilt_deg}");
+        let n_posf = Vector3::from(norm_arr);
+        let c_posf = Vector3::from(center);
+        let xn = 0.15;
+        let yn = -0.05;
+        // Ray lambda * [xn, yn, 1] intersects PoSF where (lambda * ray) . n == c . n
+        let ray = Vector3::new(xn, yn, 1.0);
+        let z_on_posf = c_posf.dot(&n_posf) / ray.dot(&n_posf);
+        let coc_on_posf = scam.defocus_coc_px(ray.normalize(), z_on_posf);
+        assert!(
+            coc_on_posf < 1e-9,
+            "CoC on Scheimpflug PoSF must vanish, got {coc_on_posf}"
+        );
+        let coc_flat = scam.defocus_coc_px(ray.normalize(), scam.focus_distance_m);
+        assert!(
+            coc_flat > 0.5,
+            "Off-axis point at z=s0 should be defocused under Scheimpflug tilt, got {coc_flat}"
+        );
+
+        // 4. Finite LED emitter radius softens specular peak while preserving diffuse BRDF
+        let mat = TargetMaterial::glossy_glass_display_default();
+        let n = Vector3::z();
+        let wi = Vector3::new(0.2, 0.0, 0.98).normalize();
+        let wo = Vector3::new(-0.2, 0.0, 0.98).normalize();
+        let pt = mat.evaluate_brdf_with_source_angle(
+            1.0,
+            n,
+            wi,
+            wo,
+            525.0,
+            PolarizationState::Unpolarized,
+            PolarizationState::Unpolarized,
+            0.0,
+        );
+        let wide = mat.evaluate_brdf_with_source_angle(
+            1.0,
+            n,
+            wi,
+            wo,
+            525.0,
+            PolarizationState::Unpolarized,
+            PolarizationState::Unpolarized,
+            8.0_f64.to_radians(),
+        );
+        assert!((pt.diffuse_sr_inv - wide.diffuse_sr_inv).abs() < 1e-12);
+        assert!(
+            wide.specular_sr_inv < pt.specular_sr_inv,
+            "finite source should broaden & lower specular peak: {} vs {}",
+            wide.specular_sr_inv,
+            pt.specular_sr_inv
+        );
+    }
+
+    #[test]
+    fn cover_glass_refraction_shifts_oblique_pattern() {
+        let mut scene = presets::upward_eink_mono();
+        scene.target.material = TargetMaterial::e_ink_reflective_default();
+        scene.rig.cameras[0].width_px = 180;
+        scene.rig.cameras[0].height_px = 135;
+        scene.rig.cameras[0].fx = 290.0;
+        scene.rig.cameras[0].fy = 290.0;
+        scene.rig.cameras[0].cx = 90.0;
+        scene.rig.cameras[0].cy = 67.5;
+        // Steep oblique tilt to induce strong refraction parallax through the 0.8 mm cover glass
+        let pose = Pose3::from_xyz_deg_translation(35.0, 0.0, 0.0, [0.0, 0.0, 0.25]);
+        let compiled = scene.target.pattern.compile().unwrap();
+
+        let opts_no = RenderOptions {
+            supersample: 1,
+            add_noise: false,
+            seed: 1,
+            apply_psf: false,
+            apply_cover_parallax: false,
+        };
+        let opts_yes = RenderOptions {
+            apply_cover_parallax: true,
+            ..opts_no
+        };
+        let img_no = render_camera_image(&scene, &compiled, &scene.rig.cameras[0], &pose, &opts_no).unwrap();
+        let img_yes = render_camera_image(&scene, &compiled, &scene.rig.cameras[0], &pose, &opts_yes).unwrap();
+
+        assert!(img_yes.metrics.mean_cover_parallax_px > 0.1);
+        let diff_count = img_no
+            .raw_dn
+            .iter()
+            .zip(&img_yes.raw_dn)
+            .filter(|&(a, b)| (i32::from(*a) - i32::from(*b)).abs() > 10)
+            .count();
+        assert!(
+            diff_count > 10,
+            "expected oblique cover glass refraction to shift pattern edges, diff_count={diff_count}"
+        );
     }
 }

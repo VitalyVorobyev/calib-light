@@ -6,3 +6,5 @@ web/node_modules
 web/dist
 *.local.json
 privatedata
+book/book
+data/

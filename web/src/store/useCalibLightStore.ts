@@ -53,6 +53,7 @@ interface CalibLightState {
   uiMode: UiMode;
   keepTargetOnRigSwitch: boolean;
   showSweepEnvelope: boolean;
+  showFocusPlane: boolean;
   runDetectorOnRender: boolean;
   runDetectorOnSweep: boolean;
   renderOptions: RenderOptions;
@@ -86,6 +87,7 @@ interface CalibLightState {
   setUiMode: (mode: UiMode) => void;
   setKeepTargetOnRigSwitch: (v: boolean) => void;
   setShowSweepEnvelope: (v: boolean) => void;
+  setShowFocusPlane: (v: boolean) => void;
   setRunDetectorOnRender: (v: boolean) => void;
   setRunDetectorOnSweep: (v: boolean) => void;
   setRenderOptions: (opts: RenderOptions) => void;
@@ -120,6 +122,7 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
   uiMode: "simple",
   keepTargetOnRigSwitch: false,
   showSweepEnvelope: false,
+  showFocusPlane: false,
   runDetectorOnRender: true,
   runDetectorOnSweep: false,
   renderOptions: {
@@ -127,6 +130,7 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
     add_noise: true,
     seed: 42,
     apply_psf: true,
+    apply_cover_parallax: false,
   },
   irradianceData: null,
   renderData: null,
@@ -237,6 +241,7 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
   setUiMode: (uiMode) => set({ uiMode }),
   setKeepTargetOnRigSwitch: (keepTargetOnRigSwitch) => set({ keepTargetOnRigSwitch }),
   setShowSweepEnvelope: (showSweepEnvelope) => set({ showSweepEnvelope }),
+  setShowFocusPlane: (showFocusPlane) => set({ showFocusPlane }),
   setRunDetectorOnRender: (runDetectorOnRender) => {
     set({ runDetectorOnRender });
     void get().refreshRender();

@@ -1,0 +1,16 @@
+[book]
+title = "CalibLight Handbook"
+authors = ["Vitaly Vorobyev"]
+description = "Physical radiometry, layered surface BRDF, thin-lens/Scheimpflug optics, and detector-verified illumination simulation for precision camera calibration."
+language = "en"
+src = "src"
+
+[preprocessor.katex]
+after = ["links"]
+
+[output.html]
+git-repository-url = "https://github.com/VitalyVorobyev/calib-light"
+edit-url-template = "https://github.com/VitalyVorobyev/calib-light/edit/main/book/{path}"
+default-theme = "navy"
+preferred-dark-theme = "navy"
+mathjax-support = false

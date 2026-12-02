@@ -22,7 +22,7 @@ The ultimate objective is accurate and repeatable calibration feature localizati
 - Avoid introducing Python, a separate rendering engine, or commercial optical-design software unless a demonstrated requirement cannot reasonably be met by the core stack. External solvers may be optional validation or high-fidelity tools later.
 - Do not build a general-purpose ray tracer, distributed platform, plugin system, or elaborate framework upfront.
 
-Read [PROBLEM.md](docs/PROBLEM.md) for the physical scope and [MVP.md](docs/MVP.md) for priorities and acceptance criteria. Read [RESEARCH.md](docs/RESEARCH.md) for promising physical models, experiments, and design hypotheses worth preserving beyond the MVP. See [SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md), [ROADMAP.md](docs/ROADMAP.md), and [ADRs](docs/adrs/) for the architecture and implementation plan.
+Read [PROBLEM.md](docs/PROBLEM.md) for the physical scope and [MVP.md](docs/MVP.md) for priorities and acceptance criteria. Read [RESEARCH.md](docs/RESEARCH.md) for promising physical models, experiments, and design hypotheses worth preserving beyond the MVP. See [SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md), [ROADMAP.md](docs/ROADMAP.md), [ADRs](docs/adrs/), and the [CalibLight Handbook](https://vitalyvorobyev.github.io/calib-light/) (`book/`) for full physical equations, architecture, and the cobot measurement protocol.
 
 ## Quickstart
 

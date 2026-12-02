@@ -44,7 +44,13 @@ This roadmap tracks the incremental vertical slices from initial architecture th
 - [x] Dedicated **Surface Lab** workspace (`SurfaceControls`, `SurfaceGoniometer3D` with live 3D BRDF lobes, `SurfaceChartsPanel` with angular/spectral/polarization analysis) and explicit **Apply to Studio** workflow.
 - [x] Per-group LED uniformity optimizer (`optimize_group_scales` via linear superposition), camera auto-exposure solver (`suggest_camera_exposure`), and A/B synthesized **Camera Frame** comparison mode.
 
-## Phase 6 — Evidence-Driven Hardware Grounding & Optimization (Next)
+## Phase 6 — Optical Realism, Configurable Optics & Technical Handbook (`Stage 3`)
+- [x] Configurable camera optical system (`focal_length_mm`, `focus_distance_m` + `Focus Z`, `f_number`, `pixel_pitch_um`, resolution, base PSF $\sigma$, `Sync to All` in multi-camera rigs) and `Light`/`Camera` controls in Studio (`SceneControls.tsx`).
+- [x] Spatially varying thin-lens Depth-of-Field (`defocus_coc_px`) with exact 3D Scheimpflug Plane of Sharp Focus (`posf_plane_cam` + 3D focus-plane viewport overlay), Airy disk diffraction ($\sigma_{\text{diff}}$), and Gaussian blur stack (`convolve_spatially_varying_gaussian`).
+- [x] Snell's law cover-glass refraction parallax shift integrated into synthetic frame rendering (`RenderOptions::apply_cover_parallax`) and finite LED emitter area GGX specular broadening (`emitter_radius_mm`).
+- [x] Engineering **CalibLight Handbook** (`book/` built with `mdBook` + `mdbook-katex`) deployed via GitHub Pages (`.github/workflows/book.yml`), including a dedicated cobot/camera measurement protocol.
+
+## Phase 7 — Evidence-Driven Hardware Grounding & Optimization (Next)
 - [ ] Empirical BRDF & spectral reflectance fitting from captured cobot + LED + reference-target frame sequences (moving parameters from `Assumed` to `Measured`, with goniometer JSON/CSV import in Surface Lab).
 - [ ] Pose-dependent per-group LED power optimization across full pose sweeps for Pareto frontiers (exposure vs power vs worst-case localization error).
 - [ ] Laser-line / illumination cross-talk checks and optional external ray-tracing validation (Mitsuba 3 / Optiland) for secondary reflectors and baffles.

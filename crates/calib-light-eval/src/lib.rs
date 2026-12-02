@@ -260,6 +260,7 @@ mod tests {
             add_noise: false,
             seed: 42,
             apply_psf: true,
+            apply_cover_parallax: false,
         };
         let synth = render_camera_image(
             &scene,
@@ -303,6 +304,7 @@ mod tests {
             add_noise: true,
             seed: 7,
             apply_psf: true,
+            apply_cover_parallax: false,
         };
         let synth = render_camera_image(
             &scene,
@@ -344,6 +346,7 @@ mod tests {
             add_noise: false,
             seed: 42,
             apply_psf: true,
+            apply_cover_parallax: false,
         };
         let synth = render_camera_image(
             &scene,
@@ -388,6 +391,7 @@ mod tests {
             add_noise: true,
             seed: 11,
             apply_psf: true,
+            apply_cover_parallax: false,
         };
         let synth = render_camera_image(
             &scene,
@@ -442,6 +446,7 @@ mod tests {
             wavelength_nm: 525.0,
             beam: BeamProfile::CosinePower { fwhm_deg: 20.0 },
             polarization: PolarizationState::Unpolarized,
+            emitter_radius_mm: 1.5,
         }];
         blown.rig.cameras[0].exposure_ms = 12.0;
 
@@ -451,6 +456,7 @@ mod tests {
             add_noise: true,
             seed: 5,
             apply_psf: true,
+            apply_cover_parallax: false,
         };
 
         let img_good = render_camera_image(
@@ -481,6 +487,93 @@ mod tests {
             rep_blown.rms_error_px,
             rep_good.detection_rate,
             rep_good.rms_error_px
+        );
+    }
+
+    #[test]
+    fn dof_defocus_degrades_ringgrid_rms_and_cover_parallax_adds_bias() {
+        // Use fast 50mm stereo baseline (in-focus at 0.55 m vs defocused + open f/2 at 0.65 m)
+        let mut scene = presets::stereo_highres_cmount();
+        scene.rig.cameras[0].f_number.value = 2.0;
+        let compiled = scene.target.pattern.compile().unwrap();
+
+        let opts = RenderOptions {
+            supersample: 1,
+            add_noise: false,
+            seed: 1,
+            apply_psf: true,
+            apply_cover_parallax: false,
+        };
+        let synth_sharp = render_camera_image(
+            &scene,
+            &compiled,
+            &scene.rig.cameras[0],
+            &scene.active_pose,
+            &opts,
+        )
+        .unwrap();
+        let rep_sharp = evaluate_synthetic_image(&synth_sharp, &scene.target.pattern).unwrap();
+
+        let far_pose = Pose3::from_xyz_deg_translation(0.0, 0.0, 0.0, [0.0, 0.0, 0.66]);
+        let synth_blur = render_camera_image(
+            &scene,
+            &compiled,
+            &scene.rig.cameras[0],
+            &far_pose,
+            &opts,
+        )
+        .unwrap();
+        assert!(
+            synth_blur.metrics.mean_psf_sigma_px > synth_sharp.metrics.mean_psf_sigma_px * 2.0,
+            "expected defocused mean_psf_sigma_px ({}) >> sharp ({})",
+            synth_blur.metrics.mean_psf_sigma_px,
+            synth_sharp.metrics.mean_psf_sigma_px
+        );
+
+        // Oblique E Ink with 2 mm cover glass exhibits systematic refraction bias when enabled
+        let mut mono = presets::upward_eink_mono();
+        mono.target.material = TargetMaterial::e_ink_reflective_default();
+        if let calib_light_core::SurfaceModel::LayeredDielectric {
+            ref mut cover_thickness_mm,
+            ..
+        } = mono.target.material.surface_model
+        {
+            cover_thickness_mm.value = 2.0;
+        }
+        mono.target.pattern = TargetPattern::RingGrid {
+            lattice: calib_light_core::RingGridLattice::Hex,
+            coding: calib_light_core::RingGridCoding::Coded,
+            rows: 7,
+            long_row_cols: 7,
+            pitch_m: 0.010,
+            outer_radius_m: 0.0052,
+            inner_radius_m: 0.0030,
+            ring_width_m: Some(0.00095),
+        };
+        let compiled_rg = mono.target.pattern.compile().unwrap();
+        let oblique = Pose3::from_xyz_deg_translation(30.0, 0.0, 0.0, [0.04, 0.0, 0.28]);
+        let opts_refr = RenderOptions {
+            supersample: 2,
+            add_noise: false,
+            seed: 1,
+            apply_psf: true,
+            apply_cover_parallax: true,
+        };
+        let synth_refr = render_camera_image(
+            &mono,
+            &compiled_rg,
+            &mono.rig.cameras[0],
+            &oblique,
+            &opts_refr,
+        )
+        .unwrap();
+        let rep_refr = evaluate_synthetic_image(&synth_refr, &mono.target.pattern).unwrap();
+        assert!(rep_refr.matched_count >= 25);
+        assert!(
+            rep_refr.rms_error_px > rep_sharp.rms_error_px,
+            "expected oblique cover refraction RMS ({}) > sharp centered RMS ({})",
+            rep_refr.rms_error_px,
+            rep_sharp.rms_error_px
         );
     }
 }

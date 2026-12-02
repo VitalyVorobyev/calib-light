@@ -78,8 +78,25 @@ export interface LightingLayout {
   ambient: AmbientConfig;
 }
 
+export type SurfaceModel =
+  | { kind: "empirical_dielectric" }
+  | {
+      kind: "layered_dielectric";
+      cover_ior: Tagged<number>;
+      cover_thickness_mm: Tagged<number>;
+      cover_absorption_per_mm: Tagged<number>;
+      ar_reflectance_scale: Tagged<number>;
+      substrate_depolarization: Tagged<number>;
+    }
+  | {
+      kind: "conductor";
+      refractive_index_n: Tagged<SpectralCurve>;
+      extinction_k: Tagged<SpectralCurve>;
+    };
+
 export interface TargetMaterial {
   name: string;
+  surface_model: SurfaceModel;
   white_diffuse: Tagged<SpectralCurve>;
   black_diffuse: Tagged<SpectralCurve>;
   specular_f0: Tagged<SpectralCurve>;
@@ -90,11 +107,99 @@ export interface TargetMaterial {
   parallel_pol_specular_factor: Tagged<number>;
 }
 
+export interface MaterialPreset {
+  id: string;
+  label: string;
+  short_label: string;
+  description: string;
+  material: TargetMaterial;
+}
+
+export interface BrdfEvalRequest {
+  material: TargetMaterial;
+  incident_deg: number;
+  view_deg: number;
+  wavelength_nm: number;
+  source_pol: PolarizationState;
+  camera_pol: PolarizationState;
+}
+
+export interface BrdfAngleSample {
+  theta_o_deg: number;
+  diffuse_white: number;
+  diffuse_black: number;
+  specular: number;
+  total_white: number;
+  total_black: number;
+  michelson_contrast: number;
+  glare_fraction_white: number;
+  glare_fraction_black: number;
+  parallax_shift_um: number;
+}
+
+export interface BrdfPolarGrid {
+  n_theta: number;
+  n_phi: number;
+  theta_deg: number[];
+  phi_deg: number[];
+  diffuse_values: number[];
+  specular_values: number[];
+}
+
+export interface BrdfSpectralSample {
+  wavelength_nm: number;
+  white_diffuse: number;
+  black_diffuse: number;
+  diffuse_contrast: number;
+  cover_transmittance: number;
+}
+
+export interface PolarizationComparisonRow {
+  mode: string;
+  diffuse_white: number;
+  specular: number;
+  total_white: number;
+  total_black: number;
+  glare_fraction_white: number;
+  michelson_contrast: number;
+}
+
+export interface BrdfEvalReport {
+  model_kind: "layered_dielectric" | "empirical_dielectric" | "conductor";
+  incident_deg: number;
+  view_deg: number;
+  wavelength_nm: number;
+  angular_slice: BrdfAngleSample[];
+  polar_grid: BrdfPolarGrid;
+  spectral_curve: BrdfSpectralSample[];
+  polarization_comparison: PolarizationComparisonRow[];
+  current_point: BrdfAngleSample;
+}
+
+export interface GroupOptimizationResult {
+  group_scales: Record<string, number>;
+  before: IrradianceSummary;
+  after: IrradianceSummary;
+  total_power_w: number;
+  iterations: number;
+}
+
+export interface AutoExposeResult {
+  exposure_ms: number;
+  predicted_white_dn: number;
+  target_white_dn: number;
+  saturated_fraction: number;
+  filter_pass_warning?: string;
+}
+
+export type RingGridLattice = "hex" | "rect";
+export type RingGridCoding = "coded" | "plain_origin_dots";
+
 export type TargetPattern =
   | {
       kind: "ring_grid";
-      lattice: "hex" | "rect";
-      coding: "coded" | "plain_origin_dots";
+      lattice: RingGridLattice;
+      coding: RingGridCoding;
       rows: number;
       long_row_cols: number;
       pitch_m: number;
@@ -347,6 +452,8 @@ export interface DetectorEvalReport {
   unmatched_detections: [number, number][];
   rings: DetectedRingOverlay[];
   corners: DetectedCornerOverlay[];
+  refinement_method?: string;
+  photometric_refined_count?: number;
 }
 
 export interface RenderResponse {
@@ -443,6 +550,11 @@ export interface CompareResponse {
   candidate_irradiance: IrradianceGrid;
   baseline_detector: SweepDetectorSummary | null;
   candidate_detector: SweepDetectorSummary | null;
+  camera_id: string;
+  camera_width: number;
+  camera_height: number;
+  baseline_camera_png_base64: string | null;
+  candidate_camera_png_base64: string | null;
 }
 
 export interface ImportedCalibration {

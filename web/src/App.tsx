@@ -1,11 +1,14 @@
 import { useEffect } from "react";
 import { Tabs, Toaster, TooltipProvider, initTheme } from "@vitavision/ui";
 import { AppShell, NavRail, NavRailItem, StatusBar } from "@vitavision/workbench";
-import { Activity, GitCompare, Sun } from "lucide-react";
+import { Activity, GitCompare, Layers, Sun } from "lucide-react";
 import { CameraSynthPanel } from "./components/CameraSynthPanel";
 import { ComparePanel } from "./components/ComparePanel";
 import { IrradiancePanel } from "./components/IrradiancePanel";
 import { SceneControls } from "./components/SceneControls";
+import { SurfaceChartsPanel } from "./components/SurfaceChartsPanel";
+import { SurfaceControls } from "./components/SurfaceControls";
+import { SurfaceGoniometer3D } from "./components/SurfaceGoniometer3D";
 import { SweepPanel } from "./components/SweepPanel";
 import { Toolbar } from "./components/Toolbar";
 import { Viewport3D } from "./components/Viewport3D";
@@ -15,6 +18,8 @@ export function App() {
   const init = useCalibLightStore((s) => s.init);
   const irrData = useCalibLightStore((s) => s.irradianceData);
   const renderData = useCalibLightStore((s) => s.renderData);
+  const surfaceEval = useCalibLightStore((s) => s.surfaceEval);
+  const surfaceMaterial = useCalibLightStore((s) => s.surfaceMaterial);
   const workspaceTab = useCalibLightStore((s) => s.workspaceTab);
   const setWorkspaceTab = useCalibLightStore((s) => s.setWorkspaceTab);
   const analysisTab = useCalibLightStore((s) => s.analysisTab);
@@ -25,9 +30,13 @@ export function App() {
     void init();
   }, [init]);
 
-  const rightPanel = (
-    <div className="flex h-full flex-col">
-      <div className="border-b border-line px-3 py-2">
+  const isSurfaceTab = workspaceTab === "surface";
+
+  const rightPanel = isSurfaceTab ? (
+    <SurfaceChartsPanel />
+  ) : (
+    <div className="flex h-full flex-col overflow-hidden">
+      <div className="shrink-0 border-b border-line px-3 py-2">
         <Tabs
           label="Analysis views"
           active={analysisTab}
@@ -38,7 +47,7 @@ export function App() {
           ]}
         />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-hidden">
         {analysisTab === "irradiance" ? <IrradiancePanel /> : <CameraSynthPanel />}
       </div>
     </div>
@@ -47,17 +56,85 @@ export function App() {
   const mainSurface =
     workspaceTab === "studio" ? (
       <Viewport3D />
+    ) : workspaceTab === "surface" ? (
+      <SurfaceGoniometer3D />
     ) : workspaceTab === "sweep" ? (
       <SweepPanel />
     ) : (
       <ComparePanel />
     );
 
+  const statusStart = isSurfaceTab
+    ? [
+        {
+          label: "Material",
+          value: surfaceMaterial?.name,
+        },
+        {
+          label: "Model",
+          value: surfaceEval?.model_kind.replace("_", " "),
+        },
+      ]
+    : [
+        {
+          label: "Power",
+          value: irrData ? `${irrData.irradiance.total_optical_power_w.toFixed(2)} W` : undefined,
+        },
+        {
+          label: "Mean E",
+          value: irrData ? `${irrData.irradiance.summary.mean_w_m2.toFixed(1)} W/m²` : undefined,
+        },
+        {
+          label: "Uniformity",
+          value: irrData
+            ? `${(irrData.irradiance.summary.uniformity_min_over_max * 100).toFixed(1)}%`
+            : undefined,
+        },
+      ];
+
+  const statusEnd = isSurfaceTab
+    ? [
+        {
+          label: "Contrast",
+          value: surfaceEval
+            ? `${(surfaceEval.current_point.michelson_contrast * 100).toFixed(1)}%`
+            : undefined,
+        },
+        {
+          label: "Glare",
+          value: surfaceEval
+            ? `${(surfaceEval.current_point.glare_fraction_white * 100).toFixed(1)}%`
+            : undefined,
+        },
+        {
+          label: "Parallax",
+          value: surfaceEval ? `${surfaceEval.current_point.parallax_shift_um.toFixed(0)} µm` : undefined,
+        },
+      ]
+    : [
+        {
+          label: "Contrast",
+          value: renderData
+            ? `${(renderData.metrics.michelson_contrast * 100).toFixed(1)}%`
+            : undefined,
+        },
+        {
+          label: "Detector",
+          value: renderData?.detector_eval
+            ? `${(renderData.detector_eval.detection_rate * 100).toFixed(0)}%${
+                renderData.detector_eval.rms_error_px !== null
+                  ? ` (${renderData.detector_eval.rms_error_px.toFixed(2)} px)`
+                  : ""
+              }`
+            : undefined,
+        },
+      ];
+
   return (
     <TooltipProvider>
       <AppShell
         storageKey="calib-light-shell"
-        leftSize={{ defaultSize: 320, minSize: 260, maxSize: 460, collapsible: true }}
+        leftSize={{ defaultSize: 320, minSize: 270, maxSize: 460, collapsible: true }}
         rightSize={{ defaultSize: 440, minSize: 320, maxSize: 720, collapsible: true }}
         header={<Toolbar />}
         rail={
@@ -66,59 +143,19 @@ export function App() {
             onValueChange={(v) => setWorkspaceTab(v as WorkspaceTab)}
           >
             <NavRailItem value="studio" label="Studio" icon={<Sun className="size-4" />} />
+            <NavRailItem value="surface" label="Surface" icon={<Layers className="size-4" />} />
             <NavRailItem value="sweep" label="Sweep" icon={<Activity className="size-4" />} />
             <NavRailItem value="compare" label="Compare" icon={<GitCompare className="size-4" />} />
           </NavRail>
         }
         left={
-          <div className="h-full overflow-y-auto">
-            <SceneControls />
+          <div className="h-full overflow-hidden">
+            {isSurfaceTab ? <SurfaceControls /> : <SceneControls />}
           </div>
         }
         main={mainSurface}
         right={rightPanel}
-        bottom={
-          <StatusBar
-            start={[
-              {
-                label: "Power",
-                value: irrData
-                  ? `${irrData.irradiance.total_optical_power_w.toFixed(2)} W`
-                  : undefined,
-              },
-              {
-                label: "Mean E",
-                value: irrData
-                  ? `${irrData.irradiance.summary.mean_w_m2.toFixed(1)} W/m²`
-                  : undefined,
-              },
-              {
-                label: "Uniformity",
-                value: irrData
-                  ? `${(irrData.irradiance.summary.uniformity_min_over_max * 100).toFixed(1)}%`
-                  : undefined,
-              },
-            ]}
-            end={[
-              {
-                label: "Contrast",
-                value: renderData
-                  ? `${(renderData.metrics.michelson_contrast * 100).toFixed(1)}%`
-                  : undefined,
-              },
-              {
-                label: "Detector",
-                value: renderData?.detector_eval
-                  ? `${(renderData.detector_eval.detection_rate * 100).toFixed(0)}%${
-                      renderData.detector_eval.rms_error_px !== null
-                        ? ` (${renderData.detector_eval.rms_error_px.toFixed(2)} px)`
-                        : ""
-                    }`
-                  : undefined,
-              },
-            ]}
-          />
-        }
+        bottom={<StatusBar start={statusStart} end={statusEnd} />}
       />
       <Toaster />
     </TooltipProvider>

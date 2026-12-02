@@ -14,10 +14,11 @@ import {
   type PolylineSetItem,
   type StageView,
 } from "@vitavision/stage2d";
-import { Badge, Button, ReadoutStrip, Section, Select, Switch } from "@vitavision/ui";
+import { Badge, Button, ReadoutStrip, Switch } from "@vitavision/ui";
 import { RefreshCw } from "lucide-react";
 import { useCalibLightStore } from "../store/useCalibLightStore";
 import { makeValuePlane } from "../utils/math";
+import { ChoiceGroup } from "./ChoiceGroup";
 
 const glareColormap = (_t: number): readonly [number, number, number] => [245, 158, 11];
 const satColormap = (_t: number): readonly [number, number, number] => [239, 68, 68];
@@ -42,10 +43,10 @@ export function CameraSynthPanel() {
 
   const cameraOptions = useMemo(
     () =>
-      (scene?.rig.cameras ?? []).map((c) => ({
+      (scene?.rig.cameras ?? []).map((c, idx) => ({
         value: c.id,
-        label: c.name,
-        note: `${c.width_px}×${c.height_px}`,
+        label: `C${idx}`,
+        tooltip: `${c.name} (${c.width_px}×${c.height_px})`,
       })),
     [scene],
   );
@@ -128,11 +129,27 @@ export function CameraSynthPanel() {
   const rep = renderData?.detector_eval;
 
   return (
-    <div className="flex h-full flex-col gap-3 p-3">
-      <Section
-        title="Camera Synthesis"
-        actions={
+    <div className="flex h-full flex-col gap-2 overflow-hidden p-2.5">
+      <div className="flex shrink-0 flex-col gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {cameraOptions.length > 1 ? (
+            <ChoiceGroup
+              ariaLabel="Active camera"
+              value={activeCameraId}
+              onValueChange={setActiveCameraId}
+              options={cameraOptions}
+            />
+          ) : (
+            <span className="text-xs font-medium text-fg">
+              {scene?.rig.cameras[0]?.name ?? "Camera"}
+            </span>
+          )}
           <div className="flex items-center gap-2">
+            <Switch
+              checked={runDetectorOnRender}
+              onCheckedChange={setRunDetectorOnRender}
+              label="Detector"
+            />
             <Button
               size="sm"
               variant="secondary"
@@ -143,26 +160,10 @@ export function CameraSynthPanel() {
               Render
             </Button>
           </div>
-        }
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            value={activeCameraId}
-            onValueChange={setActiveCameraId}
-            options={cameraOptions}
-            aria-label="Active camera"
-            className="min-w-44 flex-1"
-          />
-          <Switch
-            checked={runDetectorOnRender}
-            onCheckedChange={setRunDetectorOnRender}
-            label="Run Detector"
-          />
         </div>
 
         {m && (
           <ReadoutStrip
-            className="mt-2"
             items={[
               { label: "White", value: `${m.white_mean_dn.toFixed(0)} DN` },
               { label: "Black", value: `${m.black_mean_dn.toFixed(0)} DN` },
@@ -176,25 +177,52 @@ export function CameraSynthPanel() {
         )}
 
         {rep && (
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Badge tone={rep.detection_rate >= 0.8 ? "normal" : rep.detection_rate > 0.4 ? "warning" : "defect"}>
-              {rep.detector_name}: {rep.matched_count}/{rep.expected_visible_count} ({(rep.detection_rate * 100).toFixed(0)}%)
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge
+              tone={
+                rep.detection_rate >= 0.8
+                  ? "normal"
+                  : rep.detection_rate > 0.4
+                    ? "warning"
+                    : "defect"
+              }
+            >
+              {rep.detector_name}: {rep.matched_count}/{rep.expected_visible_count} (
+              {(rep.detection_rate * 100).toFixed(0)}%)
             </Badge>
+            {rep.photometric_refined_count !== undefined && rep.photometric_refined_count > 0 && (
+              <Badge tone="info">
+                Photometric {rep.photometric_refined_count}/{rep.matched_count}
+              </Badge>
+            )}
             <ReadoutStrip
               items={[
-                { label: "RMS", value: rep.rms_error_px !== null && Number.isFinite(rep.rms_error_px) ? `${rep.rms_error_px.toFixed(3)} px` : "—" },
-                { label: "p95", value: rep.p95_error_px !== null && Number.isFinite(rep.p95_error_px) ? `${rep.p95_error_px.toFixed(3)} px` : "—" },
+                {
+                  label: "RMS",
+                  value:
+                    rep.rms_error_px !== null && Number.isFinite(rep.rms_error_px)
+                      ? `${rep.rms_error_px.toFixed(3)} px`
+                      : "—",
+                },
+                {
+                  label: "p95",
+                  value:
+                    rep.p95_error_px !== null && Number.isFinite(rep.p95_error_px)
+                      ? `${rep.p95_error_px.toFixed(3)} px`
+                      : "—",
+                },
                 {
                   label: "Bias",
-                  value: rep.rms_error_px !== null && Number.isFinite(rep.rms_error_px)
-                    ? `(${rep.mean_bias_px[0].toFixed(2)}, ${rep.mean_bias_px[1].toFixed(2)}) px`
-                    : "—",
+                  value:
+                    rep.rms_error_px !== null && Number.isFinite(rep.rms_error_px)
+                      ? `(${rep.mean_bias_px[0].toFixed(2)}, ${rep.mean_bias_px[1].toFixed(2)}) px`
+                      : "—",
                 },
               ]}
             />
           </div>
         )}
-      </Section>
+      </div>
 
       <div className="relative min-h-0 flex-1 overflow-hidden rounded-panel border border-line bg-ground">
         {renderData ? (
@@ -240,7 +268,10 @@ export function CameraSynthPanel() {
             readout={<StageReadout cursor={cursor} extra={`${renderData.bit_depth}-bit`} />}
             className="h-full w-full"
           >
-            <ImageLayer src={`data:image/png;base64,${renderData.png_base64}`} alt="Predicted camera image" />
+            <ImageLayer
+              src={`data:image/png;base64,${renderData.png_base64}`}
+              alt="Predicted camera image"
+            />
             {glarePlane && (
               <HeatmapLayer
                 plane={glarePlane}

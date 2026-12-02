@@ -1,6 +1,13 @@
 import { useMemo, useState } from "react";
 import { ColormapLegend } from "@vitavision/charts";
-import { CompareLayer, ImageStage, StageReadout, StageToolbar, type CompareMode, type StageView } from "@vitavision/stage2d";
+import {
+  CompareLayer,
+  ImageStage,
+  StageReadout,
+  StageToolbar,
+  type CompareMode,
+  type StageView,
+} from "@vitavision/stage2d";
 import {
   Badge,
   Button,
@@ -14,6 +21,7 @@ import {
 import { GitCompare, Pin } from "lucide-react";
 import { useCalibLightStore } from "../store/useCalibLightStore";
 import { rasterizeIrradianceToDataUrl } from "../utils/math";
+import { ChoiceGroup } from "./ChoiceGroup";
 
 interface DeltaRow {
   key: string;
@@ -33,8 +41,11 @@ export function ComparePanel() {
   const loadingCompare = useCalibLightStore((s) => s.loadingCompare);
   const runDetectorOnSweep = useCalibLightStore((s) => s.runDetectorOnSweep);
   const setRunDetectorOnSweep = useCalibLightStore((s) => s.setRunDetectorOnSweep);
+  const activeCameraId = useCalibLightStore((s) => s.activeCameraId);
+  const setActiveCameraId = useCalibLightStore((s) => s.setActiveCameraId);
 
   const [mode, setMode] = useState<CompareMode>("wipe");
+  const [layerKind, setLayerKind] = useState<"irradiance" | "camera">("camera");
   const [view, setView] = useState<StageView | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
 
@@ -180,6 +191,27 @@ export function ComparePanel() {
     0,
   );
 
+  const canShowCamera =
+    Boolean(compareData?.baseline_camera_png_base64) &&
+    Boolean(compareData?.candidate_camera_png_base64);
+  const activeVisualMode = layerKind === "camera" && canShowCamera ? "camera" : "irradiance";
+
+  const stageImage =
+    activeVisualMode === "camera" && compareData
+      ? { width: compareData.camera_width, height: compareData.camera_height }
+      : rasters
+        ? { width: rasters.width, height: rasters.height }
+        : null;
+
+  const stageAUrl =
+    activeVisualMode === "camera" && compareData?.baseline_camera_png_base64
+      ? `data:image/png;base64,${compareData.baseline_camera_png_base64}`
+      : (rasters?.aUrl ?? "");
+  const stageBUrl =
+    activeVisualMode === "camera" && compareData?.candidate_camera_png_base64
+      ? `data:image/png;base64,${compareData.candidate_camera_png_base64}`
+      : (rasters?.bUrl ?? "");
+
   return (
     <div className="flex h-full flex-col gap-3 overflow-y-auto bg-ground p-4">
       <Section
@@ -187,6 +219,21 @@ export function ComparePanel() {
         hint="Evaluated on identical poses & camera rig"
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {scene.rig.cameras.length > 1 && (
+              <ChoiceGroup
+                ariaLabel="Compare camera"
+                value={activeCameraId}
+                onValueChange={(cid) => {
+                  setActiveCameraId(cid);
+                  if (compareData) void runCompare(cid);
+                }}
+                options={scene.rig.cameras.map((c, idx) => ({
+                  value: c.id,
+                  label: `C${idx}`,
+                  tooltip: c.name,
+                }))}
+              />
+            )}
             <Switch
               checked={runDetectorOnSweep}
               onCheckedChange={setRunDetectorOnSweep}
@@ -220,20 +267,39 @@ export function ComparePanel() {
         </div>
       </Section>
 
-      {rasters && compareData && (
+      {rasters && compareData && stageImage && (
         <Section
-          title="Matched-Scale Irradiance Comparison (Active Pose)"
+          title={
+            activeVisualMode === "camera"
+              ? `Camera Frame Comparison (${compareData.camera_id})`
+              : "Matched-Scale Irradiance Comparison (Active Pose)"
+          }
           actions={
-            <div className="flex items-center gap-3">
-              <ColormapLegend
-                map="inferno"
-                domain={[0, rasters.maxV]}
-                unit="W/m²"
-                label="Shared E"
+            <div className="flex flex-wrap items-center gap-2">
+              {activeVisualMode === "irradiance" && (
+                <ColormapLegend
+                  map="inferno"
+                  domain={[0, rasters.maxV]}
+                  unit="W/m²"
+                  label="Shared E"
+                />
+              )}
+              <SegmentedControl
+                value={activeVisualMode}
+                onValueChange={(v) => {
+                  if (v === "camera" || v === "irradiance") setLayerKind(v);
+                }}
+                options={[
+                  { value: "camera", label: "Camera Frame" },
+                  { value: "irradiance", label: "Irradiance" },
+                ]}
+                aria-label="Comparison view source"
               />
               <SegmentedControl
                 value={mode}
-                onValueChange={(m) => setMode(m as CompareMode)}
+                onValueChange={(m) => {
+                  if (m === "wipe" || m === "checker" || m === "difference") setMode(m);
+                }}
                 options={[
                   { value: "wipe", label: "Wipe" },
                   { value: "checker", label: "Checker" },
@@ -244,9 +310,9 @@ export function ComparePanel() {
             </div>
           }
         >
-          <div className="relative h-64 w-full overflow-hidden rounded-panel border border-line bg-ground">
+          <div className="relative h-72 w-full overflow-hidden rounded-panel border border-line bg-ground">
             <ImageStage
-              image={{ width: rasters.width, height: rasters.height }}
+              image={stageImage}
               view={view}
               onView={setView}
               onHover={setCursor}
@@ -256,11 +322,11 @@ export function ComparePanel() {
               className="h-full w-full"
             >
               <CompareLayer
-                a={rasters.aUrl}
-                b={rasters.bUrl}
+                a={stageAUrl}
+                b={stageBUrl}
                 mode={mode}
                 labels={["A", "B"]}
-                alt="Baseline vs Candidate irradiance comparison"
+                alt="Baseline vs Candidate comparison"
               />
             </ImageStage>
           </div>

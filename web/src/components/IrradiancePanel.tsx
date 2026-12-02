@@ -8,7 +8,7 @@ import {
   valueAt,
   type StageView,
 } from "@vitavision/stage2d";
-import { Badge, NumberInput, ReadoutStrip, Section, Switch } from "@vitavision/ui";
+import { Badge, NumberInput, ReadoutStrip, Switch } from "@vitavision/ui";
 import { useCalibLightStore } from "../store/useCalibLightStore";
 import { makeValuePlane } from "../utils/math";
 
@@ -42,16 +42,17 @@ export function IrradiancePanel() {
     : undefined;
 
   return (
-    <div className="flex h-full flex-col gap-3 p-3">
-      <Section
-        title="Target Irradiance"
-        hint={`${(irr.target_width_m * 1000).toFixed(0)} × ${(irr.target_height_m * 1000).toFixed(0)} mm`}
-        actions={
+    <div className="flex h-full flex-col gap-2 overflow-hidden p-2.5">
+      <div className="flex shrink-0 flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-fg">
+            Target Irradiance ({(irr.target_width_m * 1000).toFixed(0)} ×{" "}
+            {(irr.target_height_m * 1000).toFixed(0)} mm)
+          </span>
           <Badge tone={irr.is_calibrated_absolute ? "normal" : "warning"}>
             {irr.is_calibrated_absolute ? "Calibrated W/m²" : "Nominal / Assumed"}
           </Badge>
-        }
-      >
+        </div>
         <ReadoutStrip
           items={[
             { label: "Mean", value: `${irr.summary.mean_w_m2.toFixed(1)} W/m²` },
@@ -61,9 +62,9 @@ export function IrradiancePanel() {
             { label: "Ambient", value: `${irr.ambient_w_m2.toFixed(2)} W/m²` },
           ]}
         />
-      </Section>
+      </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <ColormapLegend
           map="inferno"
           domain={[domainMin, domainMax]}

@@ -1,9 +1,14 @@
 import type {
+  AutoExposeResult,
+  BrdfEvalReport,
+  BrdfEvalRequest,
   CompareResponse,
+  GroupOptimizationResult,
   ImportedCalibration,
   IrradianceResponse,
   LayoutGeneratorParams,
   LightSource,
+  MaterialPreset,
   Pose3,
   PoseSweepResult,
   PresetSummary,
@@ -34,6 +39,22 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   listPresets: () => requestJson<PresetSummary[]>("/api/presets"),
   getPreset: (id: string) => requestJson<SceneConfig>(`/api/presets/${encodeURIComponent(id)}`),
+  listMaterialPresets: () => requestJson<MaterialPreset[]>("/api/materials/presets"),
+  evaluateMaterial: (req: BrdfEvalRequest) =>
+    requestJson<BrdfEvalReport>("/api/material/evaluate", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+  optimizeGroups: (scene: SceneConfig, preserveTotalPower = true) =>
+    requestJson<GroupOptimizationResult>("/api/lighting/optimize-groups", {
+      method: "POST",
+      body: JSON.stringify({ scene, preserve_total_power: preserveTotalPower }),
+    }),
+  autoExpose: (scene: SceneConfig, cameraId: string, targetFraction = 0.7) =>
+    requestJson<AutoExposeResult>("/api/camera/auto-expose", {
+      method: "POST",
+      body: JSON.stringify({ scene, camera_id: cameraId, target_fraction: targetFraction }),
+    }),
   generateLayout: (params: LayoutGeneratorParams) =>
     requestJson<{ sources: LightSource[] }>("/api/layout/generate", {
       method: "POST",
@@ -66,12 +87,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ scene, run_detector: runDetector, grid_nx: 24, grid_ny: 24 }),
     }),
-  runCompare: (baseline: SceneConfig, candidate: SceneConfig, runDetector: boolean) =>
+  runCompare: (
+    baseline: SceneConfig,
+    candidate: SceneConfig,
+    runDetector: boolean,
+    cameraId?: string,
+  ) =>
     requestJson<CompareResponse>("/api/compare", {
       method: "POST",
       body: JSON.stringify({
         baseline,
         candidate,
+        camera_id: cameraId,
         run_detector: runDetector,
         grid_nx: 24,
         grid_ny: 24,

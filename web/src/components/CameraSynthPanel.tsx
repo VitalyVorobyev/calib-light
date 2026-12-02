@@ -39,6 +39,7 @@ export function CameraSynthPanel() {
   const [showSat, setShowSat] = useState(true);
   const [showGt, setShowGt] = useState(true);
   const [showDetector, setShowDetector] = useState(true);
+  const [showLabels, setShowLabels] = useState(false);
   const [showErrorVecs, setShowErrorVecs] = useState(true);
 
   const cameraOptions = useMemo(
@@ -86,14 +87,17 @@ export function CameraSynthPanel() {
     if (rep.rings.length > 0) {
       return {
         kind: "ringgrid",
-        rings: rep.rings.map((r) => ({
-          id: r.id,
-          x: r.x,
-          y: r.y,
-          outer: r.outer,
-          ...(r.inner ? { inner: r.inner } : {}),
-          ...(r.label !== undefined ? { label: r.label } : {}),
-        })),
+        rings: rep.rings.map((r) => {
+          const cleanLabel = (r.label ?? r.id).replace(/^ring_(?:det_)?/, "");
+          return {
+            id: r.id,
+            x: r.x,
+            y: r.y,
+            outer: r.outer,
+            ...(r.inner ? { inner: r.inner } : {}),
+            label: cleanLabel,
+          };
+        }),
       };
     }
     return {
@@ -252,6 +256,13 @@ export function CameraSynthPanel() {
                       disabled: !detection,
                     },
                     {
+                      id: "labels",
+                      label: "Feature IDs",
+                      swatch: "#94a3b8",
+                      visible: showLabels,
+                      disabled: !detection || !showDetector,
+                    },
+                    {
                       id: "err",
                       label: "Error vectors (25×)",
                       swatch: "#f43f5e",
@@ -264,6 +275,7 @@ export function CameraSynthPanel() {
                     if (id === "glare") setShowGlare(vis);
                     if (id === "gt") setShowGt(vis);
                     if (id === "det") setShowDetector(vis);
+                    if (id === "labels") setShowLabels(vis);
                     if (id === "err") setShowErrorVecs(vis);
                   }}
                 />
@@ -295,7 +307,9 @@ export function CameraSynthPanel() {
               />
             )}
             {showGt && <PointSet items={gtPoints} />}
-            {showDetector && detection && <TargetOverlay detection={detection} />}
+            {showDetector && detection && (
+              <TargetOverlay detection={detection} showLabels={showLabels} />
+            )}
             {showErrorVecs && errorVectors.length > 0 && <PolylineSet items={errorVectors} />}
           </ImageStage>
         ) : (

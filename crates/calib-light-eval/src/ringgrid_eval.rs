@@ -93,7 +93,10 @@ pub(crate) fn evaluate_ringgrid(
     let diam_est = estimate_marker_diameter_px(synth, pattern);
 
     let mut config = if let Some((d_min, d_max, _)) = diam_est {
-        let prior = MarkerScalePrior::new((d_min * 0.65).max(6.0) as f32, (d_max * 1.45).max(12.0) as f32);
+        let prior = MarkerScalePrior::new(
+            (d_min * 0.65).max(6.0) as f32,
+            (d_max * 1.45).max(12.0) as f32,
+        );
         DetectConfig::from_target_and_scale_prior(layout, prior)
     } else {
         DetectConfig::from_target(layout)

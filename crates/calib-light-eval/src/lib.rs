@@ -515,14 +515,9 @@ mod tests {
         let rep_sharp = evaluate_synthetic_image(&synth_sharp, &scene.target.pattern).unwrap();
 
         let far_pose = Pose3::from_xyz_deg_translation(0.0, 0.0, 0.0, [0.0, 0.0, 0.66]);
-        let synth_blur = render_camera_image(
-            &scene,
-            &compiled,
-            &scene.rig.cameras[0],
-            &far_pose,
-            &opts,
-        )
-        .unwrap();
+        let synth_blur =
+            render_camera_image(&scene, &compiled, &scene.rig.cameras[0], &far_pose, &opts)
+                .unwrap();
         assert!(
             synth_blur.metrics.mean_psf_sigma_px > synth_sharp.metrics.mean_psf_sigma_px * 2.0,
             "expected defocused mean_psf_sigma_px ({}) >> sharp ({})",

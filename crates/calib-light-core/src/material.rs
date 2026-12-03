@@ -800,7 +800,8 @@ pub fn list_material_presets() -> Vec<MaterialPreset> {
             id: "brushed_metal".into(),
             label: "Brushed / Anodized Metal".into(),
             short_label: "Metal".into(),
-            description: "Conductor Fresnel metallic substrate with strong directional reflection".into(),
+            description: "Conductor Fresnel metallic substrate with strong directional reflection"
+                .into(),
             material: TargetMaterial::brushed_metal_default(),
         },
     ]

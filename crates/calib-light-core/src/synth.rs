@@ -408,8 +408,7 @@ pub fn render_camera_image(
                         total_white += white_frac;
 
                         let p_cam_z = (dir_cam.z * t).max(1e-3);
-                        total_sigma +=
-                            camera.effective_psf_sigma_px(dir_cam, p_cam_z, dom_wl_nm);
+                        total_sigma += camera.effective_psf_sigma_px(dir_cam, p_cam_z, dom_wl_nm);
                         total_parallax_px += shift_m * camera.fx / p_cam_z;
 
                         let cos_cam = dir_cam.z.clamp(0.0, 1.0);

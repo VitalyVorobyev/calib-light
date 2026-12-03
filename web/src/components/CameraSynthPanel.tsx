@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { colormapRgb } from "@vitavision/charts";
 import { TargetOverlay, type TargetDetection } from "@vitavision/overlays";
 import {
   HeatmapLayer,
@@ -10,6 +11,7 @@ import {
   StageReadout,
   StageToolbar,
   StageToolbarDivider,
+  valueAt,
   type PointSetItem,
   type PolylineSetItem,
   type StageView,
@@ -22,6 +24,7 @@ import { ChoiceGroup } from "./ChoiceGroup";
 
 const glareColormap = (_t: number): readonly [number, number, number] => [245, 158, 11];
 const satColormap = (_t: number): readonly [number, number, number] => [239, 68, 68];
+const cocColormap = (t: number): readonly [number, number, number] => colormapRgb("viridis", t);
 
 export function CameraSynthPanel() {
   const scene = useCalibLightStore((s) => s.scene);
@@ -36,6 +39,7 @@ export function CameraSynthPanel() {
   const [view, setView] = useState<StageView | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [showGlare, setShowGlare] = useState(false);
+  const [showCoc, setShowCoc] = useState(false);
   const [showSat, setShowSat] = useState(true);
   const [showGt, setShowGt] = useState(true);
   const [showDetector, setShowDetector] = useState(true);
@@ -69,6 +73,18 @@ export function CameraSynthPanel() {
       renderData.saturated_mask.map((v) => (v > 0 ? 1 : Number.NaN)),
     );
   }, [renderData]);
+
+  const cocPlane = useMemo(() => {
+    if (!renderData?.coc_px_map || renderData.coc_px_map.length === 0) return null;
+    return makeValuePlane(
+      renderData.width,
+      renderData.height,
+      renderData.coc_px_map.map((v) => (v > 0.05 ? v : Number.NaN)),
+    );
+  }, [renderData]);
+
+  const cursorCoc =
+    cursor && cocPlane ? valueAt(cocPlane, Math.round(cursor.x), Math.round(cursor.y), 0) : undefined;
 
   const gtPoints: PointSetItem[] = useMemo(() => {
     if (!renderData) return [];
@@ -176,6 +192,15 @@ export function CameraSynthPanel() {
               { label: "Glare p95", value: `${(m.p95_glare_fraction * 100).toFixed(1)}%` },
               { label: "Sat", value: `${(m.saturated_fraction * 100).toFixed(1)}%` },
               { label: "PSF σ", value: `${(m.mean_psf_sigma_px ?? 0).toFixed(2)} px` },
+              ...(m.max_coc_px !== undefined
+                ? [
+                    { label: "CoC max", value: `${m.max_coc_px.toFixed(1)} px` },
+                    {
+                      label: "In-Focus",
+                      value: `${((m.in_focus_fraction ?? 1) * 100).toFixed(0)}%`,
+                    },
+                  ]
+                : []),
               ...((m.mean_cover_parallax_px ?? 0) > 0.01
                 ? [{ label: "Parallax", value: `${(m.mean_cover_parallax_px ?? 0).toFixed(2)} px` }]
                 : []),
@@ -247,6 +272,13 @@ export function CameraSynthPanel() {
                   layers={[
                     { id: "sat", label: "Saturation mask", swatch: "#ef4444", visible: showSat },
                     { id: "glare", label: "Specular glare", swatch: "#f59e0b", visible: showGlare },
+                    {
+                      id: "coc",
+                      label: "Defocus / CoC blur",
+                      swatch: "#a855f7",
+                      visible: showCoc,
+                      disabled: !cocPlane,
+                    },
                     { id: "gt", label: "Ground truth", swatch: "#22c55e", visible: showGt },
                     {
                       id: "det",
@@ -273,6 +305,7 @@ export function CameraSynthPanel() {
                   onVisibleChange={(id, vis) => {
                     if (id === "sat") setShowSat(vis);
                     if (id === "glare") setShowGlare(vis);
+                    if (id === "coc") setShowCoc(vis);
                     if (id === "gt") setShowGt(vis);
                     if (id === "det") setShowDetector(vis);
                     if (id === "labels") setShowLabels(vis);
@@ -281,13 +314,31 @@ export function CameraSynthPanel() {
                 />
               </StageToolbar>
             }
-            readout={<StageReadout cursor={cursor} extra={`${renderData.bit_depth}-bit`} />}
+            readout={
+              <StageReadout
+                cursor={cursor}
+                extra={`${renderData.bit_depth}-bit${
+                  cursorCoc !== null && cursorCoc !== undefined && Number.isFinite(cursorCoc)
+                    ? ` · CoC ${cursorCoc.toFixed(2)} px`
+                    : ""
+                }`}
+              />
+            }
             className="h-full w-full"
           >
             <ImageLayer
               src={`data:image/png;base64,${renderData.png_base64}`}
               alt="Predicted camera image"
             />
+            {cocPlane && (
+              <HeatmapLayer
+                plane={cocPlane}
+                colormap={cocColormap}
+                range={{ low: 0, high: Math.max(4, m?.max_coc_px ?? 4) }}
+                opacity={0.55}
+                visible={showCoc}
+              />
+            )}
             {glarePlane && (
               <HeatmapLayer
                 plane={glarePlane}

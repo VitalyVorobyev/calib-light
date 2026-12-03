@@ -1,10 +1,12 @@
 import { useEffect } from "react";
 import { Tabs, Toaster, TooltipProvider, initTheme } from "@vitavision/ui";
 import { AppShell, NavRail, NavRailItem, StatusBar } from "@vitavision/workbench";
-import { Activity, GitCompare, Layers, Sun } from "lucide-react";
+import { Activity, GitCompare, Grid2x2, Layers, Sliders, Sun } from "lucide-react";
 import { CameraSynthPanel } from "./components/CameraSynthPanel";
 import { ComparePanel } from "./components/ComparePanel";
+import { FleetPanel } from "./components/FleetPanel";
 import { IrradiancePanel } from "./components/IrradiancePanel";
+import { OptimizePanel } from "./components/OptimizePanel";
 import { SceneControls } from "./components/SceneControls";
 import { SurfaceChartsPanel } from "./components/SurfaceChartsPanel";
 import { SurfaceControls } from "./components/SurfaceControls";
@@ -60,6 +62,10 @@ export function App() {
       <SurfaceGoniometer3D />
     ) : workspaceTab === "sweep" ? (
       <SweepPanel />
+    ) : workspaceTab === "fleet" ? (
+      <FleetPanel />
+    ) : workspaceTab === "optimize" ? (
+      <OptimizePanel />
     ) : (
       <ComparePanel />
     );
@@ -145,6 +151,8 @@ export function App() {
             <NavRailItem value="studio" label="Studio" icon={<Sun className="size-4" />} />
             <NavRailItem value="surface" label="Surface" icon={<Layers className="size-4" />} />
             <NavRailItem value="sweep" label="Sweep" icon={<Activity className="size-4" />} />
+            <NavRailItem value="fleet" label="Fleet" icon={<Grid2x2 className="size-4" />} />
+            <NavRailItem value="optimize" label="Optimize" icon={<Sliders className="size-4" />} />
             <NavRailItem value="compare" label="Compare" icon={<GitCompare className="size-4" />} />
           </NavRail>
         }

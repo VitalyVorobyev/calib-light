@@ -3,8 +3,11 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use calib_light_core::{
-    RenderOptions, SceneConfig, SensorTemplate, compare_layouts, evaluate_pose_sweep, get_preset,
-    import_vision_calibration_json, list_presets, render_camera_image, sweep_to_csv,
+    CalibrationSetupItem, ObjectivePreset, OptimizationObjective, OptimizationTarget,
+    OptimizationVariables, OptimizerAlgorithm, RenderOptions, SceneConfig, SensorTemplate,
+    SuiteEvalRequest, SuiteThresholds, SystemOptimizationRequest, compare_layouts,
+    evaluate_lighting_suite, evaluate_pose_sweep, get_preset, import_vision_calibration_json,
+    list_presets, optimize_lighting_system, render_camera_image, sweep_to_csv,
 };
 use calib_light_eval::{evaluate_sweep_detectors, evaluate_synthetic_image};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -80,6 +83,27 @@ enum Commands {
         sensor: SensorArg,
         #[arg(short, long)]
         out: PathBuf,
+    },
+    /// Evaluate one shared lighting scene across a list of preset IDs or scene JSON files.
+    Suite {
+        light_scene: PathBuf,
+        /// Preset IDs or JSON paths (comma-separated or repeated).
+        #[arg(long, value_delimiter = ',')]
+        setups: Vec<String>,
+        #[arg(long, default_value_t = true)]
+        auto_expose: bool,
+        #[arg(long)]
+        exact: bool,
+        #[arg(long)]
+        out_json: Option<PathBuf>,
+    },
+    /// Optimize LED geometry, orientation (Rx/Ry/Rz), and beam angle for a scene.
+    Optimize {
+        scene: PathBuf,
+        #[arg(long, default_value_t = 120)]
+        max_evals: usize,
+        #[arg(long)]
+        out_scene: Option<PathBuf>,
     },
 }
 
@@ -241,6 +265,94 @@ fn run(cli: Cli) -> Result<()> {
                 eprintln!("warning: {w}");
             }
             println!("Imported rig into {}", out.display());
+        }
+        Commands::Suite {
+            light_scene,
+            setups,
+            auto_expose,
+            exact,
+            out_json,
+        } => {
+            let light_cfg = load_scene(&light_scene)?;
+            let ids = if setups.is_empty() {
+                list_presets().into_iter().map(|p| p.id).collect()
+            } else {
+                setups
+            };
+            let mut items = Vec::with_capacity(ids.len());
+            for id in ids {
+                let sc = match get_preset(&id) {
+                    Some(p) => p,
+                    None => load_scene(&PathBuf::from(&id))?,
+                };
+                items.push(CalibrationSetupItem {
+                    id: id.clone(),
+                    name: sc.name.clone(),
+                    weight: 1.0,
+                    enabled: true,
+                    scene: sc,
+                });
+            }
+            let res = evaluate_lighting_suite(&SuiteEvalRequest {
+                setups: items,
+                shared_lighting: light_cfg.lighting,
+                auto_expose_per_device: auto_expose,
+                target_white_fraction: 0.70,
+                use_exact_render: exact,
+                thresholds: SuiteThresholds::default(),
+            })?;
+            println!(
+                "Fleet Score: {:.1}/100 | Passing: {}/{} | Worst setup: {} | Worst contrast: {:.1}% | Worst glare: {:.1}%",
+                res.fleet_score_0_100,
+                res.passing_setups,
+                res.total_setups,
+                res.worst_setup_name,
+                res.worst_contrast * 100.0,
+                res.worst_glare_p95 * 100.0,
+            );
+            if let Some(p) = out_json {
+                fs::write(&p, serde_json::to_string_pretty(&res)?)?;
+            }
+        }
+        Commands::Optimize {
+            scene,
+            max_evals,
+            out_scene,
+        } => {
+            let mut cfg = load_scene(&scene)?;
+            let res = optimize_lighting_system(&SystemOptimizationRequest {
+                target: OptimizationTarget::SingleScene {
+                    scene: Box::new(cfg.clone()),
+                    auto_expose: false,
+                },
+                objective: OptimizationObjective::from_preset(ObjectivePreset::Balanced),
+                variables: OptimizationVariables {
+                    radius_m: Some([0.05, 0.25]),
+                    z_m: Some([-0.02, 0.12]),
+                    fwhm_deg: Some([20.0, 120.0]),
+                    tilt_ry_deg: Some([-45.0, 45.0]),
+                    rotate_rz_deg: Some([-45.0, 45.0]),
+                    ..OptimizationVariables::default()
+                },
+                algorithm: OptimizerAlgorithm::HybridGlobalLocal,
+                max_evaluations: max_evals,
+                seed: 42,
+            })?;
+            println!(
+                "Optimized in {} evals ({} ms): score {:.1} -> {:.1} | contrast {:.1}% -> {:.1}% | glare {:.1}% -> {:.1}%",
+                res.evaluations_run,
+                res.elapsed_ms,
+                res.before_metrics.score_0_100,
+                res.after_metrics.score_0_100,
+                res.before_metrics.worst_contrast * 100.0,
+                res.after_metrics.worst_contrast * 100.0,
+                res.before_metrics.worst_glare_p95 * 100.0,
+                res.after_metrics.worst_glare_p95 * 100.0,
+            );
+            if let Some(p) = out_scene {
+                cfg.lighting = res.optimized_lighting;
+                fs::write(&p, serde_json::to_string_pretty(&cfg)?)?;
+            }
         }
     }
     if false {

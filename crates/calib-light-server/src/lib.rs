@@ -9,14 +9,16 @@ use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use calib_light_core::{
-    AutoExposeResult, BrdfEvalReport, BrdfEvalRequest, CameraImageMetrics, CoreError,
+    AutoExposeResult, BrdfEvalReport, BrdfEvalRequest, CameraImageMetrics, CameraRig, CoreError,
     GroupOptimizationResult, ImportedCalibration, IrradianceGrid, LayoutComparison,
     LayoutGeneratorParams, LightSource, MaterialPreset, NamedPose, Pose3, PoseSweepResult,
-    PresetSummary, ProjectedFeatureGt, RenderOptions, ResolvedSource, SceneConfig, SensorTemplate,
-    SensorTilt, compare_layouts, compute_target_irradiance, evaluate_pose_sweep, generate_layout,
-    get_preset, import_vision_calibration_json, list_material_presets, list_presets,
-    optimize_group_scales, render_camera_image, resolve_world_sources, suggest_camera_exposure,
-    sweep_to_csv,
+    PresetSummary, ProjectedFeatureGt, RenderOptions, ResolvedModifier3d, ResolvedSource,
+    RigGeneratorParams, SceneConfig, SensorTemplate, SensorTilt, SuiteEvalRequest,
+    SuiteIntegralMetrics, SystemOptimizationRequest, SystemOptimizationResult, compare_layouts,
+    compute_target_irradiance, evaluate_lighting_suite, evaluate_pose_sweep, generate_camera_rig,
+    generate_layout, get_preset, import_vision_calibration_json, list_material_presets,
+    list_presets, optimize_group_scales, optimize_lighting_system, render_camera_image,
+    resolve_world_lighting, suggest_camera_exposure, sweep_to_csv,
 };
 use calib_light_eval::{
     DetectorEvalReport, EvalError, SweepDetectorSummary, evaluate_sweep_detectors,
@@ -121,12 +123,18 @@ pub struct Camera3dInfo {
     pub dof_near_m: f64,
     pub dof_far_m: Option<f64>,
     pub diffraction_sigma_px: f64,
+    pub dof_near_center_cam: [f64; 3],
+    pub dof_near_normal_cam: [f64; 3],
+    pub dof_far_center_cam: [f64; 3],
+    pub dof_far_normal_cam: [f64; 3],
+    pub coc_criterion_px: f64,
 }
 
 #[derive(Serialize)]
 pub struct IrradianceResponse {
     pub irradiance: IrradianceGrid,
     pub resolved_sources: Vec<ResolvedSource3d>,
+    pub modifiers_3d: Vec<ResolvedModifier3d>,
     pub cameras_3d: Vec<Camera3dInfo>,
     pub sweep_poses: Vec<NamedPose>,
 }
@@ -152,6 +160,7 @@ pub struct RenderResponse {
     pub bit_depth: u8,
     pub png_base64: String,
     pub glare_fraction_map: Vec<f32>,
+    pub coc_px_map: Vec<f32>,
     pub saturated_mask: Vec<u8>,
     pub metrics: CameraImageMetrics,
     pub ground_truth_features: Vec<ProjectedFeatureGt>,
@@ -285,21 +294,24 @@ async fn irradiance_eval(
     let ny = req.grid_ny.unwrap_or(48).clamp(4, 256);
     let irradiance = compute_target_irradiance(&req.scene, &pose, nx, ny);
 
-    let resolved_sources: Vec<ResolvedSource3d> = resolve_world_sources(
+    let resolved_lighting = resolve_world_lighting(
         &req.scene.lighting,
         &req.scene.rig.rig_se3_world,
         &req.scene.rig.cameras,
         &pose,
-    )
-    .into_iter()
-    .map(|source| {
-        let cone_angle_rad = source.beam.approx_cone_angle_rad();
-        ResolvedSource3d {
-            source,
-            cone_angle_rad,
-        }
-    })
-    .collect();
+    );
+    let resolved_sources: Vec<ResolvedSource3d> = resolved_lighting
+        .sources
+        .into_iter()
+        .map(|source| {
+            let cone_angle_rad = source.beam.approx_cone_angle_rad();
+            ResolvedSource3d {
+                source,
+                cone_angle_rad,
+            }
+        })
+        .collect();
+    let modifiers_3d = resolved_lighting.modifiers_3d;
 
     let (wl_weighted, power_sum) = resolved_sources.iter().fold((0.0, 0.0), |(ws, ps), s| {
         (
@@ -329,7 +341,10 @@ async fn irradiance_eval(
                 } => (true, tilt_x_rad.to_degrees(), tilt_y_rad.to_degrees()),
             };
             let (_, posf_normal_cam, posf_tilt_deg) = cam.posf_plane_cam();
-            let (dof_near_m, dof_far_raw) = cam.on_axis_dof_bounds_m(1.0);
+            let ((dof_near_center_cam, dof_near_normal_cam), (dof_far_center_cam, dof_far_normal_cam)) =
+                cam.dof_wedge_planes_cam();
+            let (dof_near_m, dof_far_raw) =
+                cam.on_axis_dof_bounds_m(cam.dof_model.coc_criterion_px);
             let dof_far_m = if dof_far_raw.is_finite() && dof_far_raw <= 100.0 {
                 Some(dof_far_raw)
             } else {
@@ -349,6 +364,11 @@ async fn irradiance_eval(
                 dof_near_m,
                 dof_far_m,
                 diffraction_sigma_px: cam.diffraction_sigma_px(dom_wl_nm),
+                dof_near_center_cam,
+                dof_near_normal_cam,
+                dof_far_center_cam,
+                dof_far_normal_cam,
+                coc_criterion_px: cam.dof_model.coc_criterion_px,
             }
         })
         .collect();
@@ -358,6 +378,7 @@ async fn irradiance_eval(
     Ok(Json(IrradianceResponse {
         irradiance,
         resolved_sources,
+        modifiers_3d,
         cameras_3d,
         sweep_poses,
     }))
@@ -449,6 +470,7 @@ async fn render_frame(Json(req): Json<RenderRequest>) -> Result<Json<RenderRespo
         bit_depth: synth.bit_depth,
         png_base64,
         glare_fraction_map: synth.glare_fraction_map,
+        coc_px_map: synth.coc_px_map,
         saturated_mask: synth.saturated_mask.into_iter().map(u8::from).collect(),
         metrics: synth.metrics,
         ground_truth_features: synth.ground_truth_features,
@@ -553,6 +575,22 @@ async fn import_calibration_rs(
     Ok(Json(imported))
 }
 
+async fn rig_generate(Json(params): Json<RigGeneratorParams>) -> Json<CameraRig> {
+    Json(generate_camera_rig(&params))
+}
+
+async fn suite_evaluate(
+    Json(req): Json<SuiteEvalRequest>,
+) -> Result<Json<SuiteIntegralMetrics>, ApiError> {
+    Ok(Json(evaluate_lighting_suite(&req)?))
+}
+
+async fn system_optimize(
+    Json(req): Json<SystemOptimizationRequest>,
+) -> Result<Json<SystemOptimizationResult>, ApiError> {
+    Ok(Json(optimize_lighting_system(&req)?))
+}
+
 async fn export_csv(Json(req): Json<CsvExportRequest>) -> impl IntoResponse {
     let csv = sweep_to_csv(&req.sweep);
     (
@@ -576,7 +614,10 @@ pub fn build_router(static_dir: Option<PathBuf>) -> Router {
         .route("/api/materials/presets", get(material_presets_list))
         .route("/api/material/evaluate", post(material_evaluate))
         .route("/api/layout/generate", post(layout_generate))
+        .route("/api/rig/generate", post(rig_generate))
         .route("/api/lighting/optimize-groups", post(lighting_optimize_groups))
+        .route("/api/optimize/system", post(system_optimize))
+        .route("/api/suite/evaluate", post(suite_evaluate))
         .route("/api/camera/auto-expose", post(camera_auto_expose))
         .route("/api/irradiance", post(irradiance_eval))
         .route("/api/render", post(render_frame))
@@ -798,6 +839,58 @@ mod tests {
         )
         .await;
         assert_eq!(st, StatusCode::OK);
+        assert_eq!(imp_val["rig"]["cameras"].as_array().unwrap().len(), 1);
+
+        // 6. Rig generator, suite evaluate, and system optimize endpoints
+        let (st, rig_val) = json_post(
+            &app,
+            "/api/rig/generate",
+            serde_json::json!({
+                "name": "Custom Ring 4",
+                "topology": "circular_ring",
+                "camera_count": 4,
+                "radius_or_baseline_m": 0.06,
+                "aim_z_m": 0.25,
+                "sensor": "imx287",
+                "focal_length_mm": 8.0,
+                "f_number": 4.0,
+                "scheimpflug_tilt_deg": 10.0,
+                "bandpass_nm": 525.0,
+                "exposure_ms": 1.0
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(rig_val["cameras"].as_array().unwrap().len(), 4);
+
+        let (st, suite_val) = json_post(
+            &app,
+            "/api/suite/evaluate",
+            serde_json::json!({
+                "setups": [
+                    { "id": "s0", "name": "Compact Bench", "weight": 1.0, "enabled": true, "scene": scene }
+                ],
+                "shared_lighting": scene.lighting,
+                "auto_expose_per_device": true,
+                "use_exact_render": false
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(suite_val["total_setups"], 1);
+
+        let (st, sys_opt_val) = json_post(
+            &app,
+            "/api/optimize/system",
+            serde_json::json!({
+                "target": { "kind": "single_scene", "scene": scene, "auto_expose": true },
+                "variables": { "radius_m": [0.05, 0.20], "tilt_ry_deg": [-30.0, 30.0] },
+                "max_evaluations": 16
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(sys_opt_val["evaluations_run"].as_u64().unwrap() >= 1);
         assert_eq!(imp_val["rig"]["cameras"].as_array().unwrap().len(), 1);
     }
 }

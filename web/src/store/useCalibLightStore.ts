@@ -3,22 +3,56 @@ import { toast } from "@vitavision/ui";
 import { api } from "../api/client";
 import type {
   BrdfEvalReport,
+  CalibrationSetupItem,
   CompareResponse,
   IrradianceResponse,
+  LightingLayout,
   MaterialPreset,
   PolarizationState,
   PresetSummary,
   RenderOptions,
   RenderResponse,
   SceneConfig,
+  SuiteIntegralMetrics,
   SweepResponse,
+  SystemOptimizationRequest,
+  SystemOptimizationResult,
   TargetMaterial,
 } from "../types/api";
 
-export type WorkspaceTab = "studio" | "surface" | "sweep" | "compare";
+export type WorkspaceTab = "studio" | "surface" | "sweep" | "fleet" | "optimize" | "compare";
 export type AnalysisTab = "irradiance" | "camera";
 export type UiMode = "simple" | "expert";
 export type SurfacePolMode = "unpolarized" | "parallel" | "cross";
+
+export interface CustomPresetRecord {
+  id: string;
+  name: string;
+  description: string;
+  scene: SceneConfig;
+  updatedAt: string;
+}
+
+const CUSTOM_PRESETS_KEY = "calib-light-custom-presets-v1";
+
+function readCustomPresets(): CustomPresetRecord[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as CustomPresetRecord[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCustomPresets(items: CustomPresetRecord[]) {
+  try {
+    localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(items));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export interface SurfaceParams {
   incidentDeg: number;
@@ -43,6 +77,8 @@ function polStatesForMode(mode: SurfacePolMode): {
 
 interface CalibLightState {
   presets: PresetSummary[];
+  builtinScenes: Record<string, SceneConfig>;
+  customPresets: CustomPresetRecord[];
   materialPresets: MaterialPreset[];
   activePresetId: string;
   scene: SceneConfig | null;
@@ -62,6 +98,16 @@ interface CalibLightState {
   sweepData: SweepResponse | null;
   compareData: CompareResponse | null;
 
+  // Multi-device Fleet state
+  fleetSetupIds: string[];
+  fleetWeights: Record<string, number>;
+  fleetAutoExpose: boolean;
+  fleetUseExact: boolean;
+  fleetResult: SuiteIntegralMetrics | null;
+
+  // System Optimizer state
+  optResult: SystemOptimizationResult | null;
+
   // Surface / BRDF Lab sandbox state (applied explicitly to Studio)
   surfaceMaterial: TargetMaterial | null;
   surfaceParams: SurfaceParams;
@@ -72,6 +118,8 @@ interface CalibLightState {
   loadingRender: boolean;
   loadingSweep: boolean;
   loadingCompare: boolean;
+  loadingFleet: boolean;
+  loadingSystemOpt: boolean;
   loadingSurfaceEval: boolean;
   loadingOptimize: boolean;
   loadingAutoExpose: boolean;
@@ -79,6 +127,10 @@ interface CalibLightState {
 
   init: () => Promise<void>;
   loadPreset: (id: string) => Promise<void>;
+  saveCustomPreset: (name: string, description: string, scene?: SceneConfig) => string;
+  updateCustomPreset: (id: string, name: string, description: string, scene: SceneConfig) => void;
+  deleteCustomPreset: (id: string) => void;
+  loadSetupWithCurrentLight: (setupId: string) => Promise<void>;
   setScene: (scene: SceneConfig, refreshRender?: boolean) => void;
   updateScene: (updater: (prev: SceneConfig) => SceneConfig, refreshRender?: boolean) => void;
   setActiveCameraId: (id: string) => void;
@@ -99,6 +151,17 @@ interface CalibLightState {
   optimizeGroups: () => Promise<void>;
   autoExposeActiveCamera: () => Promise<void>;
 
+  toggleFleetSetup: (id: string) => void;
+  setFleetWeight: (id: string, weight: number) => void;
+  setFleetAutoExpose: (v: boolean) => void;
+  setFleetUseExact: (v: boolean) => void;
+  buildFleetSetupItems: () => Promise<CalibrationSetupItem[]>;
+  runFleetEval: () => Promise<void>;
+
+  runSystemOptimize: (req: SystemOptimizationRequest) => Promise<void>;
+  applyOptimizedLighting: (lighting?: LightingLayout) => void;
+  compareOptimizedLighting: (lighting?: LightingLayout) => void;
+
   setSurfaceMaterial: (mat: TargetMaterial) => void;
   setSurfaceParams: (patch: Partial<SurfaceParams>) => void;
   refreshSurfaceEval: () => Promise<void>;
@@ -112,6 +175,8 @@ let surfaceTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useCalibLightStore = create<CalibLightState>((set, get) => ({
   presets: [],
+  builtinScenes: {},
+  customPresets: readCustomPresets(),
   materialPresets: [],
   activePresetId: "upward_eink_mono",
   scene: null,
@@ -137,6 +202,13 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
   sweepData: null,
   compareData: null,
 
+  fleetSetupIds: [],
+  fleetWeights: {},
+  fleetAutoExpose: true,
+  fleetUseExact: false,
+  fleetResult: null,
+  optResult: null,
+
   surfaceMaterial: null,
   surfaceParams: {
     incidentDeg: 30,
@@ -152,6 +224,8 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
   loadingRender: false,
   loadingSweep: false,
   loadingCompare: false,
+  loadingFleet: false,
+  loadingSystemOpt: false,
   loadingSurfaceEval: false,
   loadingOptimize: false,
   loadingAutoExpose: false,
@@ -165,7 +239,14 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
         api.listMaterialPresets(),
       ]);
       const firstId = presets[0]?.id ?? "upward_eink_mono";
-      set({ presets, materialPresets, activePresetId: firstId, loadingPresets: false });
+      const allIds = presets.map((p) => p.id);
+      set((s) => ({
+        presets,
+        materialPresets,
+        activePresetId: firstId,
+        loadingPresets: false,
+        fleetSetupIds: s.fleetSetupIds.length > 0 ? s.fleetSetupIds : allIds,
+      }));
       await get().loadPreset(firstId);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -177,7 +258,13 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
   loadPreset: async (id: string) => {
     set({ loadingIrradiance: true, loadingRender: true, error: null });
     try {
-      const loaded = await api.getPreset(id);
+      const custom = get().customPresets.find((c) => c.id === id);
+      const loaded = custom ? structuredClone(custom.scene) : await api.getPreset(id);
+      if (!custom) {
+        set((s) => ({
+          builtinScenes: { ...s.builtinScenes, [id]: structuredClone(loaded) },
+        }));
+      }
       const prevScene = get().scene;
       const scene =
         get().keepTargetOnRigSwitch && prevScene
@@ -207,6 +294,79 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
       set({ loadingIrradiance: false, loadingRender: false, error: msg });
       toast({ title: "Failed to load preset", description: msg, tone: "error" });
     }
+  },
+
+  saveCustomPreset: (name, description, sceneOverride) => {
+    const src = sceneOverride ?? get().scene;
+    const id = `custom_${Date.now()}`;
+    if (!src) return id;
+    const nextScene: SceneConfig = {
+      ...structuredClone(src),
+      name,
+      description,
+    };
+    const rec: CustomPresetRecord = {
+      id,
+      name,
+      description,
+      scene: nextScene,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextList = [...get().customPresets, rec];
+    writeCustomPresets(nextList);
+    set((s) => ({
+      customPresets: nextList,
+      activePresetId: id,
+      scene: structuredClone(nextScene),
+      fleetSetupIds: s.fleetSetupIds.includes(id) ? s.fleetSetupIds : [...s.fleetSetupIds, id],
+    }));
+    toast({ title: `Saved custom preset: ${name}`, tone: "success" });
+    return id;
+  },
+
+  updateCustomPreset: (id, name, description, scene) => {
+    const nextScene: SceneConfig = { ...structuredClone(scene), name, description };
+    const nextList = get().customPresets.map((c) =>
+      c.id === id
+        ? { ...c, name, description, scene: nextScene, updatedAt: new Date().toISOString() }
+        : c,
+    );
+    writeCustomPresets(nextList);
+    set((s) => ({
+      customPresets: nextList,
+      ...(s.activePresetId === id ? { scene: structuredClone(nextScene) } : {}),
+    }));
+    toast({ title: `Updated preset: ${name}`, tone: "success" });
+  },
+
+  deleteCustomPreset: (id) => {
+    const nextList = get().customPresets.filter((c) => c.id !== id);
+    writeCustomPresets(nextList);
+    set((s) => ({
+      customPresets: nextList,
+      fleetSetupIds: s.fleetSetupIds.filter((fid) => fid !== id),
+      activePresetId: s.activePresetId === id ? (s.presets[0]?.id ?? "upward_eink_mono") : s.activePresetId,
+    }));
+    toast({ title: "Deleted custom preset", tone: "info" });
+  },
+
+  loadSetupWithCurrentLight: async (setupId: string) => {
+    const currentLight = get().scene?.lighting;
+    if (!currentLight) return;
+    const items = await get().buildFleetSetupItems();
+    const match = items.find((i) => i.id === setupId);
+    if (!match) return;
+    const nextScene: SceneConfig = {
+      ...structuredClone(match.scene),
+      lighting: structuredClone(currentLight),
+    };
+    set({
+      activePresetId: setupId,
+      workspaceTab: "studio",
+      analysisTab: "camera",
+    });
+    get().setScene(nextScene, true);
+    toast({ title: `Loaded ${match.name} with shared light`, tone: "info" });
   },
 
   setScene: (scene, refreshRender = false) => {
@@ -454,5 +614,131 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
       description: scene.target.material.name,
       tone: "info",
     });
+  },
+
+  toggleFleetSetup: (id) => {
+    set((s) => ({
+      fleetSetupIds: s.fleetSetupIds.includes(id)
+        ? s.fleetSetupIds.filter((x) => x !== id)
+        : [...s.fleetSetupIds, id],
+    }));
+  },
+
+  setFleetWeight: (id, weight) => {
+    set((s) => ({
+      fleetWeights: { ...s.fleetWeights, [id]: Math.max(0.1, weight) },
+    }));
+  },
+
+  setFleetAutoExpose: (fleetAutoExpose) => set({ fleetAutoExpose }),
+  setFleetUseExact: (fleetUseExact) => set({ fleetUseExact }),
+
+  buildFleetSetupItems: async () => {
+    const { presets, customPresets, builtinScenes, fleetSetupIds, fleetWeights } = get();
+    const cache = { ...builtinScenes };
+    const missing = presets.filter((p) => !cache[p.id]).map((p) => p.id);
+    if (missing.length > 0) {
+      const fetched = await Promise.all(
+        missing.map(async (id) => [id, await api.getPreset(id)] as const),
+      );
+      for (const [id, sc] of fetched) {
+        cache[id] = sc;
+      }
+      set({ builtinScenes: cache });
+    }
+    const items: CalibrationSetupItem[] = [];
+    for (const p of presets) {
+      const sc = cache[p.id];
+      if (!sc) continue;
+      items.push({
+        id: p.id,
+        name: p.name,
+        weight: fleetWeights[p.id] ?? 1.0,
+        enabled: fleetSetupIds.includes(p.id),
+        scene: sc,
+      });
+    }
+    for (const c of customPresets) {
+      items.push({
+        id: c.id,
+        name: c.name,
+        weight: fleetWeights[c.id] ?? 1.0,
+        enabled: fleetSetupIds.includes(c.id),
+        scene: c.scene,
+      });
+    }
+    return items;
+  },
+
+  runFleetEval: async () => {
+    const { scene, fleetAutoExpose, fleetUseExact } = get();
+    if (!scene) return;
+    set({ loadingFleet: true });
+    try {
+      const setups = await get().buildFleetSetupItems();
+      const res = await api.evaluateSuite({
+        setups,
+        shared_lighting: scene.lighting,
+        auto_expose_per_device: fleetAutoExpose,
+        target_white_fraction: 0.7,
+        use_exact_render: fleetUseExact,
+      });
+      set({ fleetResult: res, loadingFleet: false });
+      toast({
+        title: `Fleet Score: ${res.fleet_score_0_100.toFixed(1)}/100`,
+        description: `${res.passing_setups}/${res.total_setups} setups passing (${res.elapsed_ms} ms)`,
+        tone: res.passing_setups === res.total_setups ? "success" : "warn",
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set({ loadingFleet: false });
+      toast({ title: "Fleet evaluation failed", description: msg, tone: "error" });
+    }
+  },
+
+  runSystemOptimize: async (req) => {
+    set({ loadingSystemOpt: true });
+    try {
+      const optResult = await api.optimizeSystem(req);
+      set({ optResult, loadingSystemOpt: false });
+      toast({
+        title: `Optimized (${optResult.evaluations_run} evals in ${optResult.elapsed_ms} ms)`,
+        description: `Score ${optResult.before_metrics.score_0_100.toFixed(1)} → ${optResult.after_metrics.score_0_100.toFixed(1)}`,
+        tone: "success",
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set({ loadingSystemOpt: false });
+      toast({ title: "System optimization failed", description: msg, tone: "error" });
+    }
+  },
+
+  applyOptimizedLighting: (lightingOverride) => {
+    const lighting = lightingOverride ?? get().optResult?.optimized_lighting;
+    if (!lighting) return;
+    get().updateScene(
+      (prev) => ({
+        ...prev,
+        lighting: structuredClone(lighting),
+      }),
+      true,
+    );
+    toast({ title: "Applied optimized lighting to Studio", tone: "success" });
+  },
+
+  compareOptimizedLighting: (lightingOverride) => {
+    const { scene, optResult } = get();
+    const lighting = lightingOverride ?? optResult?.optimized_lighting;
+    if (!scene || !lighting) return;
+    set({ baselineScene: structuredClone(scene), compareData: null });
+    get().updateScene(
+      (prev) => ({
+        ...prev,
+        lighting: structuredClone(lighting),
+      }),
+      true,
+    );
+    set({ workspaceTab: "compare" });
+    void get().runCompare();
   },
 }));

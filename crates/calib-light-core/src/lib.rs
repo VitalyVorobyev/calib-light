@@ -10,10 +10,14 @@ pub mod presets;
 pub mod radiometry;
 pub mod scene;
 pub mod source;
+pub mod suite;
 pub mod synth;
 pub mod units;
 
-pub use camera::{CameraRig, CameraSpec, DistortionModel, OpticalFilter, SensorTilt};
+pub use camera::{
+    CameraRig, CameraSpec, DistortionModel, DofModelConfig, OpticalFilter, PsfKernelKind,
+    SensorTilt,
+};
 pub use error::CoreError;
 pub use geometry::{NamedPose, Pose3, PoseSweepConfig, SweepAxis};
 pub use importer::{ImportedCalibration, SensorTemplate, import_vision_calibration_json};
@@ -27,21 +31,34 @@ pub use metrics::{
     compare_layouts, evaluate_pose_sweep, sweep_to_csv,
 };
 pub use optimize::{
-    AutoExposeResult, GroupOptimizationResult, check_filter_led_mismatch, optimize_group_scales,
+    AutoExposeResult, FastMetricSnapshot, GroupOptimizationResult, ObjectivePreset,
+    OptHistoryPoint, OptimizationObjective, OptimizationTarget, OptimizationVariables,
+    OptimizedParamDelta, OptimizerAlgorithm, SystemOptimizationRequest, SystemOptimizationResult,
+    check_filter_led_mismatch, optimize_group_scales, optimize_lighting_system,
     suggest_camera_exposure,
 };
 pub use pattern::{
     CompiledPattern, RingGridCoding, RingGridLattice, TargetFeatureGt, TargetPattern,
 };
-pub use presets::{PresetSummary, get_preset, list_presets};
+pub use presets::{
+    PresetSummary, RigGeneratorParams, RigTopology, generate_camera_rig, get_preset, list_presets,
+    summarize_scene_preset,
+};
 pub use radiometry::{
     IrradianceGrid, IrradianceSummary, SurfaceRadianceSample, compute_target_irradiance,
-    evaluate_surface_electrons, source_irradiance_at,
+    evaluate_surface_electrons, evaluate_surface_electrons_with_baffles, is_occluded_by_baffles,
+    ray_hits_baffle, source_irradiance_at, source_irradiance_at_with_baffles,
 };
 pub use scene::{SCENE_SCHEMA_VERSION, SceneConfig, TargetSpec};
 pub use source::{
-    AmbientConfig, BeamProfile, LayoutGeneratorParams, LayoutKind, LightSource, LightingLayout,
-    MountFrame, PolarizationState, ResolvedSource, generate_layout, resolve_world_sources,
+    AimMode, AmbientConfig, BeamProfile, DiffuserKind, LayoutGeneratorParams, LayoutKind,
+    LightSource, LightingLayout, MountFrame, OpticalModifier, PolarizationState, ReflectorShape,
+    ResolvedBaffle, ResolvedLighting, ResolvedModifier3d, ResolvedSource, generate_layout,
+    resolve_world_lighting, resolve_world_sources,
+};
+pub use suite::{
+    CalibrationSetupItem, FastSceneProxyResult, SetupEvalSummary, SuiteEvalRequest,
+    SuiteIntegralMetrics, SuiteThresholds, evaluate_lighting_suite, evaluate_scene_fast_proxy,
 };
 pub use synth::{
     CameraImageMetrics, ProjectedFeatureGt, RenderOptions, SyntheticImage, render_camera_image,
@@ -97,6 +114,7 @@ mod tests {
             beam: BeamProfile::CosinePower { fwhm_deg: fwhm },
             polarization: PolarizationState::Unpolarized,
             emitter_radius_mm: 0.0,
+            is_secondary: false,
         };
 
         let n = Vector3::new(0.0, 0.0, -1.0);
@@ -133,6 +151,7 @@ mod tests {
             fwhm_deg: 60.0,
             mount: MountFrame::World,
             polarization: PolarizationState::Unpolarized,
+            ..LayoutGeneratorParams::default()
         });
         let pose = Pose3::from_xyz_deg_translation(0.0, 0.0, 0.0, [0.0, 0.0, 0.30]);
         let grid = compute_target_irradiance(&s, &pose, 21, 21);
@@ -521,6 +540,7 @@ mod tests {
             fwhm_deg: 65.0,
             mount: MountFrame::Rig,
             polarization: PolarizationState::Unpolarized,
+            ..LayoutGeneratorParams::default()
         });
 
         let opts = RenderOptions {
@@ -770,5 +790,316 @@ mod tests {
             diff_count > 10,
             "expected oblique cover glass refraction to shift pattern edges, diff_count={diff_count}"
         );
+    }
+
+    #[test]
+    fn symmetric_orientation_rx_ry_rz_preserves_ring_and_bar_symmetry() {
+        // 1. Positive Ry tilts outward (+radial), negative Ry tilts inward (-radial)
+        let ring_out = generate_layout(&LayoutGeneratorParams {
+            kind: LayoutKind::Ring,
+            count: 8,
+            radius_or_spacing_m: 0.12,
+            z_m: 0.02,
+            aim_mode: AimMode::Axial,
+            tilt_ry_deg: 30.0,
+            tilt_rx_deg: 10.0,
+            rotate_rz_deg: 22.5,
+            ..LayoutGeneratorParams::default()
+        });
+        for s in &ring_out {
+            let radial = Vector3::new(s.position_m[0], s.position_m[1], 0.0).normalize();
+            let aim = Vector3::from(s.aim_direction);
+            assert!(aim.dot(&radial) > 0.3, "expected +Ry to tilt outward");
+        }
+
+        let ring_in = generate_layout(&LayoutGeneratorParams {
+            kind: LayoutKind::Ring,
+            count: 8,
+            radius_or_spacing_m: 0.12,
+            z_m: 0.02,
+            aim_mode: AimMode::Axial,
+            tilt_ry_deg: -30.0,
+            ..LayoutGeneratorParams::default()
+        });
+        for s in &ring_in {
+            let radial = Vector3::new(s.position_m[0], s.position_m[1], 0.0).normalize();
+            let aim = Vector3::from(s.aim_direction);
+            assert!(aim.dot(&radial) < -0.3, "expected -Ry to tilt inward");
+        }
+
+        // Ring with Rx/Ry/Rz retains point-inversion irradiance symmetry
+        let mut s = presets::upward_eink_mono();
+        s.lighting.sources = ring_out;
+        let pose = Pose3::from_xyz_deg_translation(0.0, 0.0, 0.0, [0.0, 0.0, 0.30]);
+        let grid = compute_target_irradiance(&s, &pose, 15, 15);
+        assert!((grid.values_w_m2[2 * 15 + 4] - grid.values_w_m2[12 * 15 + 10]).abs() < 1e-10);
+
+        // 2. DualBars mirror symmetry under Rx + Ry
+        let bars = generate_layout(&LayoutGeneratorParams {
+            kind: LayoutKind::DualBars,
+            count: 6,
+            radius_or_spacing_m: 0.14,
+            bar_length_m: 0.16,
+            z_m: 0.02,
+            aim_mode: AimMode::Axial,
+            tilt_ry_deg: 25.0,
+            tilt_rx_deg: 12.0,
+            ..LayoutGeneratorParams::default()
+        });
+        let left_0 = &bars[0];
+        let right_0 = &bars[3];
+        assert!((left_0.aim_direction[0] + right_0.aim_direction[0]).abs() < 1e-12);
+        assert!((left_0.aim_direction[1] + right_0.aim_direction[1]).abs() < 1e-12);
+        assert!((left_0.aim_direction[2] - right_0.aim_direction[2]).abs() < 1e-12);
+    }
+
+    #[test]
+    fn optical_modifiers_diffuser_reflector_and_baffle_physics() {
+        let mut base = presets::upward_eink_mono();
+        base.target.material = TargetMaterial::glossy_glass_display_default();
+        base.rig.cameras[0].width_px = 140;
+        base.rig.cameras[0].height_px = 105;
+        base.rig.cameras[0].fx = 220.0;
+        base.rig.cameras[0].fy = 220.0;
+        base.rig.cameras[0].cx = 70.0;
+        base.rig.cameras[0].cy = 52.5;
+        base.lighting.ambient.irradiance_w_m2 = Tagged::assumed(0.0, None);
+        // Place ring close to mirror-reflection angle so bare LEDs create glare
+        let lp = LayoutGeneratorParams {
+            kind: LayoutKind::Ring,
+            count: 4,
+            radius_or_spacing_m: 0.015,
+            z_m: 0.02,
+            aim_point_m: [0.0, 0.0, 0.30],
+            total_optical_power_w: 3.2,
+            fwhm_deg: 35.0,
+            emitter_radius_mm: 1.5,
+            ..LayoutGeneratorParams::default()
+        };
+        base.lighting.sources = generate_layout(&lp);
+        base.lighting.layout_params = Some(lp.clone());
+
+        let compiled = base.target.pattern.compile().unwrap();
+        let opts = RenderOptions {
+            supersample: 1,
+            add_noise: false,
+            seed: 1,
+            apply_psf: false,
+            apply_cover_parallax: false,
+        };
+        let img_bare =
+            render_camera_image(&base, &compiled, &base.rig.cameras[0], &base.active_pose, &opts)
+                .unwrap();
+
+        // 1. Diffuser conserves total transmitted power & reduces peak specular glare hotspot
+        let mut diff_scene = base.clone();
+        diff_scene.lighting.modifiers = vec![OpticalModifier::Diffuser {
+            id: "diff_0".into(),
+            enabled: true,
+            mount: MountFrame::Rig,
+            shape: DiffuserKind::RingPlate,
+            transmission: 0.80,
+            haze_fraction: 0.90,
+            scatter_fwhm_deg: 100.0,
+            effective_radius_mm: 24.0,
+            standoff_m: 0.015,
+            radius_m: 0.12,
+            z_m: 0.035,
+        }];
+        let res_diff = resolve_world_lighting(
+            &diff_scene.lighting,
+            &diff_scene.rig.rig_se3_world,
+            &diff_scene.rig.cameras,
+            &diff_scene.active_pose,
+        );
+        let sum_diff_w: f64 = res_diff.sources.iter().map(|s| s.effective_power_w).sum();
+        assert!((sum_diff_w - 3.2 * 0.80).abs() < 1e-9);
+        let img_diff = render_camera_image(
+            &diff_scene,
+            &compiled,
+            &diff_scene.rig.cameras[0],
+            &diff_scene.active_pose,
+            &opts,
+        )
+        .unwrap();
+        let max_glare_bare = img_bare
+            .glare_fraction_map
+            .iter()
+            .copied()
+            .fold(0.0_f32, f32::max);
+        let max_glare_diff = img_diff
+            .glare_fraction_map
+            .iter()
+            .copied()
+            .fold(0.0_f32, f32::max);
+        assert!(
+            max_glare_diff < max_glare_bare,
+            "diffuser should lower peak specular glare hotspot: {max_glare_diff} vs {max_glare_bare}"
+        );
+
+        // 2. Indirect Dome reflector with LEDs aimed outward (Ry=78 deg) & block_direct_light=true
+        let mut dome_scene = base.clone();
+        let dome_lp = LayoutGeneratorParams {
+            aim_mode: AimMode::Axial,
+            tilt_ry_deg: 78.0,
+            radius_or_spacing_m: 0.10,
+            ..lp
+        };
+        dome_scene.lighting.sources = generate_layout(&dome_lp);
+        dome_scene.lighting.layout_params = Some(dome_lp);
+        dome_scene.lighting.modifiers = vec![OpticalModifier::Reflector {
+            id: "dome_0".into(),
+            enabled: true,
+            mount: MountFrame::Rig,
+            shape: ReflectorShape::DomeCanopy,
+            radius_m: 0.165,
+            z_m: 0.045,
+            height_m: 0.085,
+            reflectance: 0.90,
+            fwhm_deg: 115.0,
+            block_direct_light: true,
+            patch_count: 32,
+        }];
+        let res_dome = resolve_world_lighting(
+            &dome_scene.lighting,
+            &dome_scene.rig.rig_se3_world,
+            &dome_scene.rig.cameras,
+            &dome_scene.active_pose,
+        );
+        assert!(!res_dome.sources.is_empty());
+        assert!(res_dome.sources.iter().all(|s| s.is_secondary));
+        let irr_dome = compute_target_irradiance(&dome_scene, &dome_scene.active_pose, 12, 12);
+        assert!(irr_dome.summary.mean_w_m2 > 1.0);
+
+        // 3. Baffle ray occlusion blocks grazing rays through cylinder wall, passes axial rays
+        let baffle = ResolvedBaffle {
+            id: "baf".into(),
+            world_to_local: nalgebra::Isometry3::identity(),
+            z_min_m: 0.01,
+            z_max_m: 0.08,
+            inner_radius_m: 0.05,
+            outer_radius_m: 0.06,
+        };
+        assert!(!ray_hits_baffle(
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(0.0, 0.0, 0.25),
+            &baffle
+        ));
+        assert!(ray_hits_baffle(
+            Point3::new(0.09, 0.0, 0.02),
+            Point3::new(0.0, 0.0, 0.10),
+            &baffle
+        ));
+    }
+
+    #[test]
+    fn tilted_sensor_dof_wedge_and_oblique_blur_behave_physically() {
+        let mut cam = imx287_with_8mm_smount("c", "Tilted");
+        cam.focus_distance_m = 0.20;
+        let flat_cam = cam.clone();
+        cam.sensor_tilt = SensorTilt::Scheimpflug {
+            tilt_x_rad: 0.0,
+            tilt_y_rad: 14.83_f64.to_radians(),
+        };
+        let ((c_near, _), (c_far, _)) = cam.dof_wedge_planes_cam();
+        assert!(c_near[2] < cam.focus_distance_m);
+        assert!(c_far[2] > cam.focus_distance_m);
+
+        // Off-axis oblique ray onto tilted sensor has stronger anisotropic blur than flat sensor
+        let ray = Vector3::new(0.28, 0.0, 1.0).normalize();
+        let (sx_tilt, sy_tilt, _) = cam.effective_psf_aniso_px(ray, 0.24, 525.0);
+        let (sx_flat, _, _) = flat_cam.effective_psf_aniso_px(ray, 0.24, 525.0);
+        assert!(sx_tilt > sy_tilt, "expected anisotropic elongation along tilt axis");
+        assert!(
+            sx_tilt > sx_flat,
+            "expected tilted sensor off-PoSF blur ({sx_tilt}) > flat sensor blur ({sx_flat})"
+        );
+    }
+
+    #[test]
+    fn suite_evaluation_and_system_optimizer_improve_glare_and_loss() {
+        let mono = presets::upward_eink_mono();
+        let tricam = presets::tricam_compact_rig();
+
+        // Evaluating 525 nm shared light on 405 nm bandpass tricam flags filter mismatch
+        let suite_bad = evaluate_lighting_suite(&SuiteEvalRequest {
+            setups: vec![
+                CalibrationSetupItem {
+                    id: "mono".into(),
+                    name: "Mono".into(),
+                    weight: 1.0,
+                    enabled: true,
+                    scene: mono.clone(),
+                },
+                CalibrationSetupItem {
+                    id: "tri".into(),
+                    name: "TriCam".into(),
+                    weight: 1.0,
+                    enabled: true,
+                    scene: tricam.clone(),
+                },
+            ],
+            shared_lighting: mono.lighting.clone(),
+            auto_expose_per_device: true,
+            target_white_fraction: 0.70,
+            use_exact_render: false,
+            thresholds: SuiteThresholds::default(),
+        })
+        .unwrap();
+        assert_eq!(suite_bad.total_setups, 2);
+        assert!(suite_bad.setups[1].filter_warning.is_some());
+        assert!(!suite_bad.setups[1].passed);
+
+        // System optimizer (Hybrid & DE) reduces glare and loss on a glossy target
+        let mut glossy_scene = mono;
+        glossy_scene.target.material = TargetMaterial::glossy_glass_display_default();
+        let bad_lp = LayoutGeneratorParams {
+            kind: LayoutKind::Ring,
+            count: 8,
+            radius_or_spacing_m: 0.045,
+            z_m: 0.02,
+            aim_point_m: [0.0, 0.0, 0.30],
+            total_optical_power_w: 3.5,
+            fwhm_deg: 28.0,
+            ..LayoutGeneratorParams::default()
+        };
+        glossy_scene.lighting.sources = generate_layout(&bad_lp);
+        glossy_scene.lighting.layout_params = Some(bad_lp);
+
+        for algo in [
+            OptimizerAlgorithm::HybridGlobalLocal,
+            OptimizerAlgorithm::DifferentialEvolution,
+        ] {
+            let opt = optimize_lighting_system(&SystemOptimizationRequest {
+                target: OptimizationTarget::SingleScene {
+                    scene: Box::new(glossy_scene.clone()),
+                    auto_expose: true,
+                },
+                objective: OptimizationObjective::from_preset(ObjectivePreset::MinimizeGlare),
+                variables: OptimizationVariables {
+                    radius_m: Some([0.04, 0.22]),
+                    z_m: Some([0.0, 0.10]),
+                    fwhm_deg: Some([25.0, 110.0]),
+                    tilt_ry_deg: Some([-40.0, 40.0]),
+                    ..OptimizationVariables::default()
+                },
+                algorithm: algo,
+                max_evaluations: 48,
+                seed: 7,
+            })
+            .unwrap();
+            assert!(
+                opt.after_loss < opt.before_loss,
+                "{algo:?} should reduce loss: {} vs {}",
+                opt.after_loss,
+                opt.before_loss
+            );
+            assert!(
+                opt.after_metrics.worst_glare_p95 < opt.before_metrics.worst_glare_p95,
+                "{algo:?} should reduce glare: {} vs {}",
+                opt.after_metrics.worst_glare_p95,
+                opt.before_metrics.worst_glare_p95
+            );
+        }
     }
 }

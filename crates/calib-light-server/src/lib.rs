@@ -551,8 +551,10 @@ async fn run_compare(Json(req): Json<CompareRequest>) -> Result<Json<CompareResp
         &active_pose,
         &opts,
     )?;
-    let base_png = encode_gray_png_base64(&synth_base.gray_u8, synth_base.width, synth_base.height)?;
-    let cand_png = encode_gray_png_base64(&synth_cand.gray_u8, synth_cand.width, synth_cand.height)?;
+    let base_png =
+        encode_gray_png_base64(&synth_base.gray_u8, synth_base.width, synth_base.height)?;
+    let cand_png =
+        encode_gray_png_base64(&synth_cand.gray_u8, synth_cand.width, synth_cand.height)?;
 
     Ok(Json(CompareResponse {
         comparison,
@@ -615,7 +617,10 @@ pub fn build_router(static_dir: Option<PathBuf>) -> Router {
         .route("/api/material/evaluate", post(material_evaluate))
         .route("/api/layout/generate", post(layout_generate))
         .route("/api/rig/generate", post(rig_generate))
-        .route("/api/lighting/optimize-groups", post(lighting_optimize_groups))
+        .route(
+            "/api/lighting/optimize-groups",
+            post(lighting_optimize_groups),
+        )
         .route("/api/optimize/system", post(system_optimize))
         .route("/api/suite/evaluate", post(suite_evaluate))
         .route("/api/camera/auto-expose", post(camera_auto_expose))

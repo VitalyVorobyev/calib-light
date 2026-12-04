@@ -633,7 +633,8 @@ pub fn scheimpflug_hex_rig() -> SceneConfig {
                 SpectralCurve::from_points(vec![[395.0, 0.85], [405.0, 0.88], [450.0, 0.90]]),
                 Some("405 nm AR-coated S-mount lens estimate".into()),
             );
-            cam.f_number = Tagged::assumed(8.0, Some("Nominal compact Scheimpflug iris setting".into()));
+            cam.f_number =
+                Tagged::assumed(8.0, Some("Nominal compact Scheimpflug iris setting".into()));
             cam.focus_distance_m = cam_ring_r.hypot(focus_z);
             cam.exposure_ms = 1.6;
             cam.cam_se3_rig = world_cam.inverse();

@@ -570,7 +570,10 @@ mod tests {
 
         let brewster = n.atan();
         let (_rs_b, rp_b) = fresnel_dielectric_sp(brewster.cos(), n);
-        assert!(rp_b < 1e-12, "Rp at Brewster angle should vanish, got {rp_b}");
+        assert!(
+            rp_b < 1e-12,
+            "Rp at Brewster angle should vanish, got {rp_b}"
+        );
 
         // 2. Conductor Fresnel has much higher reflectance than glass at normal incidence
         let (rs_m, rp_m) = fresnel_conductor_sp(1.0, 1.35, 6.2);
@@ -776,8 +779,11 @@ mod tests {
             apply_cover_parallax: true,
             ..opts_no
         };
-        let img_no = render_camera_image(&scene, &compiled, &scene.rig.cameras[0], &pose, &opts_no).unwrap();
-        let img_yes = render_camera_image(&scene, &compiled, &scene.rig.cameras[0], &pose, &opts_yes).unwrap();
+        let img_no =
+            render_camera_image(&scene, &compiled, &scene.rig.cameras[0], &pose, &opts_no).unwrap();
+        let img_yes =
+            render_camera_image(&scene, &compiled, &scene.rig.cameras[0], &pose, &opts_yes)
+                .unwrap();
 
         assert!(img_yes.metrics.mean_cover_parallax_px > 0.1);
         let diff_count = img_no

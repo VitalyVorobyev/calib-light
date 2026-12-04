@@ -2,28 +2,44 @@ import { create } from "zustand";
 import { toast } from "@vitavision/ui";
 import { api } from "../api/client";
 import type {
+  AnnularStationDesign,
   BrdfEvalReport,
   CalibrationSetupItem,
   CompareResponse,
+  ExclusionReport,
   IrradianceResponse,
+  LightSource,
   LightingLayout,
   MaterialPreset,
   PolarizationState,
   PresetSummary,
   RenderOptions,
   RenderResponse,
+  RigPriority,
+  RigStationInput,
   SceneConfig,
+  StationEnvelopeConstraints,
+  StationOptimizationRequest,
+  StationOptimizationResult,
+  StationVerifyResponse,
   SuiteIntegralMetrics,
   SweepResponse,
   SystemOptimizationRequest,
   SystemOptimizationResult,
   TargetMaterial,
+  VolumeIlluminationField,
 } from "../types/api";
 
 export type WorkspaceTab = "studio" | "surface" | "sweep" | "fleet" | "optimize" | "compare";
 export type AnalysisTab = "irradiance" | "camera";
 export type UiMode = "simple" | "expert";
 export type SurfacePolMode = "unpolarized" | "parallel" | "cross";
+export type StationOverlayMode =
+  | "none"
+  | "volume_slices"
+  | "exclusion_margin"
+  | "glare_sensitivity"
+  | "drive_glare";
 
 export interface CustomPresetRecord {
   id: string;
@@ -108,6 +124,19 @@ interface CalibLightState {
   // System Optimizer state
   optResult: SystemOptimizationResult | null;
 
+  // Annular Station Study, Work Volume, Exclusion & 3D Volumetric Field state
+  stationDesign: AnnularStationDesign;
+  stationDrives: number[];
+  stationEnvelope: StationEnvelopeConstraints | null;
+  stationExclusion: ExclusionReport | null;
+  stationVolumeField: VolumeIlluminationField | null;
+  stationOverlayMode: StationOverlayMode;
+  stationOptJobId: string | null;
+  stationOptStatus: string | null;
+  stationOptResult: StationOptimizationResult | null;
+  stationVerifyResult: StationVerifyResponse | null;
+  loadingStationAnalysis: boolean;
+
   // Surface / BRDF Lab sandbox state (applied explicitly to Studio)
   surfaceMaterial: TargetMaterial | null;
   surfaceParams: SurfaceParams;
@@ -162,6 +191,18 @@ interface CalibLightState {
   applyOptimizedLighting: (lighting?: LightingLayout) => void;
   compareOptimizedLighting: (lighting?: LightingLayout) => void;
 
+  setStationOverlayMode: (mode: StationOverlayMode) => void;
+  setStationDesign: (design: AnnularStationDesign, drives?: number[]) => void;
+  refreshStationAnalysis: () => Promise<void>;
+  deriveMultiRigWorkVolume: (
+    primaryPresetIds: string[],
+    secondaryPresetIds: string[],
+  ) => Promise<{ envelope: StationEnvelopeConstraints; rigInputs: RigStationInput[] } | null>;
+  startStationOptimize: (req: StationOptimizationRequest) => Promise<void>;
+  cancelStationOptimize: () => Promise<void>;
+  verifyStationFinalist: (rankIdx?: number) => Promise<void>;
+  applyStationDesignToStudio: (design: AnnularStationDesign, drives?: number[]) => void;
+
   setSurfaceMaterial: (mat: TargetMaterial) => void;
   setSurfaceParams: (patch: Partial<SurfaceParams>) => void;
   refreshSurfaceEval: () => Promise<void>;
@@ -208,6 +249,94 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
   fleetUseExact: false,
   fleetResult: null,
   optResult: null,
+
+  stationDesign: {
+    id: "annular_bowl_405",
+    name: "Indirect Annular Bowl (405 nm, 8x2)",
+    mount: { frame: "rig" },
+    family: {
+      kind: "annular_bowl",
+      inner_radius_m: 0.134,
+      outer_radius_m: 0.255,
+      base_z_m: 0.008,
+      rise_m: 0.088,
+      exponent_p: 1.65,
+    },
+    material: {
+      id: "ptfe_spectralon",
+      name: "PTFE / Spectralon",
+      reflectance_curve: {
+        value: {
+          points: [
+            [365, 0.94],
+            [405, 0.955],
+            [525, 0.98],
+            [850, 0.985],
+          ],
+        },
+        provenance: "datasheet",
+      },
+      scatter_fwhm_deg: 120,
+      depolarizing: true,
+      output_polarizer: "unpolarized",
+    },
+    baffle: {
+      enabled: true,
+      inner_radius_m: 0.120,
+      outer_radius_m: 0.125,
+      z_bottom_m: -0.01,
+      z_top_m: 0.068,
+      overhang_inner_m: 0.0,
+      reflectance: 0.03,
+    },
+    led_array: {
+      n_sectors: 8,
+      rotate_rz_deg: 0,
+      banks: [
+        {
+          bank_id: "b0_low",
+          radius_m: 0.130,
+          z_m: 0.022,
+          aim_elevation_deg: 18,
+          aim_azimuth_offset_deg: 0,
+          fwhm_deg: 45,
+          wavelength_nm: 405,
+          max_optical_power_w_per_led: { value: 1.0, provenance: "assumed" },
+          electrical_efficiency_opt_per_elec: { value: 0.35, provenance: "assumed" },
+          emitter_radius_mm: 1.8,
+          polarization: "unpolarized",
+        },
+        {
+          bank_id: "b1_high",
+          radius_m: 0.130,
+          z_m: 0.036,
+          aim_elevation_deg: 34,
+          aim_azimuth_offset_deg: 0,
+          fwhm_deg: 45,
+          wavelength_nm: 405,
+          max_optical_power_w_per_led: { value: 1.0, provenance: "assumed" },
+          electrical_efficiency_opt_per_elec: { value: 0.35, provenance: "assumed" },
+          emitter_radius_mm: 1.8,
+          polarization: "unpolarized",
+        },
+      ],
+    },
+    quadrature: { n_radial: 6, n_azimuth: 32 },
+    holder_radius_m: 0.118,
+    holder_z_min_m: -0.055,
+    holder_z_max_m: -0.004,
+    transport_mode: "physical_visibility",
+  },
+  stationDrives: Array.from({ length: 16 }, () => 0.75),
+  stationEnvelope: null,
+  stationExclusion: null,
+  stationVolumeField: null,
+  stationOverlayMode: "none",
+  stationOptJobId: null,
+  stationOptStatus: null,
+  stationOptResult: null,
+  stationVerifyResult: null,
+  loadingStationAnalysis: false,
 
   surfaceMaterial: null,
   surfaceParams: {
@@ -740,5 +869,314 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
     );
     set({ workspaceTab: "compare" });
     void get().runCompare();
+  },
+
+  setStationOverlayMode: (stationOverlayMode) => {
+    set({ stationOverlayMode });
+    if (
+      stationOverlayMode !== "none" &&
+      (!get().stationExclusion || !get().stationVolumeField || !get().stationEnvelope)
+    ) {
+      void get().refreshStationAnalysis();
+    }
+  },
+
+  setStationDesign: (stationDesign, drives) => {
+    const nCh = stationDesign.led_array.n_sectors * stationDesign.led_array.banks.length;
+    const nextDrives =
+      drives ??
+      (get().stationDrives.length === nCh
+        ? get().stationDrives
+        : Array.from({ length: nCh }, () => 0.75));
+    set({ stationDesign, stationDrives: nextDrives });
+  },
+
+  deriveMultiRigWorkVolume: async (primaryPresetIds, secondaryPresetIds) => {
+    const { presets, builtinScenes, customPresets } = get();
+    const cache = { ...builtinScenes };
+    const needed = [...primaryPresetIds, ...secondaryPresetIds].filter(
+      (id) => !cache[id] && !customPresets.some((c) => c.id === id),
+    );
+    if (needed.length > 0) {
+      const fetched = await Promise.all(
+        needed.map(async (id) => [id, await api.getPreset(id)] as const),
+      );
+      for (const [id, sc] of fetched) {
+        cache[id] = sc;
+      }
+      set({ builtinScenes: cache });
+    }
+    const buildRigInput = (id: string, priority: RigPriority): RigStationInput | null => {
+      const sc = cache[id] ?? customPresets.find((c) => c.id === id)?.scene;
+      if (!sc) return null;
+      const pMeta = presets.find((p) => p.id === id);
+      const poses =
+        sc.pose_sweep.kind === "explicit"
+          ? sc.pose_sweep.poses
+          : [{ name: "active", pose: sc.active_pose }];
+      return {
+        id,
+        name: pMeta?.name ?? sc.name,
+        priority,
+        weight: 1.0,
+        rig: sc.rig,
+        target: sc.target,
+        poses,
+        target_origin_offset_m: [0, 0, 0],
+        canonicalize_rig: true,
+        tool: { target_thickness_m: 0.012, wrist_radius_m: 0.036, wrist_height_m: 0.09 },
+      };
+    };
+    const rigInputs: RigStationInput[] = [];
+    for (const id of primaryPresetIds) {
+      const r = buildRigInput(id, "primary_hard");
+      if (r) rigInputs.push(r);
+    }
+    for (const id of secondaryPresetIds) {
+      const r = buildRigInput(id, "secondary_soft");
+      if (r) rigInputs.push(r);
+    }
+    if (rigInputs.length === 0) return null;
+    const envelope = await api.deriveWorkVolume(rigInputs);
+    set({ stationEnvelope: envelope });
+    return { envelope, rigInputs };
+  },
+
+  refreshStationAnalysis: async () => {
+    const { scene, stationDesign, stationDrives, activePresetId } = get();
+    if (!scene) return;
+    set({ loadingStationAnalysis: true });
+    try {
+      const envRes = await get().deriveMultiRigWorkVolume(
+        [activePresetId],
+        [],
+      );
+      const [excl, vol] = await Promise.all([
+        api.evalStationExclusion(scene, stationDesign, stationDrives),
+        envRes
+          ? api.evalStationVolumeField(envRes.envelope, stationDesign, stationDrives)
+          : Promise.resolve(null),
+      ]);
+      set({
+        stationExclusion: excl,
+        stationVolumeField: vol,
+        loadingStationAnalysis: false,
+      });
+    } catch (err) {
+      set({ loadingStationAnalysis: false });
+      toast({
+        title: "Station analysis failed",
+        description: err instanceof Error ? err.message : String(err),
+        tone: "error",
+      });
+    }
+  },
+
+  startStationOptimize: async (req) => {
+    set({
+      stationOptStatus: "running",
+      stationOptResult: null,
+      stationVerifyResult: null,
+    });
+    try {
+      const { job_id } = await api.startStationOptimize(req);
+      set({ stationOptJobId: job_id, stationOptStatus: "running" });
+
+      const poll = async () => {
+        const curJob = get().stationOptJobId;
+        if (curJob !== job_id) return;
+        try {
+          const st = await api.getStationOptimizeStatus(job_id);
+          set({ stationOptStatus: st.status });
+          if (st.status === "running" || st.status === "cancelling") {
+            setTimeout(() => void poll(), 450);
+          } else if (st.result) {
+            set({ stationOptResult: st.result, stationOptJobId: null });
+            const best = st.result.finalists[0];
+            if (best) {
+              const drives =
+                best.control_solution.per_pose_commands[0]?.shots[0]?.quantized_drives ??
+                Array.from({ length: best.control_solution.channel_ids.length }, () => 0.75);
+              set({ stationDesign: best.design, stationDrives: drives });
+            }
+            toast({
+              title: `Station study finished (${st.result.feasible_candidates_found}/${st.result.evaluations_run} feasible)`,
+              tone: st.result.feasible_candidates_found > 0 ? "success" : "warn",
+            });
+          } else if (st.error) {
+            set({ stationOptJobId: null });
+            toast({ title: "Station study failed", description: st.error, tone: "error" });
+          }
+        } catch {
+          set({ stationOptStatus: "failed", stationOptJobId: null });
+        }
+      };
+      setTimeout(() => void poll(), 350);
+    } catch (err) {
+      set({ stationOptStatus: "failed", stationOptJobId: null });
+      toast({
+        title: "Failed to start optimization",
+        description: err instanceof Error ? err.message : String(err),
+        tone: "error",
+      });
+    }
+  },
+
+  cancelStationOptimize: async () => {
+    const jobId = get().stationOptJobId;
+    if (!jobId) return;
+    await api.cancelStationOptimize(jobId);
+    set({ stationOptStatus: "cancelling" });
+  },
+
+  verifyStationFinalist: async (rankIdx = 0) => {
+    const { stationOptResult, stationEnvelope, scene } = get();
+    const finalist = stationOptResult?.finalists[rankIdx];
+    const rv = stationEnvelope?.rigs[0];
+    if (!finalist || !rv || !scene) return;
+    try {
+      const rigInput: RigStationInput = {
+        id: rv.rig_id,
+        name: rv.rig_name,
+        priority: rv.priority,
+        weight: rv.weight,
+        rig: rv.canonical_rig,
+        target: scene.target,
+        poses: rv.canonical_poses,
+        target_origin_offset_m: [0, 0, 0],
+        canonicalize_rig: false,
+        tool: { target_thickness_m: 0.012, wrist_radius_m: 0.036, wrist_height_m: 0.09 },
+      };
+      const res = await api.verifyStation(
+        rigInput,
+        finalist.design,
+        finalist.control_solution,
+        rv.split.coarse_opt_indices,
+        true,
+      );
+      set({ stationVerifyResult: res });
+      toast({
+        title: "Multi-pose verification complete",
+        description: `Completeness ${(res.detector_report.overall_completeness * 100).toFixed(1)}% · RMS ${res.detector_report.overall_rms_error_px.toFixed(3)} px`,
+        tone: "success",
+      });
+    } catch (err) {
+      toast({
+        title: "Station verification failed",
+        description: err instanceof Error ? err.message : String(err),
+        tone: "error",
+      });
+    }
+  },
+
+  applyStationDesignToStudio: (design, drives) => {
+    const { scene } = get();
+    if (!scene) return;
+    const nSec = design.led_array.n_sectors;
+    const banks = design.led_array.banks;
+    const nextDrives =
+      drives ?? Array.from({ length: nSec * banks.length }, () => 0.75);
+    const sources: LightSource[] = [];
+    let chIdx = 0;
+    for (let b = 0; b < banks.length; b++) {
+      const bank = banks[b]!;
+      const elev = (bank.aim_elevation_deg * Math.PI) / 180;
+      for (let s = 0; s < nSec; s++) {
+        const phi = (2 * Math.PI * (s + 0.5)) / nSec;
+        const d = nextDrives[chIdx] ?? 0.75;
+        sources.push({
+          id: `s${s}_b${b}`,
+          name: `S${s} B${b}`,
+          group_id: `s${s}_b${b}`,
+          enabled: d > 0.001,
+          mount: { frame: "rig" as const },
+          position_m: [bank.radius_m * Math.cos(phi), bank.radius_m * Math.sin(phi), bank.z_m] as [
+            number,
+            number,
+            number,
+          ],
+          aim_direction: [
+            Math.cos(elev) * Math.cos(phi),
+            Math.cos(elev) * Math.sin(phi),
+            Math.sin(elev),
+          ] as [number, number, number],
+          optical_power_w: {
+            value: bank.max_optical_power_w_per_led.value * d,
+            provenance: "assumed" as const,
+          },
+          wavelength_nm: bank.wavelength_nm,
+          beam: { kind: "cosine_power" as const, fwhm_deg: bank.fwhm_deg },
+          polarization: bank.polarization,
+          emitter_radius_mm: bank.emitter_radius_mm,
+        });
+        chIdx++;
+      }
+    }
+    const fam = design.family;
+    const rOut =
+      fam.kind === "direct_ring_reference"
+        ? fam.radius_m
+        : fam.outer_radius_m;
+    const reflZ =
+      fam.kind === "annular_bowl" ||
+      fam.kind === "annular_cone" ||
+      fam.kind === "faceted_annulus" ||
+      fam.kind === "bowl_with_side_wall"
+        ? fam.base_z_m + fam.rise_m
+        : 0.08;
+    const reflH =
+      fam.kind === "annular_bowl" ||
+      fam.kind === "annular_cone" ||
+      fam.kind === "faceted_annulus" ||
+      fam.kind === "bowl_with_side_wall"
+        ? fam.rise_m
+        : 0.06;
+
+    const modifiers = [
+      ...(design.baffle.enabled
+        ? [
+            {
+              kind: "baffle" as const,
+              id: "annular_lip",
+              enabled: true,
+              mount: { frame: "rig" as const },
+              z_min_m: design.baffle.z_bottom_m,
+              z_max_m: design.baffle.z_top_m,
+              inner_radius_m: design.baffle.inner_radius_m,
+              outer_radius_m: design.baffle.outer_radius_m,
+            },
+          ]
+        : []),
+      {
+        kind: "reflector" as const,
+        id: "annular_reflector",
+        enabled: fam.kind !== "direct_ring_reference",
+        mount: { frame: "rig" as const },
+        shape: "dome_canopy" as const,
+        radius_m: rOut,
+        z_m: reflZ,
+        height_m: reflH,
+        reflectance: 0.92,
+        fwhm_deg: design.material.scatter_fwhm_deg,
+        block_direct_light: fam.kind !== "direct_ring_reference",
+        patch_count: 64,
+      },
+    ];
+    set({ stationDesign: design, stationDrives: nextDrives });
+    get().updateScene(
+      (prev) => {
+        const { layout_params: _omitLp, ...lightingRest } = prev.lighting;
+        return {
+          ...prev,
+          lighting: {
+            ...lightingRest,
+            sources,
+            modifiers,
+          },
+        };
+      },
+      true,
+    );
+    void get().refreshStationAnalysis();
   },
 }));

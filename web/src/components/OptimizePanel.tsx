@@ -10,16 +10,20 @@ import {
   Slider,
   Switch,
   Table,
+  toast,
   type Column,
 } from "@vitavision/ui";
-import { Check, GitCompare, Play } from "lucide-react";
+import { Check, GitCompare, Play, ShieldCheck } from "lucide-react";
+import { api } from "../api/client";
 import { useCalibLightStore } from "../store/useCalibLightStore";
 import type {
   LayoutKind,
   ObjectivePreset,
   OptimizationObjective,
   OptimizedParamDelta,
+  OptimizeVerifyDetectorResponse,
   OptimizerAlgorithm,
+  ParetoPoint,
 } from "../types/api";
 import { ChoiceGroup } from "./ChoiceGroup";
 
@@ -86,6 +90,7 @@ interface MetricCompareRow {
 
 export function OptimizePanel() {
   const scene = useCalibLightStore((s) => s.scene);
+  const activeCameraId = useCalibLightStore((s) => s.activeCameraId);
   const fleetAutoExpose = useCalibLightStore((s) => s.fleetAutoExpose);
   const buildFleetSetupItems = useCalibLightStore((s) => s.buildFleetSetupItems);
   const optResult = useCalibLightStore((s) => s.optResult);
@@ -93,6 +98,8 @@ export function OptimizePanel() {
   const runSystemOptimize = useCalibLightStore((s) => s.runSystemOptimize);
   const applyOptimizedLighting = useCalibLightStore((s) => s.applyOptimizedLighting);
   const compareOptimizedLighting = useCalibLightStore((s) => s.compareOptimizedLighting);
+  const [verifyingDetector, setVerifyingDetector] = useState(false);
+  const [detectorVerify, setDetectorVerify] = useState<OptimizeVerifyDetectorResponse | null>(null);
 
   const [scope, setScope] = useState<"single_scene" | "device_fleet">("single_scene");
   const [autoExposeSingle, setAutoExposeSingle] = useState(false);
@@ -119,6 +126,7 @@ export function OptimizePanel() {
 
   const handleRun = async () => {
     if (!scene) return;
+    setDetectorVerify(null);
     const candidateKinds: LayoutKind[] = searchLayouts
       ? ["ring", "dual_bars", "four_quadrant"]
       : [];
@@ -260,6 +268,62 @@ export function OptimizePanel() {
     [],
   );
 
+  const handleVerifyDetector = async () => {
+    if (!scene || !optResult) return;
+    setVerifyingDetector(true);
+    try {
+      const res = await api.verifyOptimizedDetector(
+        scene,
+        optResult.optimized_lighting,
+        activeCameraId,
+      );
+      setDetectorVerify(res);
+      toast({
+        title: `Detector verified on ${res.camera_id}`,
+        description: `Detection ${(res.before_detector.detection_rate * 100).toFixed(0)}% → ${(res.after_detector.detection_rate * 100).toFixed(0)}%`,
+        tone: "success",
+      });
+    } catch (err) {
+      toast({
+        title: "Detector verification failed",
+        description: err instanceof Error ? err.message : String(err),
+        tone: "error",
+      });
+    } finally {
+      setVerifyingDetector(false);
+    }
+  };
+
+  const paretoCols: Column<ParetoPoint>[] = useMemo(
+    () => [
+      {
+        key: "score",
+        header: "Score",
+        numeric: true,
+        cell: (r) => <Badge tone="normal">{r.score_0_100.toFixed(1)}</Badge>,
+      },
+      {
+        key: "glare",
+        header: "Glare p95 %",
+        numeric: true,
+        cell: (r) => (r.worst_glare_p95 * 100).toFixed(1),
+      },
+      {
+        key: "contrast",
+        header: "Contrast %",
+        numeric: true,
+        cell: (r) => (r.worst_contrast * 100).toFixed(1),
+      },
+      {
+        key: "power",
+        header: "Power W",
+        numeric: true,
+        cell: (r) => r.total_power_w.toFixed(2),
+      },
+    ],
+    [],
+  );
+
   if (!scene) return null;
 
   return (
@@ -282,6 +346,14 @@ export function OptimizePanel() {
                 <Button variant="secondary" onClick={() => compareOptimizedLighting()}>
                   <GitCompare className="size-3.5" />
                   Compare A/B
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => void handleVerifyDetector()}
+                  disabled={verifyingDetector}
+                >
+                  <ShieldCheck className="size-3.5" />
+                  {verifyingDetector ? "Verifying…" : "Verify Rust Detector"}
                 </Button>
               </>
             )}
@@ -457,6 +529,46 @@ export function OptimizePanel() {
               />
             </div>
           </div>
+
+          {detectorVerify && (
+            <Section
+              title={`Exact Rust Detector Verification (${detectorVerify.camera_id})`}
+              hint="2× supersampled camera render + real ringgrid / PuzzleBoard detector"
+            >
+              <ReadoutStrip
+                items={[
+                  {
+                    label: "Det Rate",
+                    value: `${(detectorVerify.before_detector.detection_rate * 100).toFixed(0)}% → ${(detectorVerify.after_detector.detection_rate * 100).toFixed(0)}%`,
+                  },
+                  {
+                    label: "RMS Error",
+                    value: `${detectorVerify.before_detector.rms_error_px !== null ? detectorVerify.before_detector.rms_error_px.toFixed(3) : "—"} → ${detectorVerify.after_detector.rms_error_px !== null ? detectorVerify.after_detector.rms_error_px.toFixed(3) : "—"} px`,
+                  },
+                  {
+                    label: "Glare p95",
+                    value: `${(detectorVerify.before_metrics.p95_glare_fraction * 100).toFixed(1)}% → ${(detectorVerify.after_metrics.p95_glare_fraction * 100).toFixed(1)}%`,
+                  },
+                  {
+                    label: "Contrast",
+                    value: `${(detectorVerify.before_metrics.michelson_contrast * 100).toFixed(1)}% → ${(detectorVerify.after_metrics.michelson_contrast * 100).toFixed(1)}%`,
+                  },
+                ]}
+              />
+            </Section>
+          )}
+
+          {optResult.pareto_front && optResult.pareto_front.length > 1 && (
+            <div className="rounded-panel border border-line bg-surface">
+              <Table
+                columns={paretoCols}
+                rows={optResult.pareto_front}
+                rowKey={(r) => String(r.eval_index)}
+                caption="Non-dominated Pareto trade-offs (click any row to apply that candidate to Studio)"
+                onRowClick={(row) => applyOptimizedLighting(row.lighting)}
+              />
+            </div>
+          )}
         </>
       )}
     </div>

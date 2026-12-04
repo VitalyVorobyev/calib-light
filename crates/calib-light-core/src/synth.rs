@@ -269,14 +269,7 @@ fn convolve_spatially_varying_psf(
         cur = next;
     }
     if levels.len() == 1 {
-        return convolve_separable_aniso(
-            buf,
-            w,
-            h,
-            s_min * ratio_x,
-            s_min * ratio_y,
-            kernel_kind,
-        );
+        return convolve_separable_aniso(buf, w, h, s_min * ratio_x, s_min * ratio_y, kernel_kind);
     }
 
     let level_bufs: Vec<Vec<f64>> = levels
@@ -387,7 +380,8 @@ pub fn render_camera_image(
     } else {
         0.0
     };
-    let (bg_sx, bg_sy, _) = camera.effective_psf_aniso_px(Vector3::z(), camera.focus_distance_m, dom_wl_nm);
+    let (bg_sx, bg_sy, _) =
+        camera.effective_psf_aniso_px(Vector3::z(), camera.focus_distance_m, dom_wl_nm);
     let bg_psf_sigma_x = bg_sx as f32;
     let bg_psf_sigma_y = bg_sy as f32;
 

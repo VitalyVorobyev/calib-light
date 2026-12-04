@@ -515,6 +515,16 @@ pub struct FastMetricSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParetoPoint {
+    pub eval_index: usize,
+    pub score_0_100: f64,
+    pub worst_contrast: f64,
+    pub worst_glare_p95: f64,
+    pub total_power_w: f64,
+    pub lighting: LightingLayout,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SystemOptimizationResult {
     pub algorithm: OptimizerAlgorithm,
     pub chosen_layout_kind: LayoutKind,
@@ -527,6 +537,8 @@ pub struct SystemOptimizationResult {
     pub elapsed_ms: u64,
     pub history: Vec<OptHistoryPoint>,
     pub parameter_summary: Vec<OptimizedParamDelta>,
+    #[serde(default)]
+    pub pareto_front: Vec<ParetoPoint>,
 }
 
 fn infer_layout_params(lighting: &LightingLayout, fallback_aim: [f64; 3]) -> LayoutGeneratorParams {
@@ -554,8 +566,11 @@ fn infer_layout_params(lighting: &LightingLayout, fallback_aim: [f64; 3]) -> Lay
     }
     .max(0.02);
 
-    let groups: std::collections::BTreeSet<&str> =
-        lighting.sources.iter().map(|s| s.group_id.as_str()).collect();
+    let groups: std::collections::BTreeSet<&str> = lighting
+        .sources
+        .iter()
+        .map(|s| s.group_id.as_str())
+        .collect();
     let kind = if mount == MountFrame::Target {
         LayoutKind::TargetMountedRing
     } else if groups.len() >= 4 {
@@ -583,6 +598,8 @@ fn infer_layout_params(lighting: &LightingLayout, fallback_aim: [f64; 3]) -> Lay
         tilt_ry_deg: 0.0,
         rotate_rz_deg: 0.0,
         emitter_radius_mm,
+        secondary_wavelength_nm: None,
+        secondary_power_fraction: 0.5,
     }
 }
 
@@ -641,12 +658,42 @@ fn build_var_specs(
             }
         }
     };
-    push(vars.radius_m, "Radius / Spacing", "mm", base_lp.radius_or_spacing_m, VarKind::RadiusM);
+    push(
+        vars.radius_m,
+        "Radius / Spacing",
+        "mm",
+        base_lp.radius_or_spacing_m,
+        VarKind::RadiusM,
+    );
     push(vars.z_m, "Z Offset", "mm", base_lp.z_m, VarKind::ZM);
-    push(vars.fwhm_deg, "Beam FWHM", "°", base_lp.fwhm_deg, VarKind::FwhmDeg);
-    push(vars.tilt_ry_deg, "Radial Tilt Ry", "°", base_lp.tilt_ry_deg, VarKind::TiltRyDeg);
-    push(vars.tilt_rx_deg, "Tangential Tilt Rx", "°", base_lp.tilt_rx_deg, VarKind::TiltRxDeg);
-    push(vars.rotate_rz_deg, "Azimuth Rz", "°", base_lp.rotate_rz_deg, VarKind::RotateRzDeg);
+    push(
+        vars.fwhm_deg,
+        "Beam FWHM",
+        "°",
+        base_lp.fwhm_deg,
+        VarKind::FwhmDeg,
+    );
+    push(
+        vars.tilt_ry_deg,
+        "Radial Tilt Ry",
+        "°",
+        base_lp.tilt_ry_deg,
+        VarKind::TiltRyDeg,
+    );
+    push(
+        vars.tilt_rx_deg,
+        "Tangential Tilt Rx",
+        "°",
+        base_lp.tilt_rx_deg,
+        VarKind::TiltRxDeg,
+    );
+    push(
+        vars.rotate_rz_deg,
+        "Azimuth Rz",
+        "°",
+        base_lp.rotate_rz_deg,
+        VarKind::RotateRzDeg,
+    );
     push(
         vars.total_power_w,
         "Total Optical Power",
@@ -734,7 +781,8 @@ fn compute_loss_and_snapshot_single(
     let b = obj.w_worst_case_blend.clamp(0.0, 1.0);
     let eff_contrast = b * res.worst_contrast + (1.0 - b) * res.mean_contrast;
     let eff_glare = b * res.worst_glare_p95 + (1.0 - b) * res.mean_glare_p95;
-    let eff_unif = b * res.worst_uniformity_min_over_max + (1.0 - b) * res.mean_uniformity_min_over_max;
+    let eff_unif =
+        b * res.worst_uniformity_min_over_max + (1.0 - b) * res.mean_uniformity_min_over_max;
 
     let loss_contrast = (1.0 - eff_contrast / 0.55).max(0.0);
     let loss_glare = eff_glare / 0.15 + 2.0 * (eff_glare - 0.15).max(0.0);
@@ -909,16 +957,17 @@ pub fn optimize_lighting_system(
             before_loss,
             after_loss: before_loss,
             before_metrics: before_metrics.clone(),
-            after_metrics: before_metrics,
+            after_metrics: before_metrics.clone(),
             evaluations_run: 1,
             elapsed_ms: t0.elapsed().as_millis() as u64,
             history: vec![OptHistoryPoint {
                 eval_index: 0,
                 best_loss: before_loss,
                 candidate_loss: before_loss,
-                best_score_0_100: before_loss,
+                best_score_0_100: before_metrics.score_0_100,
             }],
             parameter_summary: Vec::new(),
+            pareto_front: Vec::new(),
         });
     }
 
@@ -926,6 +975,15 @@ pub fn optimize_lighting_system(
     let dim = specs.len();
     let mut history = Vec::new();
     let mut eval_counter = 0_usize;
+    let pareto_pool: std::sync::Mutex<Vec<ParetoPoint>> =
+        std::sync::Mutex::new(vec![ParetoPoint {
+            eval_index: 0,
+            score_0_100: before_metrics.score_0_100,
+            worst_contrast: before_metrics.worst_contrast,
+            worst_glare_p95: before_metrics.worst_glare_p95,
+            total_power_w: before_metrics.total_power_w,
+            lighting: base_lighting.clone(),
+        }]);
 
     let mut global_best_loss = before_loss;
     let mut global_best_score = before_metrics.score_0_100;
@@ -940,6 +998,19 @@ pub fn optimize_lighting_system(
             let clamped: Vec<f64> = u.iter().map(|v| v.clamp(0.0, 1.0)).collect();
             let layout = apply_vector_to_lighting(&clamped, &specs, kind, &base_lp, &base_lighting);
             let (loss, snap) = eval_target_lighting(&req.target, &layout, &req.objective, 10)?;
+            if snap.worst_contrast > 0.10
+                && let Ok(mut pool) = pareto_pool.lock()
+            {
+                let idx = pool.len();
+                pool.push(ParetoPoint {
+                    eval_index: idx,
+                    score_0_100: snap.score_0_100,
+                    worst_contrast: snap.worst_contrast,
+                    worst_glare_p95: snap.worst_glare_p95,
+                    total_power_w: snap.total_power_w,
+                    lighting: layout.clone(),
+                });
+            }
             Ok((loss, snap, layout))
         };
 
@@ -1096,8 +1167,8 @@ pub fn optimize_lighting_system(
                         if f_refl < f_best && remaining > 0 {
                             let mut x_exp = vec![0.0_f64; dim];
                             for j in 0..dim {
-                                x_exp[j] = (centroid[j] + 2.0 * (x_refl[j] - centroid[j]))
-                                    .clamp(0.0, 1.0);
+                                x_exp[j] =
+                                    (centroid[j] + 2.0 * (x_refl[j] - centroid[j])).clamp(0.0, 1.0);
                             }
                             let (f_exp, s_exp, ly_exp) = eval_vec(&x_exp)?;
                             eval_counter += 1;
@@ -1336,8 +1407,7 @@ pub fn optimize_lighting_system(
         if grp_res.group_scales.len() > 1 {
             let mut cand = global_best_lighting.clone();
             cand.group_scales = grp_res.group_scales;
-            let (cand_loss, _) =
-                eval_target_lighting(&req.target, &cand, &req.objective, 14)?;
+            let (cand_loss, _) = eval_target_lighting(&req.target, &cand, &req.objective, 14)?;
             if cand_loss < global_best_loss {
                 global_best_lighting = cand;
             }
@@ -1363,6 +1433,44 @@ pub fn optimize_lighting_system(
         });
     }
 
+    let pareto_front = {
+        let pool = pareto_pool.into_inner().unwrap_or_default();
+        let mut nd: Vec<ParetoPoint> = Vec::new();
+        for (i, cand) in pool.iter().enumerate() {
+            let dominated = pool.iter().enumerate().any(|(j, other)| {
+                if i == j {
+                    return false;
+                }
+                let no_worse = other.worst_contrast >= cand.worst_contrast - 1e-4
+                    && other.worst_glare_p95 <= cand.worst_glare_p95 + 1e-4
+                    && other.total_power_w <= cand.total_power_w + 1e-3;
+                let strictly_better = other.worst_contrast > cand.worst_contrast + 2e-3
+                    || other.worst_glare_p95 < cand.worst_glare_p95 - 2e-3
+                    || other.total_power_w < cand.total_power_w - 0.05;
+                no_worse && strictly_better
+            });
+            if !dominated {
+                nd.push(cand.clone());
+            }
+        }
+        nd.sort_by(|a, b| a.worst_glare_p95.total_cmp(&b.worst_glare_p95));
+        let mut dedup: Vec<ParetoPoint> = Vec::new();
+        for pt in nd {
+            let near = dedup.iter().any(|prev| {
+                (prev.worst_contrast - pt.worst_contrast).abs() < 0.008
+                    && (prev.worst_glare_p95 - pt.worst_glare_p95).abs() < 0.008
+                    && (prev.total_power_w - pt.total_power_w).abs() < 0.1
+            });
+            if !near {
+                dedup.push(pt);
+            }
+            if dedup.len() >= 10 {
+                break;
+            }
+        }
+        dedup
+    };
+
     Ok(SystemOptimizationResult {
         algorithm: req.algorithm,
         chosen_layout_kind: global_best_kind,
@@ -1375,6 +1483,6 @@ pub fn optimize_lighting_system(
         elapsed_ms: t0.elapsed().as_millis() as u64,
         history,
         parameter_summary,
+        pareto_front,
     })
 }
-

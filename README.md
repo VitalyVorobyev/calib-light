@@ -33,11 +33,11 @@ Switch between **`Simple`** and **`Expert`** modes without leaving the workbench
 
 ## Key Capabilities
 
-- **True SI Radiometry & LED Emission**: Exact hemispherical normalization of $\cos^m\theta$ and tabulated polar curves, inverse-square falloff, $\cos\theta_i$ incidence, linear group superposition, finite emitter area GGX highlight softening, and strict `World` / `Rig` / `Camera` / `Target` mount frames.
+- **True SI Radiometry & Multi-Wavelength LED Emission**: Exact hemispherical normalization of $\cos^m\theta$ and tabulated polar curves, inverse-square falloff, $\cos\theta_i$ incidence, linear group superposition, finite emitter area GGX highlight softening, symmetrical per-axis `(Rx, Ry, Rz)` LED aim tilting, **Dual-Bank** alternating wavelength LEDs ($\lambda_1 + \lambda_2$), and optical modifiers (diffusers, indirect reflectors, glare baffles) with strict `World` / `Rig` / `Camera` / `Target` mount frames.
 - **Explicit Multi-Layer BRDF & Polarization**: Exact $(R_s, R_p)$ Fresnel for dielectrics (Brewster extinction) and complex $(n, k)$ conductors, double-pass cover transmission, depolarizing subsurface substrates vs. polarized first-surface glare, and Snell's law cover-glass refraction parallax.
-- **Thin-Lens DoF, Diffraction & Scheimpflug Optics**: Brown–Conrady 5 distortion with analytic-Jacobian undistortion, OpenCV Scheimpflug homography, $\cos^4\theta$ & $f/\#$ radiometric throughput, Airy diffraction limit, Scheimpflug Plane of Sharp Focus geometry, and semigroup Gaussian defocus blur stack.
+- **Thin-Lens DoF, Oblique Tilt Blur & Scheimpflug Optics**: Brown–Conrady 5 distortion with analytic-Jacobian undistortion, OpenCV Scheimpflug homography, $\cos^4\theta$ & $f/\#$ radiometric throughput, Airy diffraction limit, Scheimpflug Plane of Sharp Focus geometry, configurable DoF kernels (`Gaussian` / `PillboxDisk`) + oblique tilted-sensor aberration blur, and 1D DoF Wedge profiling.
 - **EMVA 1288 Sensor Pipeline & Detector Evaluation**: Spectral QE ($\text{e}^-/\gamma$), dark current, deterministic Poisson shot + Gaussian read noise, full-well clipping, CRLB edge-localization noise floor proxy, and automated matching with `ringgrid` (`CircleRefinementMethod::Photometric`) and `calib-targets` (`PuzzleBoard`).
-- **Engineering Optimizers & Importer**: Linear-superposition per-group LED uniformity balance, camera auto-exposure solver with LED/bandpass mismatch warnings, A/B power-matched layout & frame comparison, provenance tagging (`Measured`, `Datasheet`, `Assumed`), and `vision-calibration` JSON rig/pose import.
+- **Multi-Device Fleet Evaluation & System Optimizer**: Integral pass-rate and worst-case metrics across heterogeneous camera/target rigs (with one-click Dual-Bank filter conflict fix), Nelder–Mead / coordinate-descent lighting & exposure optimization with live **Pareto frontier** trade-offs, before/after **Rust detector verification**, provenance tagging (`Measured`, `Datasheet`, `Assumed`), and `vision-calibration` JSON rig/pose import.
 
 ---
 
@@ -52,7 +52,29 @@ The physics derivations, explicit model boundaries, automated verification matri
 
 ---
 
-## Quickstart
+## Quick Install (Zero Dependencies)
+
+Run the full **CalibLight Studio** web UI + Rust engine from a standalone prebuilt binary (no Git, Rust, or Bun required):
+
+**macOS / Linux:**
+
+```bash
+curl -fsSL https://github.com/VitalyVorobyev/calib-light/releases/latest/download/install.sh | sh
+calib-light-server --open
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://github.com/VitalyVorobyev/calib-light/releases/latest/download/install.ps1 | iex
+calib-light-server --open
+```
+
+Both `calib-light-server` (with embedded Web UI) and `calib-light` (headless CLI) are installed along with SHA-256 verification.
+
+---
+
+## Quickstart (From Source)
 
 ### 1. Run All Rust Tests & Lints
 

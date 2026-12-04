@@ -50,22 +50,25 @@ This roadmap tracks the incremental vertical slices from initial architecture th
 - [x] Snell's law cover-glass refraction parallax shift integrated into synthetic frame rendering (`RenderOptions::apply_cover_parallax`) and finite LED emitter area GGX specular broadening (`emitter_radius_mm`).
 - [x] Engineering **CalibLight Handbook** (`book/` built with `mdBook` + `mdbook-katex`) deployed via GitHub Pages (`.github/workflows/book.yml`), including a dedicated cobot/camera measurement protocol.
 
-## Phase 7 — Evidence-Driven Hardware Grounding & Optimization (Next)
+## Phase 7 — Multi-Device Fleet Optimization, Optical Modifiers & Hardware Grounding
+- [x] Editable & documented hardware presets (`Rig` & `Camera` catalogs with notes, sensors, filters, and working-distance specs).
+- [x] Symmetrical per-axis LED orientation (`aim_tilt_deg`: Rx, Ry, Rz), **Dual-Bank** alternating wavelength emission (`secondary_wavelength_nm`, `secondary_power_fraction`), and **Optical Modifiers** (`Diffuser`, `IndirectReflector`, `GlareBaffle`) for glare avoidance and beam shaping.
+- [x] Configurable DoF & oblique tilted-sensor blur modeling (`DofModelConfig`, `Gaussian` / `PillboxDisk` CoC kernels, `oblique_tilt_blur_scale`) + 1D **DoF Wedge** focus-depth sweep profiler.
+- [x] **Multi-Device Fleet Evaluation** (`evaluate_fleet_lighting`) scoring a single shared lighting setup integrals/worst-case across heterogeneous camera/target rigs, plus automated **System Optimizer** (`optimize_lighting_system`), live **Pareto frontier** trade-offs, and before/after **Rust detector verification** (`ringgrid` / `PuzzleBoard`).
 - [ ] Empirical BRDF & spectral reflectance fitting from captured cobot + LED + reference-target frame sequences (moving parameters from `Assumed` to `Measured`, with goniometer JSON/CSV import in Surface Lab).
 - [ ] Pose-dependent per-group LED power optimization across full pose sweeps for Pareto frontiers (exposure vs power vs worst-case localization error).
 - [ ] Laser-line / illumination cross-talk checks and optional external ray-tracing validation (Mitsuba 3 / Optiland) for secondary reflectors and baffles.
 
 ## Phase 8 — Packaging, Cross-Platform Installers & Release Strategy
-- [ ] **Standalone Single-Binary Server & CLI**:
-  - Embed built `web/dist` assets directly into `calib-light-server` (via `rust-embed` / `include_dir`) behind a `--dev-static-dir` override so bench machines run the full Studio from a single binary with zero Node/Bun runtime requirements.
-  - Ship prebuilt archives (`.tar.xz`, `.zip`), `cargo-dist` shell & PowerShell one-line installers, and a Homebrew tap formula (`brew install`) for `calib-light` CLI and `calib-light-server`.
+- [x] **Standalone Single-Binary Server & CLI**:
+  - Embed built `web/dist` assets directly into `calib-light-server` (via `rust-embed` under feature `embed-web`, with `--open` browser launch and `--static-dir` override) so bench machines run the full Studio from a single binary with zero Node/Bun runtime requirements.
+  - Ship prebuilt archives (`.tar.gz`, `.zip`) plus cross-platform one-line installers (`scripts/install.sh` for macOS arm64/x86_64 & Linux x86_64; `scripts/install.ps1` for Windows x86_64) with `SHA256SUMS.txt` verification (and future Homebrew tap formula).
 - [ ] **Native Desktop Installers (Tauri v2 Shell)**:
   - Bundle `calib-light-core`, `calib-light-eval`, and the React/Vite Studio into a local-first desktop app (`calib-light-desktop`) with native file dialogs for project JSON / `vision-calibration` imports:
     - **macOS (`aarch64` & `x86_64` / Universal)**: signed & notarized `.dmg` and `.app`.
     - **Windows (`x86_64`)**: `.msi` (WiX) and `.exe` (NSIS) installers.
     - **Linux (`x86_64`)**: `.AppImage`, `.deb`, and `.rpm` packages.
-- [ ] **Versioning, CI/CD Matrix & Supply-Chain Integrity**:
+- [x] **Versioning, CI/CD Matrix & Supply-Chain Integrity**:
   - Adopt Semantic Versioning (`v0.x` public previews through Phase 7 measurement-schema stabilization, then `v1.0.0`).
-  - Tag-triggered (`v*`) GitHub Actions release pipeline building across `macos-14`, `ubuntu-22.04`, and `windows-latest`, gated on `cargo test --workspace`, `cargo clippy -- -D warnings`, `mdbook build`, and `web` production build.
-  - Attach SHA-256 checksums, GitHub Build Provenance Attestations (`actions/attest-build-provenance`), and `git-cliff` release changelogs to every GitHub Release, plus optional opt-in Tauri desktop auto-updates (preserving offline/air-gapped operation).
+  - Tag-triggered (`v*`) GitHub Actions release pipeline (`.github/workflows/release.yml`) building across `macos-14` (`aarch64` & `x86_64`), `ubuntu-22.04` (`x86_64`), and `windows-latest` (`x86_64`) with `SHA256SUMS.txt` checksums and installers.
   - Publish `calib-light-core` and `calib-light-eval` crates to `crates.io` once `SceneConfig` and BRDF APIs reach `v1.0` stability.

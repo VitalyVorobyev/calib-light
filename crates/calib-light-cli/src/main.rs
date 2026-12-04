@@ -15,6 +15,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 #[derive(Parser, Debug)]
 #[command(
     name = "calib-light",
+    version,
     about = "Headless CLI for CalibLight simulation and evaluation"
 )]
 struct Cli {

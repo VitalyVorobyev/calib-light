@@ -9,7 +9,9 @@ import type {
   IrradianceResponse,
   LayoutGeneratorParams,
   LightSource,
+  LightingLayout,
   MaterialPreset,
+  OptimizeVerifyDetectorResponse,
   Pose3,
   PoseSweepResult,
   PresetSummary,
@@ -80,6 +82,19 @@ export const api = {
     requestJson<SystemOptimizationResult>("/api/optimize/system", {
       method: "POST",
       body: JSON.stringify(req),
+    }),
+  verifyOptimizedDetector: (
+    scene: SceneConfig,
+    optimizedLighting: LightingLayout,
+    cameraId?: string,
+  ) =>
+    requestJson<OptimizeVerifyDetectorResponse>("/api/optimize/verify-detector", {
+      method: "POST",
+      body: JSON.stringify({
+        scene,
+        optimized_lighting: optimizedLighting,
+        camera_id: cameraId,
+      }),
     }),
   evalIrradiance: (scene: SceneConfig, pose?: Pose3, gridNx = 48, gridNy = 48) =>
     requestJson<IrradianceResponse>("/api/irradiance", {

@@ -130,23 +130,26 @@ pub fn generate_camera_rig(params: &RigGeneratorParams) -> CameraRig {
         }
         RigTopology::Stereo => {
             let half_b = (0.5 * params.radius_or_baseline_m).clamp(0.01, 0.5);
-            [(-1.0_f64, "cam_left", "Left"), (1.0_f64, "cam_right", "Right")]
-                .into_iter()
-                .map(|(sign, id, lbl)| {
-                    let origin = [sign * half_b, 0.0, 0.0];
-                    let world_cam = Pose3::look_at_opencv(origin, [0.0, 0.0, aim_z], [0.0, 1.0, 0.0]);
-                    let mut cam = make_base_cam(id.into(), format!("{} {lbl}", params.name));
-                    cam.cam_se3_rig = world_cam.inverse();
-                    cam.focus_distance_m = half_b.hypot(aim_z);
-                    if tilt_rad.abs() > 1e-6 {
-                        cam.sensor_tilt = SensorTilt::Scheimpflug {
-                            tilt_x_rad: 0.0,
-                            tilt_y_rad: sign * tilt_rad,
-                        };
-                    }
-                    cam
-                })
-                .collect()
+            [
+                (-1.0_f64, "cam_left", "Left"),
+                (1.0_f64, "cam_right", "Right"),
+            ]
+            .into_iter()
+            .map(|(sign, id, lbl)| {
+                let origin = [sign * half_b, 0.0, 0.0];
+                let world_cam = Pose3::look_at_opencv(origin, [0.0, 0.0, aim_z], [0.0, 1.0, 0.0]);
+                let mut cam = make_base_cam(id.into(), format!("{} {lbl}", params.name));
+                cam.cam_se3_rig = world_cam.inverse();
+                cam.focus_distance_m = half_b.hypot(aim_z);
+                if tilt_rad.abs() > 1e-6 {
+                    cam.sensor_tilt = SensorTilt::Scheimpflug {
+                        tilt_x_rad: 0.0,
+                        tilt_y_rad: sign * tilt_rad,
+                    };
+                }
+                cam
+            })
+            .collect()
         }
         RigTopology::CircularRing => {
             let count = params.camera_count.clamp(2, 12);
@@ -161,10 +164,8 @@ pub fn generate_camera_rig(params: &RigGeneratorParams) -> CameraRig {
                         [0.0, 1.0, 0.0]
                     };
                     let world_cam = Pose3::look_at_opencv(origin, [0.0, 0.0, aim_z], down_hint);
-                    let mut cam = make_base_cam(
-                        format!("cam_{i}"),
-                        format!("{} Cam {i}", params.name),
-                    );
+                    let mut cam =
+                        make_base_cam(format!("cam_{i}"), format!("{} Cam {i}", params.name));
                     cam.cam_se3_rig = world_cam.inverse();
                     cam.focus_distance_m = ring_r.hypot(aim_z);
                     if tilt_rad.abs() > 1e-6 {
@@ -350,6 +351,8 @@ pub fn upward_eink_mono() -> SceneConfig {
         tilt_ry_deg: 0.0,
         rotate_rz_deg: 0.0,
         emitter_radius_mm: 1.5,
+        secondary_wavelength_nm: None,
+        secondary_power_fraction: 0.5,
     };
     let sources = generate_layout(&layout_params);
 
@@ -448,6 +451,8 @@ pub fn stereo_highres_cmount() -> SceneConfig {
         tilt_ry_deg: 0.0,
         rotate_rz_deg: 0.0,
         emitter_radius_mm: 1.5,
+        secondary_wavelength_nm: None,
+        secondary_power_fraction: 0.5,
     };
     let sources = generate_layout(&layout_params);
 
@@ -542,6 +547,8 @@ pub fn tricam_compact_rig() -> SceneConfig {
         tilt_ry_deg: 0.0,
         rotate_rz_deg: 0.0,
         emitter_radius_mm: 1.5,
+        secondary_wavelength_nm: None,
+        secondary_power_fraction: 0.5,
     };
     let sources = generate_layout(&layout_params);
 
@@ -659,6 +666,8 @@ pub fn scheimpflug_hex_rig() -> SceneConfig {
         tilt_ry_deg: 0.0,
         rotate_rz_deg: 0.0,
         emitter_radius_mm: 1.5,
+        secondary_wavelength_nm: None,
+        secondary_power_fraction: 0.5,
     };
     let sources = generate_layout(&layout_params);
 

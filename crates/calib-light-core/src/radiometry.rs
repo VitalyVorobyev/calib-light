@@ -81,7 +81,11 @@ impl IrradianceSummary {
 
 /// Analytic segment occlusion test against an opaque cylindrical/annular glare baffle.
 #[inline]
-pub fn ray_hits_baffle(p0_world: Point3<f64>, p1_world: Point3<f64>, baffle: &ResolvedBaffle) -> bool {
+pub fn ray_hits_baffle(
+    p0_world: Point3<f64>,
+    p1_world: Point3<f64>,
+    baffle: &ResolvedBaffle,
+) -> bool {
     let a = baffle.world_to_local.transform_point(&p0_world);
     let b = baffle.world_to_local.transform_point(&p1_world);
     let d = b - a;
@@ -144,7 +148,9 @@ pub fn is_occluded_by_baffles(
     p1_world: Point3<f64>,
     baffles: &[ResolvedBaffle],
 ) -> bool {
-    baffles.iter().any(|b| ray_hits_baffle(p0_world, p1_world, b))
+    baffles
+        .iter()
+        .any(|b| ray_hits_baffle(p0_world, p1_world, b))
 }
 
 /// Evaluate direct irradiance (`W/m^2`) from one resolved LED source onto surface point `p_world` with unit normal `n_world`.

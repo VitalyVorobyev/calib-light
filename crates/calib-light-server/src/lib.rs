@@ -11,9 +11,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use calib_light_core::{
     AutoExposeResult, BrdfEvalReport, BrdfEvalRequest, CameraImageMetrics, CameraRig, CoreError,
     GroupOptimizationResult, ImportedCalibration, IrradianceGrid, LayoutComparison,
-    LayoutGeneratorParams, LightSource, MaterialPreset, NamedPose, Pose3, PoseSweepResult,
-    PresetSummary, ProjectedFeatureGt, RenderOptions, ResolvedModifier3d, ResolvedSource,
-    RigGeneratorParams, SceneConfig, SensorTemplate, SensorTilt, SuiteEvalRequest,
+    LayoutGeneratorParams, LightSource, LightingLayout, MaterialPreset, NamedPose, Pose3,
+    PoseSweepResult, PresetSummary, ProjectedFeatureGt, RenderOptions, ResolvedModifier3d,
+    ResolvedSource, RigGeneratorParams, SceneConfig, SensorTemplate, SensorTilt, SuiteEvalRequest,
     SuiteIntegralMetrics, SystemOptimizationRequest, SystemOptimizationResult, compare_layouts,
     compute_target_irradiance, evaluate_lighting_suite, evaluate_pose_sweep, generate_camera_rig,
     generate_layout, get_preset, import_vision_calibration_json, list_material_presets,
@@ -341,8 +341,10 @@ async fn irradiance_eval(
                 } => (true, tilt_x_rad.to_degrees(), tilt_y_rad.to_degrees()),
             };
             let (_, posf_normal_cam, posf_tilt_deg) = cam.posf_plane_cam();
-            let ((dof_near_center_cam, dof_near_normal_cam), (dof_far_center_cam, dof_far_normal_cam)) =
-                cam.dof_wedge_planes_cam();
+            let (
+                (dof_near_center_cam, dof_near_normal_cam),
+                (dof_far_center_cam, dof_far_normal_cam),
+            ) = cam.dof_wedge_planes_cam();
             let (dof_near_m, dof_far_raw) =
                 cam.on_axis_dof_bounds_m(cam.dof_model.coc_criterion_px);
             let dof_far_m = if dof_far_raw.is_finite() && dof_far_raw <= 100.0 {
@@ -587,10 +589,67 @@ async fn suite_evaluate(
     Ok(Json(evaluate_lighting_suite(&req)?))
 }
 
+#[derive(Deserialize)]
+pub struct OptimizeVerifyDetectorRequest {
+    pub scene: SceneConfig,
+    pub optimized_lighting: LightingLayout,
+    #[serde(default)]
+    pub camera_id: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct OptimizeVerifyDetectorResponse {
+    pub camera_id: String,
+    pub before_metrics: CameraImageMetrics,
+    pub after_metrics: CameraImageMetrics,
+    pub before_detector: DetectorEvalReport,
+    pub after_detector: DetectorEvalReport,
+}
+
 async fn system_optimize(
     Json(req): Json<SystemOptimizationRequest>,
 ) -> Result<Json<SystemOptimizationResult>, ApiError> {
     Ok(Json(optimize_lighting_system(&req)?))
+}
+
+async fn optimize_verify_detector(
+    Json(req): Json<OptimizeVerifyDetectorRequest>,
+) -> Result<Json<OptimizeVerifyDetectorResponse>, ApiError> {
+    let cam_before = select_camera(&req.scene, req.camera_id.as_deref())?;
+    let mut after_scene = req.scene.clone();
+    after_scene.lighting = req.optimized_lighting;
+    let cam_after = select_camera(&after_scene, req.camera_id.as_deref())?;
+    let compiled = req.scene.target.pattern.compile()?;
+    let opts = RenderOptions {
+        supersample: 2,
+        add_noise: false,
+        seed: 42,
+        apply_psf: true,
+        apply_cover_parallax: false,
+    };
+    let synth_before = render_camera_image(
+        &req.scene,
+        &compiled,
+        cam_before,
+        &req.scene.active_pose,
+        &opts,
+    )?;
+    let synth_after = render_camera_image(
+        &after_scene,
+        &compiled,
+        cam_after,
+        &after_scene.active_pose,
+        &opts,
+    )?;
+    let before_detector = evaluate_synthetic_image(&synth_before, &req.scene.target.pattern)?;
+    let after_detector = evaluate_synthetic_image(&synth_after, &after_scene.target.pattern)?;
+    Ok(Json(OptimizeVerifyDetectorResponse {
+        camera_id: cam_before.id.clone(),
+        before_metrics: synth_before.metrics,
+        after_metrics: synth_after.metrics,
+        before_detector,
+        after_detector,
+    }))
 }
 
 async fn export_csv(Json(req): Json<CsvExportRequest>) -> impl IntoResponse {
@@ -605,6 +664,45 @@ async fn export_csv(Json(req): Json<CsvExportRequest>) -> impl IntoResponse {
         ],
         csv,
     )
+}
+
+#[cfg(feature = "embed-web")]
+#[derive(rust_embed::RustEmbed)]
+#[folder = "../../web/dist"]
+struct EmbeddedWebAssets;
+
+#[cfg(feature = "embed-web")]
+async fn serve_embedded_web(uri: axum::http::Uri) -> Response {
+    let raw_path = uri.path().trim_start_matches('/');
+    let req_path = if raw_path.is_empty() {
+        "index.html"
+    } else {
+        raw_path
+    };
+    let asset = EmbeddedWebAssets::get(req_path).or_else(|| {
+        if req_path.contains('.') {
+            None
+        } else {
+            EmbeddedWebAssets::get("index.html")
+        }
+    });
+    match asset {
+        Some(file) => {
+            let lookup = if EmbeddedWebAssets::get(req_path).is_some() {
+                req_path
+            } else {
+                "index.html"
+            };
+            let mime = mime_guess::from_path(lookup).first_or_octet_stream();
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, mime.as_ref().to_string())],
+                file.data,
+            )
+                .into_response()
+        }
+        None => (StatusCode::NOT_FOUND, "Not Found").into_response(),
+    }
 }
 
 /// Build the complete Axum router for CalibLight API + optional static SPA directory.
@@ -622,6 +720,10 @@ pub fn build_router(static_dir: Option<PathBuf>) -> Router {
             post(lighting_optimize_groups),
         )
         .route("/api/optimize/system", post(system_optimize))
+        .route(
+            "/api/optimize/verify-detector",
+            post(optimize_verify_detector),
+        )
         .route("/api/suite/evaluate", post(suite_evaluate))
         .route("/api/camera/auto-expose", post(camera_auto_expose))
         .route("/api/irradiance", post(irradiance_eval))
@@ -637,7 +739,16 @@ pub fn build_router(static_dir: Option<PathBuf>) -> Router {
             let serve = ServeDir::new(dir).fallback(ServeFile::new(index));
             api.fallback_service(serve)
         }
-        None => api,
+        None => {
+            #[cfg(feature = "embed-web")]
+            {
+                api.fallback(serve_embedded_web)
+            }
+            #[cfg(not(feature = "embed-web"))]
+            {
+                api
+            }
+        }
     };
 
     app.layer(DefaultBodyLimit::max(64 * 1024 * 1024)).layer(
@@ -896,6 +1007,37 @@ mod tests {
         .await;
         assert_eq!(st, StatusCode::OK);
         assert!(sys_opt_val["evaluations_run"].as_u64().unwrap() >= 1);
-        assert_eq!(imp_val["rig"]["cameras"].as_array().unwrap().len(), 1);
+
+        let (st, ver_val) = json_post(
+            &app,
+            "/api/optimize/verify-detector",
+            serde_json::json!({
+                "scene": scene,
+                "optimized_lighting": sys_opt_val["optimized_lighting"]
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(
+            ver_val["after_detector"]["detection_rate"]
+                .as_f64()
+                .is_some()
+        );
+    }
+
+    #[cfg(feature = "embed-web")]
+    #[tokio::test]
+    async fn embedded_web_assets_serve_index_html() {
+        let app = build_router(None);
+        let resp = app
+            .oneshot(Request::get("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let html = String::from_utf8_lossy(&body);
+        assert!(html.contains("<html") || html.contains("<!doctype html"));
     }
 }

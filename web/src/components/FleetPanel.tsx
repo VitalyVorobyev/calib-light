@@ -10,7 +10,8 @@ import {
   Table,
   type Column,
 } from "@vitavision/ui";
-import { Play, Sparkles } from "lucide-react";
+import { Play, Sparkles, Zap } from "lucide-react";
+import { api } from "../api/client";
 import { useCalibLightStore } from "../store/useCalibLightStore";
 import type { SetupEvalSummary } from "../types/api";
 
@@ -29,8 +30,44 @@ export function FleetPanel() {
   const setFleetAutoExpose = useCalibLightStore((s) => s.setFleetAutoExpose);
   const setFleetUseExact = useCalibLightStore((s) => s.setFleetUseExact);
   const runFleetEval = useCalibLightStore((s) => s.runFleetEval);
+  const updateScene = useCalibLightStore((s) => s.updateScene);
   const loadSetupWithCurrentLight = useCalibLightStore((s) => s.loadSetupWithCurrentLight);
   const setWorkspaceTab = useCalibLightStore((s) => s.setWorkspaceTab);
+
+  const hasFilterMismatch = Boolean(fleetResult?.setups.some((s) => s.filter_warning));
+
+  const applyDualBank405And525 = async () => {
+    if (!scene) return;
+    const lp = {
+      kind: "ring" as const,
+      count: 12,
+      radius_or_spacing_m: scene.lighting.layout_params?.radius_or_spacing_m ?? 0.11,
+      bar_length_m: 0.16,
+      z_m: scene.lighting.layout_params?.z_m ?? 0.02,
+      aim_point_m: scene.active_pose.translation,
+      total_optical_power_w: Math.max(3.2, fleetResult?.total_optical_power_w ?? 4.8),
+      wavelength_nm: 525,
+      secondary_wavelength_nm: 405,
+      secondary_power_fraction: 0.5,
+      fwhm_deg: scene.lighting.layout_params?.fwhm_deg ?? 60,
+      mount: { frame: "rig" as const },
+      polarization: "unpolarized" as const,
+      aim_mode: scene.lighting.layout_params?.aim_mode ?? ("target_point" as const),
+      tilt_rx_deg: scene.lighting.layout_params?.tilt_rx_deg ?? 0,
+      tilt_ry_deg: scene.lighting.layout_params?.tilt_ry_deg ?? 0,
+      rotate_rz_deg: scene.lighting.layout_params?.rotate_rz_deg ?? 0,
+      emitter_radius_mm: scene.lighting.layout_params?.emitter_radius_mm ?? 1.5,
+    };
+    const { sources } = await api.generateLayout(lp);
+    updateScene(
+      (prev) => ({
+        ...prev,
+        lighting: { ...prev.lighting, sources, group_scales: {}, layout_params: lp },
+      }),
+      true,
+    );
+    await runFleetEval();
+  };
 
   const allSetups = useMemo(
     () => [
@@ -225,7 +262,22 @@ export function FleetPanel() {
           >
             <div className="flex flex-col gap-2">
               {fleetResult.passing_setups < fleetResult.total_setups && (
-                <Callout tone="warning" title={`Bottleneck: ${fleetResult.worst_setup_name}`}>
+                <Callout
+                  tone="warning"
+                  title={`Bottleneck: ${fleetResult.worst_setup_name}`}
+                  actions={
+                    hasFilterMismatch ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void applyDualBank405And525()}
+                      >
+                        <Zap className="size-3.5" />
+                        Apply 405+525 nm Dual-Bank
+                      </Button>
+                    ) : undefined
+                  }
+                >
                   One or more devices fail thresholds under the current shared light (check bandpass
                   wavelength alignment or glare/exposure limits below).
                 </Callout>

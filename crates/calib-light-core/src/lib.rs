@@ -33,9 +33,9 @@ pub use metrics::{
 pub use optimize::{
     AutoExposeResult, FastMetricSnapshot, GroupOptimizationResult, ObjectivePreset,
     OptHistoryPoint, OptimizationObjective, OptimizationTarget, OptimizationVariables,
-    OptimizedParamDelta, OptimizerAlgorithm, SystemOptimizationRequest, SystemOptimizationResult,
-    check_filter_led_mismatch, optimize_group_scales, optimize_lighting_system,
-    suggest_camera_exposure,
+    OptimizedParamDelta, OptimizerAlgorithm, ParetoPoint, SystemOptimizationRequest,
+    SystemOptimizationResult, check_filter_led_mismatch, optimize_group_scales,
+    optimize_lighting_system, suggest_camera_exposure,
 };
 pub use pattern::{
     CompiledPattern, RingGridCoding, RingGridLattice, TargetFeatureGt, TargetPattern,
@@ -893,9 +893,14 @@ mod tests {
             apply_psf: false,
             apply_cover_parallax: false,
         };
-        let img_bare =
-            render_camera_image(&base, &compiled, &base.rig.cameras[0], &base.active_pose, &opts)
-                .unwrap();
+        let img_bare = render_camera_image(
+            &base,
+            &compiled,
+            &base.rig.cameras[0],
+            &base.active_pose,
+            &opts,
+        )
+        .unwrap();
 
         // 1. Diffuser conserves total transmitted power & reduces peak specular glare hotspot
         let mut diff_scene = base.clone();
@@ -1015,7 +1020,10 @@ mod tests {
         let ray = Vector3::new(0.28, 0.0, 1.0).normalize();
         let (sx_tilt, sy_tilt, _) = cam.effective_psf_aniso_px(ray, 0.24, 525.0);
         let (sx_flat, _, _) = flat_cam.effective_psf_aniso_px(ray, 0.24, 525.0);
-        assert!(sx_tilt > sy_tilt, "expected anisotropic elongation along tilt axis");
+        assert!(
+            sx_tilt > sy_tilt,
+            "expected anisotropic elongation along tilt axis"
+        );
         assert!(
             sx_tilt > sx_flat,
             "expected tilted sensor off-PoSF blur ({sx_tilt}) > flat sensor blur ({sx_flat})"
@@ -1107,5 +1115,105 @@ mod tests {
                 opt.before_metrics.worst_glare_p95
             );
         }
+    }
+
+    #[test]
+    fn dual_bank_shared_lighting_passes_heterogeneous_405_and_525_fleet() {
+        let mut mono = presets::upward_eink_mono();
+        let mut tricam = presets::tricam_compact_rig();
+        mono.target.material = TargetMaterial::matte_paper_default();
+        tricam.target.material = TargetMaterial::matte_paper_default();
+
+        // Single-wavelength 525 nm triggers a filter mismatch on the 405 nm bandpass TriCam rig.
+        let single_lp = LayoutGeneratorParams {
+            kind: LayoutKind::Ring,
+            count: 12,
+            radius_or_spacing_m: 0.18,
+            z_m: 0.02,
+            aim_point_m: [0.0, 0.0, 0.27],
+            total_optical_power_w: 4.8,
+            wavelength_nm: 525.0,
+            secondary_wavelength_nm: None,
+            secondary_power_fraction: 0.5,
+            fwhm_deg: 75.0,
+            ..LayoutGeneratorParams::default()
+        };
+        let single_lighting = LightingLayout {
+            sources: generate_layout(&single_lp),
+            group_scales: BTreeMap::new(),
+            ambient: AmbientConfig::default(),
+            layout_params: Some(single_lp.clone()),
+            modifiers: Vec::new(),
+        };
+        let single_suite = evaluate_lighting_suite(&SuiteEvalRequest {
+            setups: vec![
+                CalibrationSetupItem {
+                    id: "mono".into(),
+                    name: "Mono 525".into(),
+                    weight: 1.0,
+                    enabled: true,
+                    scene: mono.clone(),
+                },
+                CalibrationSetupItem {
+                    id: "tri".into(),
+                    name: "TriCam 405 BP".into(),
+                    weight: 1.0,
+                    enabled: true,
+                    scene: tricam.clone(),
+                },
+            ],
+            shared_lighting: single_lighting,
+            auto_expose_per_device: true,
+            target_white_fraction: 0.50,
+            use_exact_render: false,
+            thresholds: SuiteThresholds::default(),
+        })
+        .unwrap();
+        assert!(single_suite.setups[1].filter_warning.is_some());
+        assert!(single_suite.passing_setups < 2);
+
+        let dual_lp = LayoutGeneratorParams {
+            secondary_wavelength_nm: Some(405.0),
+            ..single_lp
+        };
+        let dual_lighting = LightingLayout {
+            sources: generate_layout(&dual_lp),
+            group_scales: BTreeMap::new(),
+            ambient: AmbientConfig::default(),
+            layout_params: Some(dual_lp),
+            modifiers: Vec::new(),
+        };
+        assert!((dual_lighting.total_optical_power_w() - 4.8).abs() < 1e-9);
+
+        let suite = evaluate_lighting_suite(&SuiteEvalRequest {
+            setups: vec![
+                CalibrationSetupItem {
+                    id: "mono".into(),
+                    name: "Mono 525".into(),
+                    weight: 1.0,
+                    enabled: true,
+                    scene: mono,
+                },
+                CalibrationSetupItem {
+                    id: "tri".into(),
+                    name: "TriCam 405 BP".into(),
+                    weight: 1.0,
+                    enabled: true,
+                    scene: tricam,
+                },
+            ],
+            shared_lighting: dual_lighting,
+            auto_expose_per_device: true,
+            target_white_fraction: 0.50,
+            use_exact_render: false,
+            thresholds: SuiteThresholds::default(),
+        })
+        .unwrap();
+        assert_eq!(
+            suite.passing_setups, 2,
+            "expected both filtered and unfiltered rigs to pass: {:?}",
+            suite.setups
+        );
+        assert!(suite.setups.iter().all(|s| s.filter_warning.is_none()));
     }
 }

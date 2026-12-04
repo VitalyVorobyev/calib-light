@@ -449,9 +449,12 @@ impl CameraSpec {
             sigma_cra = 0.55 * oblique_gain * (1.0 - n_sz).sqrt() * tan_alpha;
         }
 
-        let sigma_iso =
-            (base * base + diff * diff + defocus * defocus + sigma_field * sigma_field + sigma_cra * sigma_cra)
-                .sqrt();
+        let sigma_iso = (base * base
+            + diff * diff
+            + defocus * defocus
+            + sigma_field * sigma_field
+            + sigma_cra * sigma_cra)
+            .sqrt();
 
         let tilt_mag = tx.hypot(ty);
         if tilt_mag > 1.0e-4 && n_sz < 0.9999 {
@@ -493,7 +496,11 @@ impl CameraSpec {
         let k = ((coc_crit_m * n_sz) / aperture_d.max(1.0e-6)).clamp(0.0, 0.90);
 
         let a_near = (k / f + (1.0 - k) / s0).max(1.0e-4);
-        let n_near_raw = Vector3::new(-((1.0 - k) / s0_prime) * tx, -((1.0 - k) / s0_prime) * ty, a_near);
+        let n_near_raw = Vector3::new(
+            -((1.0 - k) / s0_prime) * tx,
+            -((1.0 - k) / s0_prime) * ty,
+            a_near,
+        );
         let mut n_near = n_near_raw.normalize();
         if n_near.z < 0.0 {
             n_near = -n_near;
@@ -501,14 +508,21 @@ impl CameraSpec {
         let c_near = [0.0, 0.0, 1.0 / a_near];
 
         let a_far = ((1.0 + k) / s0 - k / f).max(0.02);
-        let n_far_raw = Vector3::new(-((1.0 + k) / s0_prime) * tx, -((1.0 + k) / s0_prime) * ty, a_far);
+        let n_far_raw = Vector3::new(
+            -((1.0 + k) / s0_prime) * tx,
+            -((1.0 + k) / s0_prime) * ty,
+            a_far,
+        );
         let mut n_far = n_far_raw.normalize();
         if n_far.z < 0.0 {
             n_far = -n_far;
         }
         let c_far = [0.0, 0.0, (1.0 / a_far).min(50.0)];
 
-        ((c_near, [n_near.x, n_near.y, n_near.z]), (c_far, [n_far.x, n_far.y, n_far.z]))
+        (
+            (c_near, [n_near.x, n_near.y, n_near.z]),
+            (c_far, [n_far.x, n_far.y, n_far.z]),
+        )
     }
 
     /// 3D Plane of Sharp Focus (PoSF) in camera coordinates: `(center_cam, unit_normal_cam, posf_tilt_deg)`.

@@ -153,6 +153,14 @@ const WAVELENGTH_OPTIONS: ChoiceOption<string>[] = [
   { value: "850", label: "850", colorDot: wavelengthToHex(850), tooltip: "850 nm Near-IR" },
 ];
 
+const SECONDARY_WAVELENGTH_OPTIONS: ChoiceOption<string>[] = [
+  { value: "none", label: "Off", tooltip: "Single-wavelength LED array" },
+  { value: "405", label: "405", colorDot: wavelengthToHex(405), tooltip: "Add alternating 405 nm bank" },
+  { value: "525", label: "525", colorDot: wavelengthToHex(525), tooltip: "Add alternating 525 nm bank" },
+  { value: "630", label: "630", colorDot: wavelengthToHex(630), tooltip: "Add alternating 630 nm bank" },
+  { value: "850", label: "850", colorDot: wavelengthToHex(850), tooltip: "Add alternating 850 nm bank" },
+];
+
 const POL_OPTIONS: ChoiceOption<PolarizationState>[] = [
   { value: "unpolarized", label: "Off" },
   { value: "linear_vertical", label: "Linear V" },
@@ -1375,10 +1383,60 @@ export function SceneControls() {
                 columns={5}
                 ariaLabel="LED wavelength"
                 value={wavelengthChoice}
-                onValueChange={(v) => setAllWavelength(Number(v))}
+                onValueChange={(v) => {
+                  const wl = Number(v);
+                  if (currentLp.secondary_wavelength_nm) {
+                    void applyLayoutPatch({ wavelength_nm: wl });
+                  } else {
+                    setAllWavelength(wl);
+                  }
+                }}
                 options={WAVELENGTH_OPTIONS}
               />
             </Field>
+
+            <Field
+              label="Dual-Bank λ₂ (nm)"
+              annotation={
+                currentLp.secondary_wavelength_nm ? (
+                  <Badge tone="info">Multi-λ</Badge>
+                ) : undefined
+              }
+            >
+              <ChoiceGroup
+                columns={5}
+                ariaLabel="Secondary LED bank wavelength"
+                value={
+                  currentLp.secondary_wavelength_nm
+                    ? String(Math.round(currentLp.secondary_wavelength_nm))
+                    : "none"
+                }
+                onValueChange={(v) =>
+                  void applyLayoutPatch({
+                    secondary_wavelength_nm: v === "none" ? null : Number(v),
+                    secondary_power_fraction: currentLp.secondary_power_fraction ?? 0.5,
+                  })
+                }
+                options={SECONDARY_WAVELENGTH_OPTIONS}
+              />
+            </Field>
+
+            {currentLp.secondary_wavelength_nm && (
+              <Field label="Bank λ₂ Power Split">
+                <Slider
+                  value={(currentLp.secondary_power_fraction ?? 0.5) * 100}
+                  min={15}
+                  max={85}
+                  step={5}
+                  readout={`${((currentLp.secondary_power_fraction ?? 0.5) * 100).toFixed(0)}%`}
+                  onValueChange={(v) =>
+                    void applyLayoutPatch({ secondary_power_fraction: v / 100 }, false)
+                  }
+                  onValueCommit={() => updateScene((prev) => prev, true)}
+                  aria-label="Secondary bank power split"
+                />
+              </Field>
+            )}
 
             <Field label="LED Polarization">
               <ChoiceGroup

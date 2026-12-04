@@ -9,7 +9,9 @@ use crate::error::CoreError;
 use crate::geometry::NamedPose;
 use crate::metrics::evaluate_pose_sweep;
 use crate::optimize::{check_filter_led_mismatch, suggest_camera_exposure};
-use crate::radiometry::{IrradianceSummary, evaluate_surface_electrons_with_baffles, source_irradiance_at_with_baffles};
+use crate::radiometry::{
+    IrradianceSummary, evaluate_surface_electrons_with_baffles, source_irradiance_at_with_baffles,
+};
 use crate::scene::SceneConfig;
 use crate::source::{LightingLayout, resolve_world_lighting};
 use crate::synth::RenderOptions;
@@ -244,7 +246,9 @@ fn eval_camera_pose_samples(
             if to_cam.dot(&n_world) <= 0.0 {
                 continue;
             }
-            let Some([u, v]) = cam.project_world([p_world.x, p_world.y, p_world.z], &scene.rig.rig_se3_world) else {
+            let Some([u, v]) =
+                cam.project_world([p_world.x, p_world.y, p_world.z], &scene.rig.rig_se3_world)
+            else {
                 continue;
             };
             if u < 2.0 || u > w_px - 2.0 || v < 2.0 || v > h_px - 2.0 {
@@ -318,7 +322,9 @@ pub fn evaluate_scene_fast_proxy(
     grid_ny: usize,
 ) -> Result<FastSceneProxyResult, CoreError> {
     if scene.rig.cameras.is_empty() {
-        return Err(CoreError::InvalidConfig("camera rig has zero cameras".into()));
+        return Err(CoreError::InvalidConfig(
+            "camera rig has zero cameras".into(),
+        ));
     }
     let nx = grid_nx.clamp(6, 48);
     let ny = grid_ny.clamp(6, 48);
@@ -333,9 +339,11 @@ pub fn evaluate_scene_fast_proxy(
             expanded
         }
     };
-    let n_feats = scene.target.pattern.compile().map_or(64, |c| {
-        c.ground_truth_features().len().max(16)
-    });
+    let n_feats = scene
+        .target
+        .pattern
+        .compile()
+        .map_or(64, |c| c.ground_truth_features().len().max(16));
 
     let mut irr_summaries = Vec::with_capacity(poses.len());
     // per_cam_pose_samples[cam_idx][pose_idx]
@@ -350,7 +358,10 @@ pub fn evaluate_scene_fast_proxy(
             &np.pose,
         );
         let (wl_w, p_sum) = resolved.sources.iter().fold((0.0, 0.0), |(ws, ps), s| {
-            (ws + s.wavelength_nm * s.effective_power_w, ps + s.effective_power_w)
+            (
+                ws + s.wavelength_nm * s.effective_power_w,
+                ps + s.effective_power_w,
+            )
         });
         let dom_wl_nm = if p_sum > 1e-9 {
             wl_w / p_sum
@@ -360,14 +371,8 @@ pub fn evaluate_scene_fast_proxy(
 
         let mut pose_irr = None;
         for (c_idx, cam) in scene.rig.cameras.iter().enumerate() {
-            let (irr_sum, samps) = eval_camera_pose_samples(
-                scene,
-                cam,
-                np,
-                (nx, ny),
-                &resolved,
-                dom_wl_nm,
-            );
+            let (irr_sum, samps) =
+                eval_camera_pose_samples(scene, cam, np, (nx, ny), &resolved, dom_wl_nm);
             if pose_irr.is_none() {
                 pose_irr = Some(irr_sum);
             }
@@ -443,12 +448,14 @@ pub fn evaluate_scene_fast_proxy(
             let mut in_focus_cnt = 0_usize;
 
             for s in pose_samps {
-                let w_tot_e = (s.white_act_diff_per_ms + s.white_act_spec_per_ms + s.white_amb_per_ms)
-                    * exp_ms
-                    + dark_e;
-                let b_tot_e = (s.black_act_diff_per_ms + s.black_act_spec_per_ms + s.black_amb_per_ms)
-                    * exp_ms
-                    + dark_e;
+                let w_tot_e =
+                    (s.white_act_diff_per_ms + s.white_act_spec_per_ms + s.white_amb_per_ms)
+                        * exp_ms
+                        + dark_e;
+                let b_tot_e =
+                    (s.black_act_diff_per_ms + s.black_act_spec_per_ms + s.black_amb_per_ms)
+                        * exp_ms
+                        + dark_e;
 
                 if w_tot_e >= full_well {
                     sat_cnt += 1;
@@ -525,8 +532,7 @@ pub fn evaluate_scene_fast_proxy(
     }
 
     let n_poses = irr_summaries.len().max(1) as f64;
-    let mean_irradiance_w_m2 =
-        irr_summaries.iter().map(|s| s.mean_w_m2).sum::<f64>() / n_poses;
+    let mean_irradiance_w_m2 = irr_summaries.iter().map(|s| s.mean_w_m2).sum::<f64>() / n_poses;
     let worst_uniformity = irr_summaries
         .iter()
         .map(|s| s.uniformity_min_over_max)
@@ -565,7 +571,11 @@ pub fn evaluate_scene_fast_proxy(
         worst_glare_p95,
         mean_glare_p95: sum_glare_p95 / denom,
         worst_saturation,
-        worst_snr: if worst_snr.is_finite() { worst_snr } else { 0.0 },
+        worst_snr: if worst_snr.is_finite() {
+            worst_snr
+        } else {
+            0.0
+        },
         worst_crlb_px,
         max_coc_px,
         min_in_focus_fraction,
@@ -587,12 +597,8 @@ fn score_setup_0_100(
     let s_unif = (worst_uniformity / 0.70).clamp(0.0, 1.0);
     let s_crlb = (1.0 - (worst_crlb_px - 0.02) / 0.25).clamp(0.0, 1.0);
 
-    let mut score = 100.0
-        * (0.30 * s_contrast
-            + 0.25 * s_glare
-            + 0.20 * s_sat
-            + 0.15 * s_unif
-            + 0.10 * s_crlb);
+    let mut score =
+        100.0 * (0.30 * s_contrast + 0.25 * s_glare + 0.20 * s_sat + 0.15 * s_unif + 0.10 * s_crlb);
     if has_filter_mismatch || worst_usable_dn < 40.0 {
         score *= 0.25;
     }
@@ -664,8 +670,7 @@ fn check_thresholds(th: &SuiteThresholds, m: &ThresholdMetrics<'_>) -> Vec<Strin
 /// Evaluate one shared [`LightingLayout`] across all enabled calibration setups in `req.setups`.
 pub fn evaluate_lighting_suite(req: &SuiteEvalRequest) -> Result<SuiteIntegralMetrics, CoreError> {
     let t0 = Instant::now();
-    let enabled: Vec<&CalibrationSetupItem> =
-        req.setups.iter().filter(|s| s.enabled).collect();
+    let enabled: Vec<&CalibrationSetupItem> = req.setups.iter().filter(|s| s.enabled).collect();
     if enabled.is_empty() {
         return Err(CoreError::InvalidConfig(
             "suite requires at least one enabled calibration setup".into(),

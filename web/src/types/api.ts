@@ -440,6 +440,8 @@ export interface LayoutGeneratorParams {
   tilt_ry_deg?: number;
   rotate_rz_deg?: number;
   emitter_radius_mm?: number;
+  secondary_wavelength_nm?: number | null;
+  secondary_power_fraction?: number;
 }
 
 export interface IrradianceSummary {
@@ -866,6 +868,15 @@ export interface FastMetricSnapshot {
   worst_snr: number;
 }
 
+export interface ParetoPoint {
+  eval_index: number;
+  score_0_100: number;
+  worst_contrast: number;
+  worst_glare_p95: number;
+  total_power_w: number;
+  lighting: LightingLayout;
+}
+
 export interface SystemOptimizationResult {
   algorithm: OptimizerAlgorithm;
   chosen_layout_kind: LayoutKind;
@@ -878,4 +889,13 @@ export interface SystemOptimizationResult {
   elapsed_ms: number;
   history: OptHistoryPoint[];
   parameter_summary: OptimizedParamDelta[];
+  pareto_front?: ParetoPoint[];
+}
+
+export interface OptimizeVerifyDetectorResponse {
+  camera_id: string;
+  before_metrics: CameraImageMetrics;
+  after_metrics: CameraImageMetrics;
+  before_detector: DetectorEvalReport;
+  after_detector: DetectorEvalReport;
 }

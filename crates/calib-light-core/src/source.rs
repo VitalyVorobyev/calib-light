@@ -959,6 +959,16 @@ pub struct LayoutGeneratorParams {
     /// Physical emitter die / optic radius in millimeters (`mm`) for specular highlight softening.
     #[serde(default = "default_emitter_radius_mm")]
     pub emitter_radius_mm: f64,
+    /// Optional alternating secondary LED bank wavelength (`nm`) for multi-bandpass fleets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_wavelength_nm: Option<f64>,
+    /// Fraction of total optical power assigned to the secondary wavelength bank (`0.1..0.9`).
+    #[serde(default = "default_secondary_power_fraction")]
+    pub secondary_power_fraction: f64,
+}
+
+fn default_secondary_power_fraction() -> f64 {
+    0.5
 }
 
 impl Default for LayoutGeneratorParams {
@@ -980,6 +990,8 @@ impl Default for LayoutGeneratorParams {
             tilt_ry_deg: 0.0,
             rotate_rz_deg: 0.0,
             emitter_radius_mm: 1.5,
+            secondary_wavelength_nm: None,
+            secondary_power_fraction: 0.5,
         }
     }
 }
@@ -1019,11 +1031,13 @@ fn apply_symmetric_tilt(
 ) -> [f64; 3] {
     let mut dir = base_aim.normalize();
     if tilt_ry_deg.abs() > 1e-9 {
-        let rot_y = Rotation3::from_axis_angle(&Unit::new_normalize(e_tangent), tilt_ry_deg.to_radians());
+        let rot_y =
+            Rotation3::from_axis_angle(&Unit::new_normalize(e_tangent), tilt_ry_deg.to_radians());
         dir = rot_y * dir;
     }
     if tilt_rx_deg.abs() > 1e-9 {
-        let rot_x = Rotation3::from_axis_angle(&Unit::new_normalize(e_radial), tilt_rx_deg.to_radians());
+        let rot_x =
+            Rotation3::from_axis_angle(&Unit::new_normalize(e_radial), tilt_rx_deg.to_radians());
         dir = rot_x * dir;
     }
     let n = dir.normalize();
@@ -1033,13 +1047,36 @@ fn apply_symmetric_tilt(
 /// Generate a layout of LED sources from parametric options with symmetrical 3-axis orientation.
 pub fn generate_layout(params: &LayoutGeneratorParams) -> Vec<LightSource> {
     let count = params.count.max(1);
-    let per_power = params.total_optical_power_w.max(0.0) / (count as f64);
+    let total_power = params.total_optical_power_w.max(0.0);
+    let sec_wl = params
+        .secondary_wavelength_nm
+        .filter(|w| w.is_finite() && *w > 200.0 && (*w - params.wavelength_nm).abs() > 1.0);
+    let sec_frac = params.secondary_power_fraction.clamp(0.1, 0.9);
     let beam = BeamProfile::CosinePower {
         fwhm_deg: params.fwhm_deg.clamp(5.0, 170.0),
     };
     let emitter_r = params.emitter_radius_mm.clamp(0.0, 80.0);
     let rz_rad = params.rotate_rz_deg.to_radians();
     let rot_z = Rotation3::from_axis_angle(&Vector3::z_axis(), rz_rad);
+
+    let bank_power_and_wl = |is_sec: bool, n_pri: usize, n_sec: usize| -> (f64, f64) {
+        match sec_wl {
+            Some(wl2) if n_sec > 0 && n_pri > 0 => {
+                if is_sec {
+                    (total_power * sec_frac / (n_sec as f64), wl2)
+                } else {
+                    (
+                        total_power * (1.0 - sec_frac) / (n_pri as f64),
+                        params.wavelength_nm,
+                    )
+                }
+            }
+            _ => (
+                total_power / ((n_pri + n_sec).max(1) as f64),
+                params.wavelength_nm,
+            ),
+        }
+    };
 
     match params.kind {
         LayoutKind::Ring | LayoutKind::TargetMountedRing => {
@@ -1058,8 +1095,16 @@ pub fn generate_layout(params: &LayoutGeneratorParams) -> Vec<LightSource> {
             } else {
                 params.aim_point_m
             };
+            let n_sec = if sec_wl.is_some() && count >= 2 {
+                count / 2
+            } else {
+                0
+            };
+            let n_pri = count - n_sec;
             (0..count)
                 .map(|i| {
+                    let is_sec = n_sec > 0 && (i % 2 == 1);
+                    let (pwr, wl) = bank_power_and_wl(is_sec, n_pri, n_sec);
                     let angle = 2.0 * PI * (i as f64) / (count as f64) + rz_rad;
                     let (sa, ca) = angle.sin_cos();
                     let pos = [
@@ -1075,8 +1120,12 @@ pub fn generate_layout(params: &LayoutGeneratorParams) -> Vec<LightSource> {
                     };
                     LightSource {
                         id: format!("led_{i:02}"),
-                        name: format!("Ring LED {}", i + 1),
-                        group_id: "ring".to_string(),
+                        name: format!("Ring LED {} ({:.0} nm)", i + 1, wl),
+                        group_id: if is_sec {
+                            "ring_b".to_string()
+                        } else {
+                            "ring".to_string()
+                        },
                         enabled: true,
                         mount: mount.clone(),
                         position_m: pos,
@@ -1088,10 +1137,10 @@ pub fn generate_layout(params: &LayoutGeneratorParams) -> Vec<LightSource> {
                             params.tilt_ry_deg,
                         ),
                         optical_power_w: Tagged::assumed(
-                            per_power,
+                            pwr,
                             Some("Generated layout optical flux".into()),
                         ),
-                        wavelength_nm: params.wavelength_nm,
+                        wavelength_nm: wl,
                         beam: beam.clone(),
                         polarization: params.polarization,
                         emitter_radius_mm: emitter_r,
@@ -1102,7 +1151,13 @@ pub fn generate_layout(params: &LayoutGeneratorParams) -> Vec<LightSource> {
         LayoutKind::DualBars => {
             let half = (count / 2).max(1);
             let total_n = half * 2;
-            let power_each = params.total_optical_power_w.max(0.0) / (total_n as f64);
+            let n_sec_half = if sec_wl.is_some() && half >= 2 {
+                half / 2
+            } else {
+                0
+            };
+            let n_sec = n_sec_half * 2;
+            let n_pri = total_n - n_sec;
             let mut out = Vec::with_capacity(total_n);
             for (bar_idx, (x_sign, group_name)) in [(-1.0_f64, "bar_left"), (1.0_f64, "bar_right")]
                 .iter()
@@ -1112,6 +1167,8 @@ pub fn generate_layout(params: &LayoutGeneratorParams) -> Vec<LightSource> {
                 let e_radial = rot_z * Vector3::new(*x_sign, 0.0, 0.0);
                 let e_tangent = rot_z * Vector3::new(0.0, *x_sign, 0.0);
                 for j in 0..half {
+                    let is_sec = n_sec > 0 && (j % 2 == 1);
+                    let (pwr, wl) = bank_power_and_wl(is_sec, n_pri, n_sec);
                     let frac = if half == 1 {
                         0.0
                     } else {
@@ -1126,8 +1183,12 @@ pub fn generate_layout(params: &LayoutGeneratorParams) -> Vec<LightSource> {
                     };
                     out.push(LightSource {
                         id: format!("bar_{bar_idx}_{j:02}"),
-                        name: format!("Bar {} LED {}", bar_idx + 1, j + 1),
-                        group_id: (*group_name).to_string(),
+                        name: format!("Bar {} LED {} ({:.0} nm)", bar_idx + 1, j + 1, wl),
+                        group_id: if is_sec {
+                            format!("{group_name}_b")
+                        } else {
+                            (*group_name).to_string()
+                        },
                         enabled: true,
                         mount: params.mount.clone(),
                         position_m: pos,
@@ -1139,10 +1200,10 @@ pub fn generate_layout(params: &LayoutGeneratorParams) -> Vec<LightSource> {
                             params.tilt_ry_deg,
                         ),
                         optical_power_w: Tagged::assumed(
-                            power_each,
+                            pwr,
                             Some("Generated dual-bar optical flux".into()),
                         ),
-                        wavelength_nm: params.wavelength_nm,
+                        wavelength_nm: wl,
                         beam: beam.clone(),
                         polarization: params.polarization,
                         emitter_radius_mm: emitter_r,
@@ -1151,54 +1212,68 @@ pub fn generate_layout(params: &LayoutGeneratorParams) -> Vec<LightSource> {
             }
             out
         }
-        LayoutKind::FourQuadrant => (0..count)
-            .map(|i| {
-                let base_angle = 2.0 * PI * ((i as f64) + 0.5) / (count as f64);
-                let angle = base_angle + rz_rad;
-                let (sa, ca) = angle.sin_cos();
-                let pos = [
-                    params.radius_or_spacing_m * ca,
-                    params.radius_or_spacing_m * sa,
-                    params.z_m,
-                ];
-                let quad_pos_x = params.radius_or_spacing_m * base_angle.cos();
-                let quad_pos_y = params.radius_or_spacing_m * base_angle.sin();
-                let quad = match (quad_pos_x >= 0.0, quad_pos_y >= 0.0) {
-                    (true, true) => "q1_pp",
-                    (false, true) => "q2_np",
-                    (false, false) => "q3_nn",
-                    (true, false) => "q4_pn",
-                };
-                let e_radial = Vector3::new(ca, sa, 0.0);
-                let e_tangent = Vector3::new(-sa, ca, 0.0);
-                let base_aim = match params.aim_mode {
-                    AimMode::TargetPoint => aim_dir(pos, params.aim_point_m),
-                    AimMode::Axial => Vector3::z(),
-                };
-                LightSource {
-                    id: format!("quad_{i:02}"),
-                    name: format!("Quad LED {}", i + 1),
-                    group_id: quad.to_string(),
-                    enabled: true,
-                    mount: params.mount.clone(),
-                    position_m: pos,
-                    aim_direction: apply_symmetric_tilt(
-                        base_aim,
-                        e_radial,
-                        e_tangent,
-                        params.tilt_rx_deg,
-                        params.tilt_ry_deg,
-                    ),
-                    optical_power_w: Tagged::assumed(
-                        per_power,
-                        Some("Generated 4-quadrant optical flux".into()),
-                    ),
-                    wavelength_nm: params.wavelength_nm,
-                    beam: beam.clone(),
-                    polarization: params.polarization,
-                    emitter_radius_mm: emitter_r,
-                }
-            })
-            .collect(),
+        LayoutKind::FourQuadrant => {
+            let n_sec = if sec_wl.is_some() && count >= 2 {
+                count / 2
+            } else {
+                0
+            };
+            let n_pri = count - n_sec;
+            (0..count)
+                .map(|i| {
+                    let is_sec = n_sec > 0 && (i % 2 == 1);
+                    let (pwr, wl) = bank_power_and_wl(is_sec, n_pri, n_sec);
+                    let base_angle = 2.0 * PI * ((i as f64) + 0.5) / (count as f64);
+                    let angle = base_angle + rz_rad;
+                    let (sa, ca) = angle.sin_cos();
+                    let pos = [
+                        params.radius_or_spacing_m * ca,
+                        params.radius_or_spacing_m * sa,
+                        params.z_m,
+                    ];
+                    let quad_pos_x = params.radius_or_spacing_m * base_angle.cos();
+                    let quad_pos_y = params.radius_or_spacing_m * base_angle.sin();
+                    let quad = match (quad_pos_x >= 0.0, quad_pos_y >= 0.0) {
+                        (true, true) => "q1_pp",
+                        (false, true) => "q2_np",
+                        (false, false) => "q3_nn",
+                        (true, false) => "q4_pn",
+                    };
+                    let e_radial = Vector3::new(ca, sa, 0.0);
+                    let e_tangent = Vector3::new(-sa, ca, 0.0);
+                    let base_aim = match params.aim_mode {
+                        AimMode::TargetPoint => aim_dir(pos, params.aim_point_m),
+                        AimMode::Axial => Vector3::z(),
+                    };
+                    LightSource {
+                        id: format!("quad_{i:02}"),
+                        name: format!("Quad LED {} ({:.0} nm)", i + 1, wl),
+                        group_id: if is_sec {
+                            format!("{quad}_b")
+                        } else {
+                            quad.to_string()
+                        },
+                        enabled: true,
+                        mount: params.mount.clone(),
+                        position_m: pos,
+                        aim_direction: apply_symmetric_tilt(
+                            base_aim,
+                            e_radial,
+                            e_tangent,
+                            params.tilt_rx_deg,
+                            params.tilt_ry_deg,
+                        ),
+                        optical_power_w: Tagged::assumed(
+                            pwr,
+                            Some("Generated 4-quadrant optical flux".into()),
+                        ),
+                        wavelength_nm: wl,
+                        beam: beam.clone(),
+                        polarization: params.polarization,
+                        emitter_radius_mm: emitter_r,
+                    }
+                })
+                .collect()
+        }
     }
 }

@@ -69,3 +69,13 @@ $$
 $$
 
 Because the GGX normal distribution $D(\mathbf{h}; \alpha_{\text{eff}})$ is analytically normalized over the upper hemisphere for any $\alpha_{\text{eff}}$, this softens unrealistic razor-sharp pinpoint specular glints while conserving energy and leaving diffuse irradiance unaffected.
+
+---
+
+## Symmetrical Orientation, Dual-Bank Wavelengths & Optical Modifiers
+
+To control direct specular reflections and serve heterogeneous camera fleets simultaneously, `LayoutGeneratorParams` provides three composable tools:
+
+- **Symmetrical Aim Tilt (`aim_tilt_deg` = $[R_x, R_y, R_z]$)**: Applies mirrored/symmetric radial, tangential, and roll tilts relative to each emitter's nominal aim direction so operators can steer specular glare angles off the calibration target without per-LED manual tuning.
+- **Dual-Bank Multi-Wavelength Split (`secondary_wavelength_nm`, `secondary_power_fraction`)**: Alternates emitters in symmetric layouts (`Ring`, `TargetMountedRing`, `DualBars`, `FourQuadrant`) between primary wavelength $\lambda_1$ (e.g., `405 nm`) and secondary wavelength $\lambda_2$ (e.g., `525 nm`), apportioning optical flux as $(1 - f_2)\,\Phi$ and $f_2\,\Phi$. This enables one physical rig to satisfy both bandpass-filtered and broad-spectrum cameras in a fleet.
+- **Optical Modifiers (`OpticalModifierSpec`)**: Places `Diffuser` (expanding virtual emitter area & broadening beam FWHM with realistic transmission loss), `IndirectReflector` (bouncing light off matte panels to eliminate pinpoint source highlights), or `GlareBaffle` (occluding direct line-of-sight rays within steep grazing angles) in `World`, `Rig`, `Camera`, or `Target` frames.

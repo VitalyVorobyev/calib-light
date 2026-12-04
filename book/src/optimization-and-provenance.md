@@ -20,7 +20,15 @@ optionally re-normalizing $\boldsymbol{\alpha}$ after each step so total emitted
 
 `suggest_camera_exposure` solves for the exposure duration $t_{\text{exp}} \in [0.05, 50.0]\text{ ms}$ that places mean target white DN at $70\%$ of usable ADC dynamic range (preserving headroom against specular highlights while maximizing SNR).
 
-Before rendering, `check_filter_led_mismatch` evaluates every active source's wavelength against `camera.filter.transmission(wavelength_nm)`. If all active LEDs suffer $< 10\%$ transmission (for example, driving $525\text{ nm}$ LEDs behind a $405\text{ nm}$ OD 3.0 bandpass filter), CalibLight immediately flags the mismatch in both the UI and API rather than silently returning dark frames.
+Before rendering, `check_filter_led_mismatch` evaluates every active source's wavelength against `camera.filter.transmission(wavelength_nm)`. If all active LEDs suffer $< 10\%$ transmission (for example, driving $525\text{ nm}$ LEDs behind a $405\text{ nm}$ OD 3.0 bandpass filter), CalibLight immediately flags the mismatch in both the UI and API rather than silently returning dark frames. For heterogeneous camera fleets combining bandpass-filtered and visible-band sensors, enabling **Dual-Bank** wavelengths ($\lambda_1 + \lambda_2$) lets one physical layout satisfy every station without filter swaps.
+
+---
+
+## Multi-Device Fleet Evaluation & System Optimizer
+
+Rather than tuning lighting for a single pose in isolation, `evaluate_fleet_lighting` evaluates one candidate `LightingLayout` across a fleet of multiple calibration rigs and sweep poses (`FleetEntry`), scoring both **integral** (mean uniformity CV, mean contrast, pass rate) and **worst-case** (`worst_glare_p95`, `min_contrast`, `max_coc_p95_px`) objectives.
+
+`optimize_lighting_system` searches over physical lighting geometry and beam parameters (standoff, ring radius, FWHM, aiming tilt, total optical power, and dual-bank split) via coordinate refinement / Nelder–Mead simplex to maximize worst-case contrast and uniformity while suppressing `glare_p95` and saturation. Alongside the single best configuration, the optimizer retains a non-dominated **Pareto frontier** (`pareto_front: Vec<ParetoPoint>`) trading worst-case glare against contrast, irradiance uniformity, and required optical power, and pairs with `POST /api/optimize/verify-detector` to verify before/after detection accuracy on the production `ringgrid` and `calib-targets` Rust detectors.
 
 ---
 

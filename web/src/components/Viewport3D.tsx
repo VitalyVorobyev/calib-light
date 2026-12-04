@@ -73,7 +73,8 @@ export function Viewport3D() {
   const targetPose = scene.active_pose;
   const targetDepthEst = Math.max(0.12, Math.hypot(...targetPose.translation) * 0.85);
   const cameras = irrData?.cameras_3d ?? [];
-  const sources = irrData?.resolved_sources ?? [];
+  const sources = (irrData?.resolved_sources ?? []).filter((s) => !s.is_secondary);
+  const modifiers3d = irrData?.modifiers_3d ?? [];
   const sweepPoses = irrData?.sweep_poses ?? [];
 
   return (
@@ -125,26 +126,68 @@ export function Viewport3D() {
                   />
                 )}
                 {isSelected && showFocusPlane && (
-                  <group position={[0, 0, cam.focus_distance_m]} quaternion={qPosf}>
-                    <mesh>
-                      <planeGeometry args={[posfW, posfH]} />
-                      <meshBasicMaterial
-                        color="#22d3ee"
-                        transparent
-                        opacity={0.18}
-                        side={THREE.DoubleSide}
-                      />
-                    </mesh>
-                    <mesh>
-                      <planeGeometry args={[posfW, posfH, 4, 4]} />
-                      <meshBasicMaterial
-                        color="#06b6d4"
-                        wireframe
-                        transparent
-                        opacity={0.6}
-                      />
-                    </mesh>
-                  </group>
+                  <>
+                    <group position={[0, 0, cam.focus_distance_m]} quaternion={qPosf}>
+                      <mesh>
+                        <planeGeometry args={[posfW, posfH]} />
+                        <meshBasicMaterial
+                          color="#22d3ee"
+                          transparent
+                          opacity={0.18}
+                          side={THREE.DoubleSide}
+                        />
+                      </mesh>
+                      <mesh>
+                        <planeGeometry args={[posfW, posfH, 4, 4]} />
+                        <meshBasicMaterial
+                          color="#06b6d4"
+                          wireframe
+                          transparent
+                          opacity={0.6}
+                        />
+                      </mesh>
+                    </group>
+                    {cam.dof_near_center_cam && cam.dof_near_normal_cam && (
+                      <group
+                        position={cam.dof_near_center_cam}
+                        quaternion={new THREE.Quaternion().setFromUnitVectors(
+                          new THREE.Vector3(0, 0, 1),
+                          new THREE.Vector3(...cam.dof_near_normal_cam).normalize(),
+                        )}
+                      >
+                        <mesh>
+                          <planeGeometry args={[posfW * 0.92, posfH * 0.92]} />
+                          <meshBasicMaterial
+                            color="#22c55e"
+                            transparent
+                            opacity={0.10}
+                            side={THREE.DoubleSide}
+                          />
+                        </mesh>
+                      </group>
+                    )}
+                    {cam.dof_far_center_cam &&
+                      cam.dof_far_normal_cam &&
+                      cam.dof_far_center_cam[2] <= 2.5 && (
+                        <group
+                          position={cam.dof_far_center_cam}
+                          quaternion={new THREE.Quaternion().setFromUnitVectors(
+                            new THREE.Vector3(0, 0, 1),
+                            new THREE.Vector3(...cam.dof_far_normal_cam).normalize(),
+                          )}
+                        >
+                          <mesh>
+                            <planeGeometry args={[posfW * 1.08, posfH * 1.08]} />
+                            <meshBasicMaterial
+                              color="#f59e0b"
+                              transparent
+                              opacity={0.10}
+                              side={THREE.DoubleSide}
+                            />
+                          </mesh>
+                        </group>
+                      )}
+                  </>
                 )}
                 <Html position={[0, 0, -0.015]} center style={{ pointerEvents: "none" }}>
                   <span
@@ -175,6 +218,83 @@ export function Viewport3D() {
                 <mesh>
                   <sphereGeometry args={[0.0045, 10, 10]} />
                   <meshBasicMaterial color={hex} />
+                </mesh>
+              </group>
+            );
+          })}
+
+          {/* Optical Modifiers (Diffusers, Indirect Reflectors, Glare Baffles) */}
+          {modifiers3d.map((mod) => {
+            if (mod.kind === "diffuser") {
+              return (
+                <group
+                  key={mod.id}
+                  position={mod.world_pose.translation}
+                  quaternion={mod.world_pose.rotation}
+                >
+                  <mesh position={[0, 0, mod.z_m]} rotation={[Math.PI / 2, 0, 0]}>
+                    <cylinderGeometry args={[mod.radius_m, mod.radius_m, 0.003, 32, 1, true]} />
+                    <meshBasicMaterial color="#e2e8f0" transparent opacity={0.28} side={THREE.DoubleSide} />
+                  </mesh>
+                  <mesh position={[0, 0, mod.z_m]}>
+                    <ringGeometry args={[mod.radius_m * 0.35, mod.radius_m, 32]} />
+                    <meshBasicMaterial color="#f8fafc" transparent opacity={0.24} side={THREE.DoubleSide} />
+                  </mesh>
+                </group>
+              );
+            }
+            if (mod.kind === "reflector") {
+              return (
+                <group
+                  key={mod.id}
+                  position={mod.world_pose.translation}
+                  quaternion={mod.world_pose.rotation}
+                >
+                  <mesh
+                    position={[
+                      0,
+                      0,
+                      mod.shape === "side_tunnel"
+                        ? mod.z_m + mod.height_m * 0.5
+                        : mod.z_m - mod.height_m * 0.35,
+                    ]}
+                    rotation={[Math.PI / 2, 0, 0]}
+                  >
+                    <cylinderGeometry
+                      args={[
+                        mod.radius_m,
+                        mod.shape === "dome_canopy" ? mod.radius_m * 0.35 : mod.radius_m,
+                        mod.height_m,
+                        32,
+                        1,
+                        true,
+                      ]}
+                    />
+                    <meshBasicMaterial
+                      color="#cbd5e1"
+                      transparent
+                      opacity={0.32}
+                      side={THREE.DoubleSide}
+                    />
+                  </mesh>
+                </group>
+              );
+            }
+            const hBaf = Math.max(0.004, mod.z_max_m - mod.z_min_m);
+            return (
+              <group
+                key={mod.id}
+                position={mod.world_pose.translation}
+                quaternion={mod.world_pose.rotation}
+              >
+                <mesh
+                  position={[0, 0, mod.z_min_m + hBaf * 0.5]}
+                  rotation={[Math.PI / 2, 0, 0]}
+                >
+                  <cylinderGeometry
+                    args={[mod.inner_radius_m, mod.inner_radius_m, hBaf, 32, 1, true]}
+                  />
+                  <meshBasicMaterial color="#334155" transparent opacity={0.62} side={THREE.DoubleSide} />
                 </mesh>
               </group>
             );

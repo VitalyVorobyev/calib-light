@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::geometry::Pose3;
 use crate::material::{BrdfComponents, TargetMaterial};
 use crate::scene::SceneConfig;
-use crate::source::{PolarizationState, ResolvedSource, resolve_world_sources};
+use crate::source::{PolarizationState, ResolvedBaffle, ResolvedSource, resolve_world_lighting};
 
 /// Direct irradiance map sampled over the front reflective face of the planar target (`z_target = 0`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +79,80 @@ impl IrradianceSummary {
     }
 }
 
+/// Analytic segment occlusion test against an opaque cylindrical/annular glare baffle.
+#[inline]
+pub fn ray_hits_baffle(
+    p0_world: Point3<f64>,
+    p1_world: Point3<f64>,
+    baffle: &ResolvedBaffle,
+) -> bool {
+    let a = baffle.world_to_local.transform_point(&p0_world);
+    let b = baffle.world_to_local.transform_point(&p1_world);
+    let d = b - a;
+    let z0 = baffle.z_min_m;
+    let z1 = baffle.z_max_m;
+    let r_in = baffle.inner_radius_m;
+    let r_out = baffle.outer_radius_m;
+
+    let hit_cyl = |r: f64| -> bool {
+        let qa = d.x * d.x + d.y * d.y;
+        if qa <= 1e-18 {
+            return false;
+        }
+        let qb = 2.0 * (a.x * d.x + a.y * d.y);
+        let qc = a.x * a.x + a.y * a.y - r * r;
+        let disc = qb * qb - 4.0 * qa * qc;
+        if disc < 0.0 {
+            return false;
+        }
+        let sq = disc.sqrt();
+        let inv2a = 0.5 / qa;
+        for t in [(-qb - sq) * inv2a, (-qb + sq) * inv2a] {
+            if t > 1e-4 && t < 1.0 - 1e-4 {
+                let z = a.z + t * d.z;
+                if z >= z0 && z <= z1 {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+
+    if hit_cyl(r_in) || hit_cyl(r_out) {
+        return true;
+    }
+
+    if d.z.abs() > 1e-12 {
+        let r_in2 = r_in * r_in;
+        let r_out2 = r_out * r_out;
+        for z_cap in [z0, z1] {
+            let t = (z_cap - a.z) / d.z;
+            if t > 1e-4 && t < 1.0 - 1e-4 {
+                let x = a.x + t * d.x;
+                let y = a.y + t * d.y;
+                let r2 = x * x + y * y;
+                if r2 >= r_in2 && r2 <= r_out2 {
+                    return true;
+                }
+            }
+        }
+    }
+
+    false
+}
+
+/// Check whether the ray from `p0_world` to `p1_world` is occluded by any baffle.
+#[inline]
+pub fn is_occluded_by_baffles(
+    p0_world: Point3<f64>,
+    p1_world: Point3<f64>,
+    baffles: &[ResolvedBaffle],
+) -> bool {
+    baffles
+        .iter()
+        .any(|b| ray_hits_baffle(p0_world, p1_world, b))
+}
+
 /// Evaluate direct irradiance (`W/m^2`) from one resolved LED source onto surface point `p_world` with unit normal `n_world`.
 #[inline]
 pub fn source_irradiance_at(
@@ -86,7 +160,19 @@ pub fn source_irradiance_at(
     p_world: Point3<f64>,
     n_world: Vector3<f64>,
 ) -> f64 {
-    let to_surf = p_world - Point3::from(src.position_world_m);
+    source_irradiance_at_with_baffles(src, p_world, n_world, &[])
+}
+
+/// Evaluate direct irradiance (`W/m^2`) from one resolved source onto `p_world`, respecting opaque baffles.
+#[inline]
+pub fn source_irradiance_at_with_baffles(
+    src: &ResolvedSource,
+    p_world: Point3<f64>,
+    n_world: Vector3<f64>,
+    baffles: &[ResolvedBaffle],
+) -> f64 {
+    let p_src = Point3::from(src.position_world_m);
+    let to_surf = p_world - p_src;
     let r2 = to_surf.norm_squared();
     if r2 <= 1e-12 {
         return 0.0;
@@ -101,6 +187,9 @@ pub fn source_irradiance_at(
     let wi = -dir_out;
     let cos_inc = n_world.dot(&wi);
     if cos_inc <= 0.0 {
+        return 0.0;
+    }
+    if !baffles.is_empty() && is_occluded_by_baffles(p_src, p_world, baffles) {
         return 0.0;
     }
     let i_norm = src.beam.normalized_intensity(cos_emit);
@@ -121,7 +210,7 @@ pub fn compute_target_irradiance(
     // Front reflective normal of the target plane is (0, 0, -1) in Target frame.
     let n_world = (target_iso.rotation * Vector3::new(0.0, 0.0, -1.0)).normalize();
 
-    let sources = resolve_world_sources(
+    let resolved = resolve_world_lighting(
         &scene.lighting,
         &scene.rig.rig_se3_world,
         &scene.rig.cameras,
@@ -131,7 +220,7 @@ pub fn compute_target_irradiance(
     let total_cells = nx * ny;
     let mut values_w_m2 = vec![0.0_f64; total_cells];
     let mut per_group_w_m2: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-    for src in &sources {
+    for src in &resolved.sources {
         per_group_w_m2
             .entry(src.group_id.clone())
             .or_insert_with(|| vec![0.0_f64; total_cells]);
@@ -146,8 +235,8 @@ pub fn compute_target_irradiance(
             let p_world = target_iso.transform_point(&Point3::new(x_t, y_t, 0.0));
             let idx = iy * nx + ix;
             let mut sum = 0.0;
-            for src in &sources {
-                let e = source_irradiance_at(src, p_world, n_world);
+            for src in &resolved.sources {
+                let e = source_irradiance_at_with_baffles(src, p_world, n_world, &resolved.baffles);
                 sum += e;
                 if let Some(group_buf) = per_group_w_m2.get_mut(&src.group_id) {
                     group_buf[idx] += e;
@@ -175,7 +264,7 @@ pub fn compute_target_irradiance(
 /// Spectral radiance contributions at one surface hit point toward a camera.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SurfaceRadianceSample {
-    /// Total active diffuse radiance weighted by `(throughput_factor)` or split per source.
+    /// Total active diffuse radiance converted to photo-electrons.
     pub active_diffuse_e: f64,
     /// Total active specular radiance converted to photo-electrons.
     pub active_specular_e: f64,
@@ -199,10 +288,45 @@ pub fn evaluate_surface_electrons(
     camera_pol: PolarizationState,
     electrons_fn: impl Fn(f64, f64, f64) -> f64,
 ) -> SurfaceRadianceSample {
+    evaluate_surface_electrons_with_baffles(
+        p_world,
+        n_world,
+        wo_world,
+        cos_theta_cam,
+        z_cam_m,
+        white_fraction,
+        sources,
+        &[],
+        ambient_w_m2,
+        ambient_wavelength_nm,
+        material,
+        camera_pol,
+        electrons_fn,
+    )
+}
+
+/// Evaluate active diffuse/specular and ambient photo-electron signal at one target surface ray hit,
+/// applying opaque baffle occlusion.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_surface_electrons_with_baffles(
+    p_world: Point3<f64>,
+    n_world: Vector3<f64>,
+    wo_world: Vector3<f64>,
+    cos_theta_cam: f64,
+    z_cam_m: f64,
+    white_fraction: f64,
+    sources: &[ResolvedSource],
+    baffles: &[ResolvedBaffle],
+    ambient_w_m2: f64,
+    ambient_wavelength_nm: f64,
+    material: &TargetMaterial,
+    camera_pol: PolarizationState,
+    electrons_fn: impl Fn(f64, f64, f64) -> f64,
+) -> SurfaceRadianceSample {
     let mut out = SurfaceRadianceSample::default();
 
     for src in sources {
-        let e_inc = source_irradiance_at(src, p_world, n_world);
+        let e_inc = source_irradiance_at_with_baffles(src, p_world, n_world, baffles);
         if e_inc <= 0.0 {
             continue;
         }

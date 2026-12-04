@@ -64,12 +64,14 @@ Because $M \ll 1$ for close-range calibration (e.g., $M \approx 0.068$ at $134\t
 
 ---
 
-## Diffraction & Spatially Varying PSF Blur Stack
+## Diffraction, Oblique Tilt Blur & Spatially Varying PSF Stack
 
-At every target pixel, CalibLight combines baseline lens/sampling blur $\sigma_0$, Airy disk diffraction $\sigma_{\text{diff}} \approx 0.42\,\lambda_{\mu\text{m}}\,N / p_{\mu\text{m}}$, and uniform CoC second-moment $\sigma_{\text{CoC}} = c_{\text{px}} / 4$ in quadrature:
+At every target pixel, CalibLight combines baseline lens/sampling blur $\sigma_0$, Airy disk diffraction $\sigma_{\text{diff}} \approx 0.42\,\lambda_{\mu\text{m}}\,N / p_{\mu\text{m}}$, uniform CoC second-moment $\sigma_{\text{CoC}} = c_{\text{px}} / 4$, and optional oblique-incidence distortion/aberration blur $\sigma_{\text{oblique}}$ (configured via `DofModelConfig`, choosing between `Gaussian` vs. `PillboxDisk` CoC kernel and scaling off-axis/tilted-plane defocus degradation) in quadrature:
 
 $$
-\sigma_{\text{eff}}(u, v) = \sqrt{\sigma_0^2 + \sigma_{\text{diff}}^2 + \left(\tfrac{1}{4}\,c_{\text{px}}(u, v)\right)^2}.
+\sigma_{\text{eff}}(u, v) = \sqrt{\sigma_0^2 + \sigma_{\text{diff}}^2 + \left(\kappa_{\text{CoC}}\,c_{\text{px}}(u, v)\right)^2 + \sigma_{\text{oblique}}^2(u, v)}.
 $$
 
-To apply spatially varying defocus quickly without artifact seams, `convolve_spatially_varying_gaussian` builds a multi-scale Gaussian stack using the semigroup property ($\sigma_{\Delta,k} = \sqrt{\sigma_k^2 - \sigma_{k-1}^2}$) and linearly interpolates each pixel between its bracketing blur levels.
+In addition to per-pose metrics (`coc_p95_px`, `dof_pass`), CalibLight evaluates focus depth across a swept 1D target depth/tilt profile (**DoF Wedge**) and across multi-device calibration fleets.
+
+To apply spatially varying defocus quickly without artifact seams, the PSF stack builds multi-scale blur levels using the semigroup property ($\sigma_{\Delta,k} = \sqrt{\sigma_k^2 - \sigma_{k-1}^2}$) and linearly interpolates each pixel between its bracketing blur levels.

@@ -1,5 +1,6 @@
 {
   "name": "calib-light-web",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT OR Apache-2.0",
   "type": "module",

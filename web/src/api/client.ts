@@ -2,20 +2,28 @@ import type {
   AutoExposeResult,
   BrdfEvalReport,
   BrdfEvalRequest,
+  CameraRig,
   CompareResponse,
   GroupOptimizationResult,
   ImportedCalibration,
   IrradianceResponse,
   LayoutGeneratorParams,
   LightSource,
+  LightingLayout,
   MaterialPreset,
+  OptimizeVerifyDetectorResponse,
   Pose3,
   PoseSweepResult,
   PresetSummary,
   RenderOptions,
   RenderResponse,
+  RigGeneratorParams,
   SceneConfig,
+  SuiteEvalRequest,
+  SuiteIntegralMetrics,
   SweepResponse,
+  SystemOptimizationRequest,
+  SystemOptimizationResult,
 } from "../types/api";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -59,6 +67,34 @@ export const api = {
     requestJson<{ sources: LightSource[] }>("/api/layout/generate", {
       method: "POST",
       body: JSON.stringify(params),
+    }),
+  generateRig: (params: RigGeneratorParams) =>
+    requestJson<CameraRig>("/api/rig/generate", {
+      method: "POST",
+      body: JSON.stringify(params),
+    }),
+  evaluateSuite: (req: SuiteEvalRequest) =>
+    requestJson<SuiteIntegralMetrics>("/api/suite/evaluate", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+  optimizeSystem: (req: SystemOptimizationRequest) =>
+    requestJson<SystemOptimizationResult>("/api/optimize/system", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+  verifyOptimizedDetector: (
+    scene: SceneConfig,
+    optimizedLighting: LightingLayout,
+    cameraId?: string,
+  ) =>
+    requestJson<OptimizeVerifyDetectorResponse>("/api/optimize/verify-detector", {
+      method: "POST",
+      body: JSON.stringify({
+        scene,
+        optimized_lighting: optimizedLighting,
+        camera_id: cameraId,
+      }),
     }),
   evalIrradiance: (scene: SceneConfig, pose?: Pose3, gridNx = 48, gridNy = 48) =>
     requestJson<IrradianceResponse>("/api/irradiance", {

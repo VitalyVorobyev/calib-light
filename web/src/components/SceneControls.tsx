@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Badge,
   Button,
@@ -12,23 +12,31 @@ import {
   Slider,
   Switch,
   Tabs,
+  Tooltip,
   toast,
 } from "@vitavision/ui";
-import { ArrowRight, Sparkles, Wand2 } from "lucide-react";
+import { ArrowRight, Crosshair, RotateCcw, SlidersHorizontal, Sparkles, Wand2 } from "lucide-react";
 import { api } from "../api/client";
 import { useCalibLightStore, type UiMode } from "../store/useCalibLightStore";
 import type {
+  AimMode,
   CameraSpec,
+  DofModelConfig,
+  LayoutGeneratorParams,
   LayoutKind,
   MountFrame,
+  OpticalModifier,
   PolarizationState,
   Provenance,
+  PsfKernelKind,
+  ReflectorShape,
   RingGridLattice,
   SceneConfig,
   TargetPattern,
 } from "../types/api";
 import { wavelengthToHex, XYZ_EULER_ROTATION_VIEW } from "../utils/math";
 import { ChoiceGroup, type ChoiceOption } from "./ChoiceGroup";
+import { PresetManagerDialog } from "./PresetManagerDialog";
 
 type StudioSubTab = "scene" | "target" | "light" | "camera";
 type PatternChoiceKind = "ring_coded" | "ring_plain" | "puzzleboard";
@@ -145,6 +153,14 @@ const WAVELENGTH_OPTIONS: ChoiceOption<string>[] = [
   { value: "850", label: "850", colorDot: wavelengthToHex(850), tooltip: "850 nm Near-IR" },
 ];
 
+const SECONDARY_WAVELENGTH_OPTIONS: ChoiceOption<string>[] = [
+  { value: "none", label: "Off", tooltip: "Single-wavelength LED array" },
+  { value: "405", label: "405", colorDot: wavelengthToHex(405), tooltip: "Add alternating 405 nm bank" },
+  { value: "525", label: "525", colorDot: wavelengthToHex(525), tooltip: "Add alternating 525 nm bank" },
+  { value: "630", label: "630", colorDot: wavelengthToHex(630), tooltip: "Add alternating 630 nm bank" },
+  { value: "850", label: "850", colorDot: wavelengthToHex(850), tooltip: "Add alternating 850 nm bank" },
+];
+
 const POL_OPTIONS: ChoiceOption<PolarizationState>[] = [
   { value: "unpolarized", label: "Off" },
   { value: "linear_vertical", label: "Linear V" },
@@ -210,9 +226,65 @@ function evalFilterTransmission(cam: CameraSpec, wl: number): number {
   return 1.0;
 }
 
+type ModifierChoice = "none" | "diffuser" | "reflector" | "baffle";
+
+const DEFAULT_DOF_MODEL: DofModelConfig = {
+  psf_kernel: "pillbox_disk",
+  coc_blur_scale: 1.0,
+  field_aberration_px: 0.25,
+  oblique_tilt_blur_gain: 1.0,
+  coc_criterion_px: 1.5,
+};
+
+function defaultModifier(choice: Exclude<ModifierChoice, "none">, aimZ: number): OpticalModifier {
+  if (choice === "diffuser") {
+    return {
+      kind: "diffuser",
+      id: "diffuser_0",
+      enabled: true,
+      mount: { frame: "rig" },
+      shape: "ring_plate",
+      transmission: 0.78,
+      haze_fraction: 0.85,
+      scatter_fwhm_deg: 90,
+      effective_radius_mm: 18,
+      standoff_m: 0.012,
+      radius_m: 0.13,
+      z_m: 0.035,
+    };
+  }
+  if (choice === "reflector") {
+    return {
+      kind: "reflector",
+      id: "reflector_0",
+      enabled: true,
+      mount: { frame: "rig" },
+      shape: "dome_canopy",
+      radius_m: 0.165,
+      z_m: 0.045,
+      height_m: 0.085,
+      reflectance: 0.88,
+      fwhm_deg: 115,
+      block_direct_light: true,
+      patch_count: 32,
+    };
+  }
+  return {
+    kind: "baffle",
+    id: "baffle_0",
+    enabled: true,
+    mount: { frame: "rig" },
+    z_min_m: 0.005,
+    z_max_m: Math.min(0.08, Math.max(0.03, aimZ * 0.28)),
+    inner_radius_m: 0.068,
+    outer_radius_m: 0.085,
+  };
+}
+
 export function SceneControls() {
   const scene = useCalibLightStore((s) => s.scene);
   const presets = useCalibLightStore((s) => s.presets);
+  const customPresets = useCalibLightStore((s) => s.customPresets);
   const materialPresets = useCalibLightStore((s) => s.materialPresets);
   const activePresetId = useCalibLightStore((s) => s.activePresetId);
   const loadPreset = useCalibLightStore((s) => s.loadPreset);
@@ -228,6 +300,7 @@ export function SceneControls() {
   const showFocusPlane = useCalibLightStore((s) => s.showFocusPlane);
   const setShowFocusPlane = useCalibLightStore((s) => s.setShowFocusPlane);
   const irradianceData = useCalibLightStore((s) => s.irradianceData);
+  const renderData = useCalibLightStore((s) => s.renderData);
   const setWorkspaceTab = useCalibLightStore((s) => s.setWorkspaceTab);
   const setSurfaceMaterial = useCalibLightStore((s) => s.setSurfaceMaterial);
   const optimizeGroups = useCalibLightStore((s) => s.optimizeGroups);
@@ -238,15 +311,26 @@ export function SceneControls() {
   const setRenderOptions = useCalibLightStore((s) => s.setRenderOptions);
 
   const [subTab, setSubTab] = useState<StudioSubTab>("scene");
+  const [presetDialogOpen, setPresetDialogOpen] = useState(false);
   const [genKind, setGenKind] = useState<LayoutKind>("four_quadrant");
   const [genCount, setGenCount] = useState(8);
   const [genRadiusMm, setGenRadiusMm] = useState(110);
   const [genZMm, setGenZMm] = useState(20);
   const [genFwhm, setGenFwhm] = useState(55);
+  const orientReqRef = useRef(0);
 
   // Sync generator defaults whenever a preset is loaded so 405 nm / count / geometry never go stale.
   useEffect(() => {
     if (!scene) return;
+    const lp = scene.lighting.layout_params;
+    if (lp) {
+      setGenKind(lp.kind);
+      setGenCount(lp.count);
+      setGenRadiusMm(Math.round(lp.radius_or_spacing_m * 1000));
+      setGenZMm(Math.round(lp.z_m * 1000));
+      setGenFwhm(Math.round(lp.fwhm_deg));
+      return;
+    }
     setGenKind(inferLayoutKind(scene));
     setGenCount(Math.max(1, scene.lighting.sources.length));
     const s0 = scene.lighting.sources[0];
@@ -288,35 +372,59 @@ export function SceneControls() {
     scene.lighting.sources.every((s) => s.polarization === scene.lighting.sources[0]?.polarization)
       ? (scene.lighting.sources[0]?.polarization ?? "unpolarized")
       : "";
-  const currentLayoutKind = inferLayoutKind(scene);
+  const currentLayoutKind = scene.lighting.layout_params?.kind ?? inferLayoutKind(scene);
+  const currentLp: LayoutGeneratorParams = scene.lighting.layout_params ?? {
+    kind: currentLayoutKind,
+    count: Math.max(1, scene.lighting.sources.length),
+    radius_or_spacing_m: genRadiusMm / 1000,
+    bar_length_m: 0.16,
+    z_m: genZMm / 1000,
+    aim_point_m: scene.active_pose.translation,
+    total_optical_power_w: Math.max(0.2, totalEffectivePowerW || 3.2),
+    wavelength_nm: dominantWavelength,
+    fwhm_deg: genFwhm,
+    mount: currentLayoutKind === "target_mounted_ring" ? { frame: "target" } : { frame: "rig" },
+    polarization: (dominantPol || "unpolarized") as PolarizationState,
+    aim_mode: "target_point",
+    tilt_rx_deg: 0,
+    tilt_ry_deg: 0,
+    rotate_rz_deg: 0,
+    emitter_radius_mm: scene.lighting.sources[0]?.emitter_radius_mm ?? 1.5,
+  };
 
-  const applyGeneratedLayout = async (kindOverride?: LayoutKind) => {
-    const kind = kindOverride ?? genKind;
-    setGenKind(kind);
+  const applyLayoutPatch = async (
+    patch: Partial<LayoutGeneratorParams>,
+    refreshRender = true,
+    showToast = false,
+  ) => {
+    const reqId = ++orientReqRef.current;
+    const nextKind = patch.kind ?? currentLp.kind;
+    const mount: MountFrame =
+      patch.mount ?? (nextKind === "target_mounted_ring" ? { frame: "target" } : { frame: "rig" });
+    const params: LayoutGeneratorParams = {
+      ...currentLp,
+      ...patch,
+      kind: nextKind,
+      mount,
+    };
     try {
-      const mount: MountFrame =
-        kind === "target_mounted_ring" ? { frame: "target" } : { frame: "rig" };
-      const { sources } = await api.generateLayout({
-        kind,
-        count: genCount,
-        radius_or_spacing_m: genRadiusMm / 1000,
-        bar_length_m: 0.16,
-        z_m: genZMm / 1000,
-        aim_point_m: scene.active_pose.translation,
-        total_optical_power_w: Math.max(0.2, totalEffectivePowerW || 3.2),
-        wavelength_nm: dominantWavelength,
-        fwhm_deg: genFwhm,
-        mount,
-        polarization: (dominantPol || "unpolarized") as PolarizationState,
-      });
+      const { sources } = await api.generateLayout(params);
+      if (reqId !== orientReqRef.current) return;
       updateScene(
         (prev) => ({
           ...prev,
-          lighting: { ...prev.lighting, sources, group_scales: {} },
+          lighting: {
+            ...prev.lighting,
+            sources,
+            group_scales: {},
+            layout_params: params,
+          },
         }),
-        true,
+        refreshRender,
       );
-      toast({ title: `Applied ${kind.replace(/_/g, " ")} (${sources.length} LEDs)`, tone: "success" });
+      if (showToast) {
+        toast({ title: `Applied ${nextKind.replace(/_/g, " ")} (${sources.length} LEDs)`, tone: "success" });
+      }
     } catch (err) {
       toast({
         title: "Layout generation failed",
@@ -324,6 +432,27 @@ export function SceneControls() {
         tone: "error",
       });
     }
+  };
+
+  const applyGeneratedLayout = async (kindOverride?: LayoutKind) => {
+    const kind = kindOverride ?? genKind;
+    setGenKind(kind);
+    await applyLayoutPatch(
+      {
+        kind,
+        count: genCount,
+        radius_or_spacing_m: genRadiusMm / 1000,
+        z_m: genZMm / 1000,
+        aim_point_m: scene.active_pose.translation,
+        total_optical_power_w: Math.max(0.2, totalEffectivePowerW || 3.2),
+        wavelength_nm: dominantWavelength,
+        fwhm_deg: genFwhm,
+        polarization: (dominantPol || "unpolarized") as PolarizationState,
+        emitter_radius_mm: scene.lighting.sources[0]?.emitter_radius_mm ?? 1.5,
+      },
+      true,
+      true,
+    );
   };
 
   const setTotalPower = (nextTotalW: number) => {
@@ -431,6 +560,12 @@ export function SceneControls() {
       Math.floor(scene.target.material.black_diffuse.value.points.length / 2)
     ]?.[1] ?? 0.05;
 
+  const activePresetSummary = presets.find((p) => p.id === activePresetId);
+  const activeCustomSummary = customPresets.find((c) => c.id === activePresetId);
+  const activeModifiers = scene.lighting.modifiers ?? [];
+  const activeModifier = activeModifiers.find((m) => m.enabled) ?? null;
+  const activeModifierChoice: ModifierChoice = activeModifier ? activeModifier.kind : "none";
+
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Compact Fixed Preset & Mode Header */}
@@ -459,19 +594,47 @@ export function SceneControls() {
             />
           </div>
         </div>
+
+        <div className="flex items-center justify-between gap-2 rounded-control border border-line bg-ground/70 px-2 py-1.5">
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-xs font-semibold text-fg">
+              {activeCustomSummary?.name ?? activePresetSummary?.name ?? scene.name}
+            </div>
+            <div className="truncate font-mono text-[10px] text-fg-muted">
+              {activePresetSummary
+                ? `${activePresetSummary.sensor_summary} · ${activePresetSummary.lens_summary}`
+                : `${scene.rig.cameras.length} cam · ${scene.rig.name}`}
+            </div>
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => setPresetDialogOpen(true)}>
+            <SlidersHorizontal className="size-3" />
+            Edit…
+          </Button>
+        </div>
+
         <ChoiceGroup
           columns={2}
           ariaLabel="Hardware preset"
           value={activePresetId}
           onValueChange={(id) => void loadPreset(id)}
-          options={presets.map((p) => ({
-            value: p.id,
-            label: shortPresetLabel(p.id, p.name),
-            note: `${p.camera_count}c`,
-            tooltip: `${p.name}: ${p.description}`,
-          }))}
+          options={[
+            ...presets.map((p) => ({
+              value: p.id,
+              label: shortPresetLabel(p.id, p.name),
+              note: `${p.camera_count}c`,
+              tooltip: `${p.name} — ${p.sensor_summary} | ${p.lens_summary} | Z ${p.working_distance_mm[0].toFixed(0)}–${p.working_distance_mm[1].toFixed(0)} mm. ${p.description}`,
+            })),
+            ...customPresets.map((c) => ({
+              value: c.id,
+              label: c.name.slice(0, 14),
+              note: `${c.scene.rig.cameras.length}c★`,
+              tooltip: `${c.name}: ${c.description || "Custom user preset"}`,
+            })),
+          ]}
         />
       </div>
+
+      <PresetManagerDialog open={presetDialogOpen} onOpenChange={setPresetDialogOpen} />
 
       {/* Sub-tabs keeping all controls on screen without outer scrollbar */}
       <div className="shrink-0 border-b border-line px-2.5 py-1.5">
@@ -1220,10 +1383,60 @@ export function SceneControls() {
                 columns={5}
                 ariaLabel="LED wavelength"
                 value={wavelengthChoice}
-                onValueChange={(v) => setAllWavelength(Number(v))}
+                onValueChange={(v) => {
+                  const wl = Number(v);
+                  if (currentLp.secondary_wavelength_nm) {
+                    void applyLayoutPatch({ wavelength_nm: wl });
+                  } else {
+                    setAllWavelength(wl);
+                  }
+                }}
                 options={WAVELENGTH_OPTIONS}
               />
             </Field>
+
+            <Field
+              label="Dual-Bank λ₂ (nm)"
+              annotation={
+                currentLp.secondary_wavelength_nm ? (
+                  <Badge tone="info">Multi-λ</Badge>
+                ) : undefined
+              }
+            >
+              <ChoiceGroup
+                columns={5}
+                ariaLabel="Secondary LED bank wavelength"
+                value={
+                  currentLp.secondary_wavelength_nm
+                    ? String(Math.round(currentLp.secondary_wavelength_nm))
+                    : "none"
+                }
+                onValueChange={(v) =>
+                  void applyLayoutPatch({
+                    secondary_wavelength_nm: v === "none" ? null : Number(v),
+                    secondary_power_fraction: currentLp.secondary_power_fraction ?? 0.5,
+                  })
+                }
+                options={SECONDARY_WAVELENGTH_OPTIONS}
+              />
+            </Field>
+
+            {currentLp.secondary_wavelength_nm && (
+              <Field label="Bank λ₂ Power Split">
+                <Slider
+                  value={(currentLp.secondary_power_fraction ?? 0.5) * 100}
+                  min={15}
+                  max={85}
+                  step={5}
+                  readout={`${((currentLp.secondary_power_fraction ?? 0.5) * 100).toFixed(0)}%`}
+                  onValueChange={(v) =>
+                    void applyLayoutPatch({ secondary_power_fraction: v / 100 }, false)
+                  }
+                  onValueCommit={() => updateScene((prev) => prev, true)}
+                  aria-label="Secondary bank power split"
+                />
+              </Field>
+            )}
 
             <Field label="LED Polarization">
               <ChoiceGroup
@@ -1234,6 +1447,351 @@ export function SceneControls() {
                 options={POL_OPTIONS}
               />
             </Field>
+
+            <Section
+              title="Symmetrical LED Orientation"
+              actions={
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title="Aim baseline directly at active target center"
+                    onClick={() =>
+                      void applyLayoutPatch({
+                        aim_mode: "target_point",
+                        aim_point_m: scene.active_pose.translation,
+                        tilt_rx_deg: 0,
+                        tilt_ry_deg: 0,
+                      })
+                    }
+                  >
+                    <Crosshair className="size-3" />
+                    Target
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title="Reset Rx, Ry, Rz to 0°"
+                    onClick={() =>
+                      void applyLayoutPatch({
+                        tilt_rx_deg: 0,
+                        tilt_ry_deg: 0,
+                        rotate_rz_deg: 0,
+                      })
+                    }
+                  >
+                    <RotateCcw className="size-3" />
+                    0°
+                  </Button>
+                </div>
+              }
+            >
+              <div className="flex flex-col gap-1.5">
+                <Field label="Aim Baseline">
+                  <ChoiceGroup
+                    columns={2}
+                    ariaLabel="LED baseline aim mode"
+                    value={(currentLp.aim_mode ?? "target_point") as AimMode}
+                    onValueChange={(m) => void applyLayoutPatch({ aim_mode: m })}
+                    options={[
+                      { value: "target_point", label: "Target Center" },
+                      { value: "axial", label: "Bench +Z" },
+                    ]}
+                  />
+                </Field>
+                <Field label="Radial Tilt Ry (°)" annotation="−in / +out">
+                  <Slider
+                    value={currentLp.tilt_ry_deg ?? 0}
+                    min={-75}
+                    max={85}
+                    step={1}
+                    readout={`${(currentLp.tilt_ry_deg ?? 0).toFixed(0)}°`}
+                    onValueChange={(v) => void applyLayoutPatch({ tilt_ry_deg: v }, false)}
+                    onValueCommit={() => updateScene((prev) => prev, true)}
+                    aria-label="Symmetrical radial tilt Ry"
+                  />
+                </Field>
+                <Field label="Tangential Tilt Rx (°)" annotation="swirl">
+                  <Slider
+                    value={currentLp.tilt_rx_deg ?? 0}
+                    min={-60}
+                    max={60}
+                    step={1}
+                    readout={`${(currentLp.tilt_rx_deg ?? 0).toFixed(0)}°`}
+                    onValueChange={(v) => void applyLayoutPatch({ tilt_rx_deg: v }, false)}
+                    onValueCommit={() => updateScene((prev) => prev, true)}
+                    aria-label="Symmetrical tangential tilt Rx"
+                  />
+                </Field>
+                <Field label="Array Azimuth Rz (°)" annotation="clocking">
+                  <Slider
+                    value={currentLp.rotate_rz_deg ?? 0}
+                    min={-180}
+                    max={180}
+                    step={2}
+                    readout={`${(currentLp.rotate_rz_deg ?? 0).toFixed(0)}°`}
+                    onValueChange={(v) => void applyLayoutPatch({ rotate_rz_deg: v }, false)}
+                    onValueCommit={() => updateScene((prev) => prev, true)}
+                    aria-label="Array azimuth Rz"
+                  />
+                </Field>
+              </div>
+            </Section>
+
+            <Section title="Optical Modifiers (Anti-Glare)">
+              <div className="flex flex-col gap-2">
+                <ChoiceGroup
+                  columns={4}
+                  ariaLabel="Optical modifier"
+                  value={activeModifierChoice}
+                  onValueChange={(choice) => {
+                    const nextMods =
+                      choice === "none"
+                        ? []
+                        : [defaultModifier(choice, scene.active_pose.translation[2])];
+                    updateScene(
+                      (prev) => ({
+                        ...prev,
+                        lighting: { ...prev.lighting, modifiers: nextMods },
+                      }),
+                      true,
+                    );
+                  }}
+                  options={[
+                    { value: "none", label: "None", tooltip: "Direct bare LED emission" },
+                    {
+                      value: "diffuser",
+                      label: "Diffuser",
+                      tooltip: "Translucent opal diffuser plate broadening angle & glowing aperture",
+                    },
+                    {
+                      value: "reflector",
+                      label: "Dome",
+                      tooltip: "Indirect bounce canopy/tunnel suppressing direct LED specular reflections",
+                    },
+                    {
+                      value: "baffle",
+                      label: "Baffle",
+                      tooltip: "Opaque cylindrical shroud blocking grazing / direct mirror-angle rays",
+                    },
+                  ]}
+                />
+
+                {activeModifier?.kind === "diffuser" && (
+                  <div className="flex flex-col gap-1.5 rounded-control border border-line bg-ground/60 p-2">
+                    <Field label="Transmission">
+                      <Slider
+                        value={activeModifier.transmission}
+                        min={0.35}
+                        max={0.98}
+                        step={0.02}
+                        readout={`${(activeModifier.transmission * 100).toFixed(0)}%`}
+                        onValueChange={(v) =>
+                          updateScene((prev) => ({
+                            ...prev,
+                            lighting: {
+                              ...prev.lighting,
+                              modifiers: [{ ...activeModifier, transmission: v }],
+                            },
+                          }))
+                        }
+                        onValueCommit={() => updateScene((prev) => prev, true)}
+                        aria-label="Diffuser transmission"
+                      />
+                    </Field>
+                    <Field label="Scatter Haze">
+                      <Slider
+                        value={activeModifier.haze_fraction}
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        readout={`${(activeModifier.haze_fraction * 100).toFixed(0)}%`}
+                        onValueChange={(v) =>
+                          updateScene((prev) => ({
+                            ...prev,
+                            lighting: {
+                              ...prev.lighting,
+                              modifiers: [{ ...activeModifier, haze_fraction: v }],
+                            },
+                          }))
+                        }
+                        onValueCommit={() => updateScene((prev) => prev, true)}
+                        aria-label="Diffuser haze"
+                      />
+                    </Field>
+                    <Field label="Diffused Exit Radius (mm)">
+                      <Slider
+                        value={activeModifier.effective_radius_mm}
+                        min={2}
+                        max={50}
+                        step={1}
+                        readout={`${activeModifier.effective_radius_mm.toFixed(0)} mm`}
+                        onValueChange={(v) =>
+                          updateScene((prev) => ({
+                            ...prev,
+                            lighting: {
+                              ...prev.lighting,
+                              modifiers: [{ ...activeModifier, effective_radius_mm: v }],
+                            },
+                          }))
+                        }
+                        onValueCommit={() => updateScene((prev) => prev, true)}
+                        aria-label="Diffused exit radius"
+                      />
+                    </Field>
+                  </div>
+                )}
+
+                {activeModifier?.kind === "reflector" && (
+                  <div className="flex flex-col gap-1.5 rounded-control border border-line bg-ground/60 p-2">
+                    <ChoiceGroup
+                      columns={3}
+                      ariaLabel="Reflector shape"
+                      value={activeModifier.shape}
+                      onValueChange={(shape: ReflectorShape) =>
+                        updateScene(
+                          (prev) => ({
+                            ...prev,
+                            lighting: {
+                              ...prev.lighting,
+                              modifiers: [{ ...activeModifier, shape }],
+                            },
+                          }),
+                          true,
+                        )
+                      }
+                      options={[
+                        { value: "dome_canopy", label: "Dome Bowl" },
+                        { value: "flat_canopy", label: "Flat Collar" },
+                        { value: "side_tunnel", label: "Side Tunnel" },
+                      ]}
+                    />
+                    <Field label="Reflectance">
+                      <Slider
+                        value={activeModifier.reflectance}
+                        min={0.3}
+                        max={0.98}
+                        step={0.02}
+                        readout={`${(activeModifier.reflectance * 100).toFixed(0)}%`}
+                        onValueChange={(v) =>
+                          updateScene((prev) => ({
+                            ...prev,
+                            lighting: {
+                              ...prev.lighting,
+                              modifiers: [{ ...activeModifier, reflectance: v }],
+                            },
+                          }))
+                        }
+                        onValueCommit={() => updateScene((prev) => prev, true)}
+                        aria-label="Reflector reflectance"
+                      />
+                    </Field>
+                    <Field label="Reflector Radius (mm)">
+                      <Slider
+                        value={activeModifier.radius_m * 1000}
+                        min={80}
+                        max={320}
+                        step={5}
+                        readout={`${(activeModifier.radius_m * 1000).toFixed(0)} mm`}
+                        onValueChange={(v) =>
+                          updateScene((prev) => ({
+                            ...prev,
+                            lighting: {
+                              ...prev.lighting,
+                              modifiers: [{ ...activeModifier, radius_m: v / 1000 }],
+                            },
+                          }))
+                        }
+                        onValueCommit={() => updateScene((prev) => prev, true)}
+                        aria-label="Reflector radius"
+                      />
+                    </Field>
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <Switch
+                        checked={activeModifier.block_direct_light}
+                        onCheckedChange={(v) =>
+                          updateScene(
+                            (prev) => ({
+                              ...prev,
+                              lighting: {
+                                ...prev.lighting,
+                                modifiers: [{ ...activeModifier, block_direct_light: v }],
+                              },
+                            }),
+                            true,
+                          )
+                        }
+                        label="Block Direct"
+                      />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() =>
+                          void applyLayoutPatch({
+                            aim_mode: "axial",
+                            tilt_ry_deg: activeModifier.shape === "side_tunnel" ? 70 : 78,
+                            tilt_rx_deg: 0,
+                          })
+                        }
+                      >
+                        Aim into Dome
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {activeModifier?.kind === "baffle" && (
+                  <div className="flex flex-col gap-1.5 rounded-control border border-line bg-ground/60 p-2">
+                    <Field label="Baffle Inner Radius (mm)">
+                      <Slider
+                        value={activeModifier.inner_radius_m * 1000}
+                        min={20}
+                        max={180}
+                        step={2}
+                        readout={`${(activeModifier.inner_radius_m * 1000).toFixed(0)} mm`}
+                        onValueChange={(v) =>
+                          updateScene((prev) => ({
+                            ...prev,
+                            lighting: {
+                              ...prev.lighting,
+                              modifiers: [
+                                {
+                                  ...activeModifier,
+                                  inner_radius_m: v / 1000,
+                                  outer_radius_m: Math.max(v / 1000 + 0.015, activeModifier.outer_radius_m),
+                                },
+                              ],
+                            },
+                          }))
+                        }
+                        onValueCommit={() => updateScene((prev) => prev, true)}
+                        aria-label="Baffle inner radius"
+                      />
+                    </Field>
+                    <Field label="Baffle Height Z (mm)">
+                      <Slider
+                        value={activeModifier.z_max_m * 1000}
+                        min={15}
+                        max={160}
+                        step={5}
+                        readout={`${(activeModifier.z_max_m * 1000).toFixed(0)} mm`}
+                        onValueChange={(v) =>
+                          updateScene((prev) => ({
+                            ...prev,
+                            lighting: {
+                              ...prev.lighting,
+                              modifiers: [{ ...activeModifier, z_max_m: v / 1000 }],
+                            },
+                          }))
+                        }
+                        onValueCommit={() => updateScene((prev) => prev, true)}
+                        aria-label="Baffle height"
+                      />
+                    </Field>
+                  </div>
+                )}
+              </div>
+            </Section>
 
             {groups.length > 1 && (
               <Section
@@ -1336,7 +1894,14 @@ export function SceneControls() {
                           max={500}
                         />
                       </Field>
-                      <Field label="FWHM (deg)">
+                      <Field
+                        label="Beam Angle FWHM (°)"
+                        annotation={
+                          <Tooltip content="Full width at half maximum of the LED emission cone (narrower = more focused spot, wider = softer flood)">
+                            <span className="cursor-help underline decoration-dotted">?</span>
+                          </Tooltip>
+                        }
+                      >
                         <NumberInput
                           value={genFwhm}
                           onValueChange={(v) => v !== null && setGenFwhm(v)}
@@ -1345,11 +1910,18 @@ export function SceneControls() {
                         />
                       </Field>
                     </div>
-                    <Field label="LED Emitter Radius (mm)">
+                    <Field
+                      label="Emitter Die Radius (mm)"
+                      annotation={
+                        <Tooltip content="Physical glowing LED die or exit optic radius. Bare SMD LED ≈ 1.5 mm gives sharp mirror hotspots; diffused optic ≈ 15–25 mm softens glare">
+                          <span className="cursor-help underline decoration-dotted">?</span>
+                        </Tooltip>
+                      }
+                    >
                       <NumberInput
                         value={Number((scene.lighting.sources[0]?.emitter_radius_mm ?? 1.5).toFixed(2))}
                         min={0}
-                        max={20}
+                        max={60}
                         step={0.5}
                         onValueChange={(v) => {
                           if (v === null) return;
@@ -1358,6 +1930,14 @@ export function SceneControls() {
                               ...prev,
                               lighting: {
                                 ...prev.lighting,
+                                ...(prev.lighting.layout_params
+                                  ? {
+                                      layout_params: {
+                                        ...prev.lighting.layout_params,
+                                        emitter_radius_mm: Math.max(0, v),
+                                      },
+                                    }
+                                  : {}),
                                 sources: prev.lighting.sources.map((s) => ({
                                   ...s,
                                   emitter_radius_mm: Math.max(0, v),
@@ -1698,6 +2278,32 @@ export function SceneControls() {
                   />
                 </Field>
 
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <Switch
+                    checked={showFocusPlane}
+                    onCheckedChange={setShowFocusPlane}
+                    label="3D DoF Wedge"
+                  />
+                  <Switch
+                    checked={activeCam.enable_dof}
+                    onCheckedChange={(v) =>
+                      updateScene(
+                        (prev) => ({
+                          ...prev,
+                          rig: {
+                            ...prev.rig,
+                            cameras: prev.rig.cameras.map((c) =>
+                              c.id === activeCam.id ? { ...c, enable_dof: v } : c,
+                            ),
+                          },
+                        }),
+                        true,
+                      )
+                    }
+                    label="DoF Blur"
+                  />
+                </div>
+
                 {(() => {
                   const fovH =
                     (2 * Math.atan(activeCam.width_px / (2 * Math.max(activeCam.fx, 1))) * 180) /
@@ -1706,6 +2312,7 @@ export function SceneControls() {
                     (2 * Math.atan(activeCam.height_px / (2 * Math.max(activeCam.fy, 1))) * 180) /
                     Math.PI;
                   const cam3d = irradianceData?.cameras_3d.find((c) => c.id === activeCam.id);
+                  const rm = renderData?.camera_id === activeCam.id ? renderData.metrics : null;
                   return (
                     <div className="rounded-control border border-line bg-ground/60 px-2 py-1 font-mono text-[10px] text-fg-muted">
                       FOV {fovH.toFixed(1)}°×{fovV.toFixed(1)}°
@@ -1718,6 +2325,11 @@ export function SceneControls() {
                             : "∞"}
                           {" · "}σdiff {cam3d.diffraction_sigma_px.toFixed(2)}px
                           {cam3d.has_scheimpflug ? ` · PoSF ${cam3d.posf_tilt_deg.toFixed(1)}°` : ""}
+                        </>
+                      )}
+                      {rm?.max_coc_px !== undefined && (
+                        <>
+                          {" · "}CoC max {rm.max_coc_px.toFixed(1)}px ({((rm.in_focus_fraction ?? 1) * 100).toFixed(0)}% sharp)
                         </>
                       )}
                     </div>
@@ -2020,24 +2632,6 @@ export function SceneControls() {
                         label="PSF"
                       />
                       <Switch
-                        checked={activeCam.enable_dof}
-                        onCheckedChange={(v) =>
-                          updateScene(
-                            (prev) => ({
-                              ...prev,
-                              rig: {
-                                ...prev.rig,
-                                cameras: prev.rig.cameras.map((c) =>
-                                  c.id === activeCam.id ? { ...c, enable_dof: v } : c,
-                                ),
-                              },
-                            }),
-                            true,
-                          )
-                        }
-                        label="DoF"
-                      />
-                      <Switch
                         checked={renderOptions.add_noise}
                         onCheckedChange={(v) => setRenderOptions({ ...renderOptions, add_noise: v })}
                         label="Noise"
@@ -2049,12 +2643,85 @@ export function SceneControls() {
                         }
                         label="Cover Refr."
                       />
-                      <Switch
-                        checked={showFocusPlane}
-                        onCheckedChange={setShowFocusPlane}
-                        label="Focus Plane"
-                      />
                     </div>
+                    {(() => {
+                      const dof = activeCam.dof_model ?? DEFAULT_DOF_MODEL;
+                      const updateDof = (patch: Partial<DofModelConfig>, refresh = false) =>
+                        updateScene(
+                          (prev) => ({
+                            ...prev,
+                            rig: {
+                              ...prev.rig,
+                              cameras: prev.rig.cameras.map((c) =>
+                                c.id === activeCam.id
+                                  ? { ...c, dof_model: { ...(c.dof_model ?? DEFAULT_DOF_MODEL), ...patch } }
+                                  : c,
+                              ),
+                            },
+                          }),
+                          refresh,
+                        );
+                      return (
+                        <div className="flex flex-col gap-1.5 border-t border-line pt-2">
+                          <Field label="Defocus Kernel">
+                            <ChoiceGroup<PsfKernelKind>
+                              columns={2}
+                              ariaLabel="Defocus PSF kernel"
+                              value={dof.psf_kernel}
+                              onValueChange={(psf_kernel) => updateDof({ psf_kernel }, true)}
+                              options={[
+                                { value: "pillbox_disk", label: "Pillbox Disk" },
+                                { value: "gaussian", label: "Gaussian" },
+                              ]}
+                            />
+                          </Field>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <Field label="CoC Scale">
+                              <NumberInput
+                                value={Number(dof.coc_blur_scale.toFixed(2))}
+                                min={0.2}
+                                max={3.0}
+                                step={0.1}
+                                onValueChange={(v) => v !== null && updateDof({ coc_blur_scale: v }, true)}
+                              />
+                            </Field>
+                            <Field label="Tilt Blur Gain">
+                              <NumberInput
+                                value={Number(dof.oblique_tilt_blur_gain.toFixed(2))}
+                                min={0}
+                                max={4.0}
+                                step={0.1}
+                                onValueChange={(v) =>
+                                  v !== null && updateDof({ oblique_tilt_blur_gain: v }, true)
+                                }
+                              />
+                            </Field>
+                            <Field label="Corner Aberr. (px)">
+                              <NumberInput
+                                value={Number(dof.field_aberration_px.toFixed(2))}
+                                min={0}
+                                max={4.0}
+                                step={0.05}
+                                onValueChange={(v) =>
+                                  v !== null && updateDof({ field_aberration_px: v }, true)
+                                }
+                              />
+                            </Field>
+                            <Field label="DoF Limit (px)">
+                              <NumberInput
+                                value={Number(dof.coc_criterion_px.toFixed(2))}
+                                min={0.3}
+                                max={8.0}
+                                step={0.1}
+                                onValueChange={(v) =>
+                                  v !== null && updateDof({ coc_criterion_px: v }, true)
+                                }
+                              />
+                            </Field>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </Section>
               </>

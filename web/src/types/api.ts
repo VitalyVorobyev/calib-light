@@ -42,6 +42,82 @@ export type PoseSweepConfig =
     };
 
 export type PolarizationState = "unpolarized" | "linear_vertical" | "linear_horizontal";
+export type AimMode = "target_point" | "axial";
+export type DiffuserKind = "ring_plate" | "flat_sheet" | "hemisphere_dome";
+export type ReflectorShape = "dome_canopy" | "flat_canopy" | "side_tunnel";
+
+export type OpticalModifier =
+  | {
+      kind: "diffuser";
+      id: string;
+      enabled: boolean;
+      mount: MountFrame;
+      shape: DiffuserKind;
+      transmission: number;
+      haze_fraction: number;
+      scatter_fwhm_deg: number;
+      effective_radius_mm: number;
+      standoff_m: number;
+      radius_m: number;
+      z_m: number;
+    }
+  | {
+      kind: "reflector";
+      id: string;
+      enabled: boolean;
+      mount: MountFrame;
+      shape: ReflectorShape;
+      radius_m: number;
+      z_m: number;
+      height_m: number;
+      reflectance: number;
+      fwhm_deg: number;
+      block_direct_light: boolean;
+      patch_count: number;
+    }
+  | {
+      kind: "baffle";
+      id: string;
+      enabled: boolean;
+      mount: MountFrame;
+      z_min_m: number;
+      z_max_m: number;
+      inner_radius_m: number;
+      outer_radius_m: number;
+    };
+
+export type ResolvedModifier3d =
+  | {
+      kind: "diffuser";
+      id: string;
+      shape: DiffuserKind;
+      world_pose: Pose3;
+      radius_m: number;
+      z_m: number;
+      transmission: number;
+      haze_fraction: number;
+    }
+  | {
+      kind: "reflector";
+      id: string;
+      shape: ReflectorShape;
+      world_pose: Pose3;
+      radius_m: number;
+      z_m: number;
+      height_m: number;
+      reflectance: number;
+      block_direct_light: boolean;
+      total_bounced_power_w: number;
+    }
+  | {
+      kind: "baffle";
+      id: string;
+      world_pose: Pose3;
+      z_min_m: number;
+      z_max_m: number;
+      inner_radius_m: number;
+      outer_radius_m: number;
+    };
 
 export type MountFrame =
   | { frame: "world" }
@@ -77,6 +153,8 @@ export interface LightingLayout {
   sources: LightSource[];
   group_scales: Record<string, number>;
   ambient: AmbientConfig;
+  layout_params?: LayoutGeneratorParams;
+  modifiers?: OpticalModifier[];
 }
 
 export type SurfaceModel =
@@ -252,6 +330,16 @@ export type OpticalFilter =
     }
   | { kind: "curve"; points: [number, number][] };
 
+export type PsfKernelKind = "pillbox_disk" | "gaussian";
+
+export interface DofModelConfig {
+  psf_kernel: PsfKernelKind;
+  coc_blur_scale: number;
+  field_aberration_px: number;
+  oblique_tilt_blur_gain: number;
+  coc_criterion_px: number;
+}
+
 export interface CameraSpec {
   id: string;
   name: string;
@@ -281,6 +369,7 @@ export interface CameraSpec {
   enable_vignetting: boolean;
   focus_distance_m: number;
   enable_dof: boolean;
+  dof_model?: DofModelConfig;
   cam_se3_rig: Pose3;
 }
 
@@ -306,6 +395,30 @@ export interface PresetSummary {
   name: string;
   description: string;
   camera_count: number;
+  sensor_summary: string;
+  lens_summary: string;
+  working_distance_mm: [number, number];
+  target_summary: string;
+  wavelength_nm: number;
+  has_scheimpflug: boolean;
+  has_bandpass: boolean;
+  tags: string[];
+}
+
+export type RigTopology = "mono" | "stereo" | "circular_ring";
+
+export interface RigGeneratorParams {
+  name: string;
+  topology: RigTopology;
+  camera_count: number;
+  radius_or_baseline_m: number;
+  aim_z_m: number;
+  sensor: "imx287" | "imx265";
+  focal_length_mm: number;
+  f_number: number;
+  scheimpflug_tilt_deg: number;
+  bandpass_nm: number | null;
+  exposure_ms: number;
 }
 
 export type LayoutKind = "ring" | "dual_bars" | "four_quadrant" | "target_mounted_ring";
@@ -322,6 +435,13 @@ export interface LayoutGeneratorParams {
   fwhm_deg: number;
   mount: MountFrame;
   polarization: PolarizationState;
+  aim_mode?: AimMode;
+  tilt_rx_deg?: number;
+  tilt_ry_deg?: number;
+  rotate_rz_deg?: number;
+  emitter_radius_mm?: number;
+  secondary_wavelength_nm?: number | null;
+  secondary_power_fraction?: number;
 }
 
 export interface IrradianceSummary {
@@ -358,6 +478,7 @@ export interface ResolvedSource3d {
   beam: BeamProfile;
   polarization: PolarizationState;
   emitter_radius_mm?: number;
+  is_secondary?: boolean;
   cone_angle_rad: number;
 }
 
@@ -375,11 +496,17 @@ export interface Camera3dInfo {
   dof_near_m: number;
   dof_far_m: number | null;
   diffraction_sigma_px: number;
+  dof_near_center_cam?: [number, number, number];
+  dof_near_normal_cam?: [number, number, number];
+  dof_far_center_cam?: [number, number, number];
+  dof_far_normal_cam?: [number, number, number];
+  coc_criterion_px?: number;
 }
 
 export interface IrradianceResponse {
   irradiance: IrradianceGrid;
   resolved_sources: ResolvedSource3d[];
+  modifiers_3d?: ResolvedModifier3d[];
   cameras_3d: Camera3dInfo[];
   sweep_poses: NamedPose[];
 }
@@ -419,6 +546,9 @@ export interface CameraImageMetrics {
   max_psf_sigma_px?: number;
   diffraction_sigma_px?: number;
   mean_cover_parallax_px?: number;
+  mean_coc_px?: number;
+  max_coc_px?: number;
+  in_focus_fraction?: number;
 }
 
 export interface FeatureMatchError {
@@ -478,6 +608,7 @@ export interface RenderResponse {
   bit_depth: number;
   png_base64: string;
   glare_fraction_map: number[];
+  coc_px_map?: number[];
   saturated_mask: number[];
   metrics: CameraImageMetrics;
   ground_truth_features: ProjectedFeatureGt[];
@@ -576,4 +707,195 @@ export interface ImportedCalibration {
   rig: CameraRig;
   poses: NamedPose[];
   warnings: string[];
+}
+
+export interface CalibrationSetupItem {
+  id: string;
+  name: string;
+  weight: number;
+  enabled: boolean;
+  scene: SceneConfig;
+}
+
+export interface SuiteThresholds {
+  min_contrast: number;
+  max_glare_p95: number;
+  max_saturation: number;
+  min_uniformity: number;
+  max_crlb_px: number;
+  min_snr: number;
+  max_exposure_ms: number;
+}
+
+export interface SuiteEvalRequest {
+  setups: CalibrationSetupItem[];
+  shared_lighting: LightingLayout;
+  auto_expose_per_device: boolean;
+  target_white_fraction?: number;
+  use_exact_render: boolean;
+  thresholds?: SuiteThresholds;
+}
+
+export interface SetupEvalSummary {
+  id: string;
+  name: string;
+  weight: number;
+  camera_count: number;
+  pose_count: number;
+  used_exposure_ms: number;
+  filter_warning?: string;
+  worst_uniformity: number;
+  mean_uniformity: number;
+  worst_contrast: number;
+  mean_contrast: number;
+  worst_glare_p95: number;
+  mean_glare_p95: number;
+  worst_saturation: number;
+  worst_usable_signal_dn: number;
+  worst_snr: number;
+  worst_crlb_px: number;
+  max_coc_px: number;
+  in_focus_fraction: number;
+  score_0_100: number;
+  passed: boolean;
+  failure_reasons: string[];
+}
+
+export interface SuiteIntegralMetrics {
+  fleet_score_0_100: number;
+  passing_setups: number;
+  total_setups: number;
+  total_optical_power_w: number;
+  worst_setup_id: string;
+  worst_setup_name: string;
+  worst_contrast: number;
+  worst_uniformity: number;
+  worst_glare_p95: number;
+  worst_saturation: number;
+  worst_crlb_px: number;
+  worst_snr: number;
+  max_coc_px: number;
+  worst_exposure_ms: number;
+  weighted_contrast: number;
+  weighted_uniformity: number;
+  weighted_glare_p95: number;
+  weighted_crlb_px: number;
+  weighted_snr: number;
+  setups: SetupEvalSummary[];
+  evaluated_exact: boolean;
+  elapsed_ms: number;
+}
+
+export type ObjectivePreset =
+  | "balanced"
+  | "minimize_glare"
+  | "maximize_uniformity"
+  | "low_power"
+  | "custom";
+
+export interface OptimizationObjective {
+  preset: ObjectivePreset;
+  w_contrast: number;
+  w_glare: number;
+  w_saturation: number;
+  w_uniformity: number;
+  w_crlb: number;
+  w_power: number;
+  w_worst_case_blend: number;
+  power_budget_w: number;
+}
+
+export interface OptimizationVariables {
+  radius_m?: [number, number] | null;
+  z_m?: [number, number] | null;
+  fwhm_deg?: [number, number] | null;
+  tilt_ry_deg?: [number, number] | null;
+  tilt_rx_deg?: [number, number] | null;
+  rotate_rz_deg?: [number, number] | null;
+  total_power_w?: [number, number] | null;
+  optimize_group_scales: boolean;
+  diffuser_haze?: [number, number] | null;
+  candidate_layout_kinds: LayoutKind[];
+}
+
+export type OptimizerAlgorithm =
+  | "hybrid_global_local"
+  | "differential_evolution"
+  | "coordinate_search";
+
+export type OptimizationTarget =
+  | { kind: "single_scene"; scene: SceneConfig; auto_expose: boolean }
+  | {
+      kind: "device_fleet";
+      setups: CalibrationSetupItem[];
+      shared_lighting: LightingLayout;
+      auto_expose_per_device: boolean;
+    };
+
+export interface SystemOptimizationRequest {
+  target: OptimizationTarget;
+  objective: OptimizationObjective;
+  variables: OptimizationVariables;
+  algorithm: OptimizerAlgorithm;
+  max_evaluations: number;
+  seed?: number;
+}
+
+export interface OptHistoryPoint {
+  eval_index: number;
+  best_loss: number;
+  candidate_loss: number;
+  best_score_0_100: number;
+}
+
+export interface OptimizedParamDelta {
+  name: string;
+  unit: string;
+  before: number;
+  after: number;
+}
+
+export interface FastMetricSnapshot {
+  score_0_100: number;
+  total_power_w: number;
+  worst_contrast: number;
+  mean_contrast: number;
+  worst_uniformity: number;
+  worst_glare_p95: number;
+  mean_glare_p95: number;
+  worst_saturation: number;
+  worst_crlb_px: number;
+  worst_snr: number;
+}
+
+export interface ParetoPoint {
+  eval_index: number;
+  score_0_100: number;
+  worst_contrast: number;
+  worst_glare_p95: number;
+  total_power_w: number;
+  lighting: LightingLayout;
+}
+
+export interface SystemOptimizationResult {
+  algorithm: OptimizerAlgorithm;
+  chosen_layout_kind: LayoutKind;
+  optimized_lighting: LightingLayout;
+  before_loss: number;
+  after_loss: number;
+  before_metrics: FastMetricSnapshot;
+  after_metrics: FastMetricSnapshot;
+  evaluations_run: number;
+  elapsed_ms: number;
+  history: OptHistoryPoint[];
+  parameter_summary: OptimizedParamDelta[];
+  pareto_front?: ParetoPoint[];
+}
+
+export interface OptimizeVerifyDetectorResponse {
+  camera_id: string;
+  before_metrics: CameraImageMetrics;
+  after_metrics: CameraImageMetrics;
+  before_detector: DetectorEvalReport;
+  after_detector: DetectorEvalReport;
 }

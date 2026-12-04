@@ -219,6 +219,63 @@ impl OpticalFilter {
     }
 }
 
+/// `(center_cam, unit_normal_cam)` pair defining a 3D plane in camera coordinates.
+pub type PlanePointNormal = ([f64; 3], [f64; 3]);
+
+/// Defocus blur kernel shape used when applying spatially varying DoF blur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PsfKernelKind {
+    /// MTF-matched flat-top defocus disk PSF (realistic contrast collapse).
+    #[default]
+    PillboxDisk,
+    /// Smooth Gaussian approximation.
+    Gaussian,
+}
+
+/// Configurable physical Depth-of-Field and tilted-sensor blur model parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DofModelConfig {
+    #[serde(default)]
+    pub psf_kernel: PsfKernelKind,
+    /// Global multiplier on CoC defocus blur width (`1.0` = nominal geometric CoC).
+    #[serde(default = "default_one")]
+    pub coc_blur_scale: f64,
+    /// Quadratic off-axis lens aberration blur at the image corner in pixels.
+    #[serde(default = "default_field_aberration_px")]
+    pub field_aberration_px: f64,
+    /// Gain on tilted-sensor oblique chief-ray elongation & CRA/microlens softness.
+    #[serde(default = "default_one")]
+    pub oblique_tilt_blur_gain: f64,
+    /// Acceptable CoC diameter criterion (px) for `in_focus_fraction` and 3D DoF wedge bounds.
+    #[serde(default = "default_coc_criterion_px")]
+    pub coc_criterion_px: f64,
+}
+
+fn default_one() -> f64 {
+    1.0
+}
+
+fn default_field_aberration_px() -> f64 {
+    0.25
+}
+
+fn default_coc_criterion_px() -> f64 {
+    1.5
+}
+
+impl Default for DofModelConfig {
+    fn default() -> Self {
+        Self {
+            psf_kernel: PsfKernelKind::PillboxDisk,
+            coc_blur_scale: 1.0,
+            field_aberration_px: 0.25,
+            oblique_tilt_blur_gain: 1.0,
+            coc_criterion_px: 1.5,
+        }
+    }
+}
+
 /// Complete geometric + radiometric model of one physical camera in a rig.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CameraSpec {
@@ -269,6 +326,9 @@ pub struct CameraSpec {
     /// Enable physical thin-lens Depth-of-Field (Circle of Confusion + Scheimpflug PoSF + diffraction).
     #[serde(default = "default_true")]
     pub enable_dof: bool,
+    /// Physical DoF kernel, field aberration, and tilted-sensor oblique blur configuration.
+    #[serde(default)]
+    pub dof_model: DofModelConfig,
     /// Extrinsics mapping Rig coordinates into this Camera's OpenCV frame (`T_cam_from_rig`).
     #[serde(default)]
     pub cam_se3_rig: Pose3,
@@ -315,7 +375,7 @@ impl CameraSpec {
     }
 
     /// Thin-lens Circle-of-Confusion diameter in pixels at `(ray_dir_cam, z_cam_m)`,
-    /// accounting for Scheimpflug sensor tilt when enabled.
+    /// accounting for Scheimpflug sensor tilt and oblique chief-ray elongation when enabled.
     pub fn defocus_coc_px(&self, ray_dir_cam: Vector3<f64>, z_cam_m: f64) -> f64 {
         if !self.enable_dof {
             return 0.0;
@@ -336,27 +396,133 @@ impl CameraSpec {
         let denom = (1.0 + tx * xn + ty * yn).max(0.15);
         let zs_prime = s0_prime / denom;
 
-        let coc_m = (aperture_d / n_sz) * (z_prime - zs_prime).abs() / z_prime.max(1.0e-6);
+        let mut coc_m = (aperture_d / n_sz) * (z_prime - zs_prime).abs() / z_prime.max(1.0e-6);
+        if matches!(self.sensor_tilt, SensorTilt::Scheimpflug { .. }) && n_sz < 0.9999 {
+            let n_s = Vector3::new(tx * n_sz, ty * n_sz, n_sz).normalize();
+            let r_u = ray_dir_cam.normalize();
+            let cos_alpha = r_u.dot(&n_s).abs().clamp(0.18, 1.0);
+            let oblique_gain = self.dof_model.oblique_tilt_blur_gain.clamp(0.0, 4.0);
+            let oblique_scale = (n_sz / cos_alpha).max(1.0).powf(0.65 * oblique_gain);
+            coc_m *= oblique_scale;
+        }
         let pitch_m = self.pixel_pitch_um.value.max(0.1) * 1.0e-6;
         coc_m / pitch_m
     }
 
-    /// Total effective optical PSF sigma in pixels combining base lens PSF, diffraction, and DoF.
+    /// Anisotropic effective optical PSF `(sigma_x_px, sigma_y_px, coc_px)` combining base PSF,
+    /// Airy diffraction, geometric defocus, quadratic field aberration, and tilted-sensor CRA blur.
+    pub fn effective_psf_aniso_px(
+        &self,
+        ray_dir_cam: Vector3<f64>,
+        z_cam_m: f64,
+        wavelength_nm: f64,
+    ) -> (f64, f64, f64) {
+        let base = self.psf_sigma_px.value.max(0.0);
+        if !self.enable_dof {
+            return (base, base, 0.0);
+        }
+        let diff = self.diffraction_sigma_px(wavelength_nm);
+        let coc = self.defocus_coc_px(ray_dir_cam, z_cam_m);
+        let coc_scale = self.dof_model.coc_blur_scale.clamp(0.2, 3.0);
+        let kernel_k = match self.dof_model.psf_kernel {
+            PsfKernelKind::PillboxDisk => 0.38,
+            PsfKernelKind::Gaussian => 0.30,
+        };
+        let defocus = kernel_k * coc_scale * coc;
+
+        let ray_z = ray_dir_cam.z.max(1.0e-4);
+        let xn = ray_dir_cam.x / ray_z;
+        let yn = ray_dir_cam.y / ray_z;
+        let half_diag = 0.5 * (f64::from(self.width_px).hypot(f64::from(self.height_px))).max(10.0);
+        let r_norm = ((xn * self.fx).hypot(yn * self.fy) / half_diag).clamp(0.0, 1.5);
+        let sigma_field = self.dof_model.field_aberration_px.max(0.0) * r_norm * r_norm;
+
+        let (tx, ty, n_sz) = self.scheimpflug_tilt_slopes();
+        let mut sigma_cra = 0.0;
+        let mut cos_alpha = 1.0;
+        if matches!(self.sensor_tilt, SensorTilt::Scheimpflug { .. }) && n_sz < 0.9999 {
+            let n_s = Vector3::new(tx * n_sz, ty * n_sz, n_sz).normalize();
+            let r_u = ray_dir_cam.normalize();
+            cos_alpha = r_u.dot(&n_s).abs().clamp(0.18, 1.0);
+            let tan_alpha = (1.0 - cos_alpha * cos_alpha).max(0.0).sqrt() / cos_alpha;
+            let oblique_gain = self.dof_model.oblique_tilt_blur_gain.clamp(0.0, 4.0);
+            sigma_cra = 0.55 * oblique_gain * (1.0 - n_sz).sqrt() * tan_alpha;
+        }
+
+        let sigma_iso = (base * base
+            + diff * diff
+            + defocus * defocus
+            + sigma_field * sigma_field
+            + sigma_cra * sigma_cra)
+            .sqrt();
+
+        let tilt_mag = tx.hypot(ty);
+        if tilt_mag > 1.0e-4 && n_sz < 0.9999 {
+            let ux = tx.abs() / tilt_mag;
+            let uy = ty.abs() / tilt_mag;
+            let oblique_gain = self.dof_model.oblique_tilt_blur_gain.clamp(0.0, 4.0);
+            let stretch = 1.0 + 0.40 * oblique_gain * (1.0 / cos_alpha - 1.0).max(0.0);
+            let sx = (sigma_iso * (1.0 + (stretch - 1.0) * ux)).min(24.0);
+            let sy = (sigma_iso * (1.0 + (stretch - 1.0) * uy)).min(24.0);
+            (sx, sy, coc)
+        } else {
+            let s = sigma_iso.min(24.0);
+            (s, s, coc)
+        }
+    }
+
+    /// Total effective scalar optical PSF sigma in pixels combining base lens PSF, diffraction, and DoF.
     pub fn effective_psf_sigma_px(
         &self,
         ray_dir_cam: Vector3<f64>,
         z_cam_m: f64,
         wavelength_nm: f64,
     ) -> f64 {
-        let base = self.psf_sigma_px.value.max(0.0);
-        if !self.enable_dof {
-            return base;
+        let (sx, sy, _) = self.effective_psf_aniso_px(ray_dir_cam, z_cam_m, wavelength_nm);
+        0.5 * (sx + sy)
+    }
+
+    /// Analytical 3D Near and Far Depth-of-Field wedge planes in camera coordinates for `dof_model.coc_criterion_px`.
+    /// Returns `((near_center, near_normal), (far_center, far_normal))`.
+    pub fn dof_wedge_planes_cam(&self) -> (PlanePointNormal, PlanePointNormal) {
+        let f = (self.focal_length_mm.value * 1.0e-3).max(1.0e-4);
+        let n_f = self.f_number.value.max(0.5);
+        let s0 = self.focus_distance_m.max(f * 1.05);
+        let s0_prime = f * s0 / (s0 - f);
+        let aperture_d = f / n_f;
+        let pitch_m = self.pixel_pitch_um.value.max(0.1) * 1.0e-6;
+        let coc_crit_m = self.dof_model.coc_criterion_px.clamp(0.2, 20.0) * pitch_m;
+        let (tx, ty, n_sz) = self.scheimpflug_tilt_slopes();
+        let k = ((coc_crit_m * n_sz) / aperture_d.max(1.0e-6)).clamp(0.0, 0.90);
+
+        let a_near = (k / f + (1.0 - k) / s0).max(1.0e-4);
+        let n_near_raw = Vector3::new(
+            -((1.0 - k) / s0_prime) * tx,
+            -((1.0 - k) / s0_prime) * ty,
+            a_near,
+        );
+        let mut n_near = n_near_raw.normalize();
+        if n_near.z < 0.0 {
+            n_near = -n_near;
         }
-        let diff = self.diffraction_sigma_px(wavelength_nm);
-        let defocus = 0.25 * self.defocus_coc_px(ray_dir_cam, z_cam_m);
-        (base * base + diff * diff + defocus * defocus)
-            .sqrt()
-            .min(20.0)
+        let c_near = [0.0, 0.0, 1.0 / a_near];
+
+        let a_far = ((1.0 + k) / s0 - k / f).max(0.02);
+        let n_far_raw = Vector3::new(
+            -((1.0 + k) / s0_prime) * tx,
+            -((1.0 + k) / s0_prime) * ty,
+            a_far,
+        );
+        let mut n_far = n_far_raw.normalize();
+        if n_far.z < 0.0 {
+            n_far = -n_far;
+        }
+        let c_far = [0.0, 0.0, (1.0 / a_far).min(50.0)];
+
+        (
+            (c_near, [n_near.x, n_near.y, n_near.z]),
+            (c_far, [n_far.x, n_far.y, n_far.z]),
+        )
     }
 
     /// 3D Plane of Sharp Focus (PoSF) in camera coordinates: `(center_cam, unit_normal_cam, posf_tilt_deg)`.
@@ -568,6 +734,7 @@ pub fn imx287_with_8mm_smount(id: impl Into<String>, name: impl Into<String>) ->
         enable_vignetting: true,
         focus_distance_m: 0.30,
         enable_dof: true,
+        dof_model: DofModelConfig::default(),
         cam_se3_rig: Pose3::identity(),
     }
 }
@@ -623,6 +790,7 @@ pub fn imx265_with_50mm_cmount(id: impl Into<String>, name: impl Into<String>) -
         enable_vignetting: true,
         focus_distance_m: 0.55,
         enable_dof: true,
+        dof_model: DofModelConfig::default(),
         cam_se3_rig: Pose3::identity(),
     }
 }

@@ -10,8 +10,107 @@ import {
   SceneColorsProvider,
   TargetBoard,
 } from "@vitavision/three-react";
-import { useCalibLightStore } from "../store/useCalibLightStore";
+import {
+  useCalibLightStore,
+  type StationOverlayMode,
+} from "../store/useCalibLightStore";
 import { quaternionFromAimZ, wavelengthToHex } from "../utils/math";
+
+function StationVolumeSlices3D() {
+  const field = useCalibLightStore((s) => s.stationVolumeField);
+  const mode = useCalibLightStore((s) => s.stationOverlayMode);
+
+  const sliceTextures = useMemo(() => {
+    if (!field || mode !== "volume_slices") return [];
+    const maxV = Math.max(field.volume_max_w_m2, 1e-4);
+    const w = field.voxel_bounds_m[0][1] - field.voxel_bounds_m[0][0];
+    const h = field.voxel_bounds_m[1][1] - field.voxel_bounds_m[1][0];
+    const cx = 0.5 * (field.voxel_bounds_m[0][0] + field.voxel_bounds_m[0][1]);
+    const cy = 0.5 * (field.voxel_bounds_m[1][0] + field.voxel_bounds_m[1][1]);
+    return field.xy_slices.map((sl) => {
+      const data = new Uint8Array(sl.nx * sl.ny * 4);
+      for (let y = 0; y < sl.ny; y++) {
+        for (let x = 0; x < sl.nx; x++) {
+          const val = sl.irradiance_w_m2[y * sl.nx + x] ?? 0;
+          const t = Math.min(1, Math.max(0, val / maxV));
+          const [r, g, b] = colormapRgb("inferno", t);
+          const dst = (y * sl.nx + x) * 4;
+          data[dst] = r;
+          data[dst + 1] = g;
+          data[dst + 2] = b;
+          data[dst + 3] = 135;
+        }
+      }
+      const tex = new THREE.DataTexture(data, sl.nx, sl.ny, THREE.RGBAFormat);
+      tex.flipY = false;
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      return { z: sl.z_m, w, h, cx, cy, tex };
+    });
+  }, [field, mode]);
+
+  if (mode !== "volume_slices" || sliceTextures.length === 0) return null;
+
+  return (
+    <>
+      {sliceTextures.map((sl, idx) => (
+        <mesh key={idx} position={[sl.cx, sl.cy, sl.z]}>
+          <planeGeometry args={[sl.w, sl.h]} />
+          <meshBasicMaterial map={sl.tex} transparent side={THREE.DoubleSide} depthWrite={false} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
+function StationPatchExclusionOverlay3D() {
+  const exclusion = useCalibLightStore((s) => s.stationExclusion);
+  const mode = useCalibLightStore((s) => s.stationOverlayMode);
+
+  if (
+    !exclusion ||
+    (mode !== "exclusion_margin" &&
+      mode !== "glare_sensitivity" &&
+      mode !== "drive_glare")
+  ) {
+    return null;
+  }
+
+  const patches = exclusion.patch_summaries;
+  const maxSens = Math.max(
+    1e-6,
+    ...patches.map((p) => p.max_glare_sensitivity),
+  );
+  const maxDrive = Math.max(
+    1e-6,
+    ...patches.map((p) => p.max_drive_weighted_glare_e_ms),
+  );
+
+  return (
+    <>
+      {patches.map((p) => {
+        let t = 0;
+        if (mode === "exclusion_margin") {
+          // 0° -> red (1.0), >= 25° -> safe green/blue (0.0)
+          t = 1 - Math.min(1, Math.max(0, p.min_angular_margin_deg / 25));
+        } else if (mode === "glare_sensitivity") {
+          t = Math.min(1, Math.max(0, p.max_glare_sensitivity / maxSens));
+        } else {
+          t = Math.min(1, Math.max(0, p.max_drive_weighted_glare_e_ms / maxDrive));
+        }
+        const [r, g, b] = colormapRgb("inferno", t);
+        const col = `rgb(${r},${g},${b})`;
+        return (
+          <mesh key={p.patch_id} position={p.position_local}>
+            <sphereGeometry args={[0.0055, 8, 8]} />
+            <meshBasicMaterial color={col} />
+          </mesh>
+        );
+      })}
+    </>
+  );
+}
 
 function IrradianceTargetOverlay() {
   const scene = useCalibLightStore((s) => s.scene);
@@ -61,6 +160,11 @@ export function Viewport3D() {
   const setActiveCameraId = useCalibLightStore((s) => s.setActiveCameraId);
   const showSweepEnvelope = useCalibLightStore((s) => s.showSweepEnvelope);
   const showFocusPlane = useCalibLightStore((s) => s.showFocusPlane);
+  const stationEnvelope = useCalibLightStore((s) => s.stationEnvelope);
+  const stationOverlayMode = useCalibLightStore((s) => s.stationOverlayMode);
+  const setStationOverlayMode = useCalibLightStore((s) => s.setStationOverlayMode);
+  const stationVolumeField = useCalibLightStore((s) => s.stationVolumeField);
+  const stationExclusion = useCalibLightStore((s) => s.stationExclusion);
 
   if (!scene) {
     return (
@@ -325,6 +429,36 @@ export function Viewport3D() {
                 </mesh>
               </group>
             ))}
+
+          {/* Derived Multi-Rig 3D Work-Volume Envelopes & Volumetric Slices */}
+          {stationEnvelope &&
+            stationOverlayMode !== "none" &&
+            stationEnvelope.rigs.map((rv, idx) => {
+              const bx = rv.pose_stats.x_bounds_m;
+              const by = rv.pose_stats.y_bounds_m;
+              const z0 = rv.pose_stats.corner_z_min_m;
+              const z1 = rv.pose_stats.corner_z_max_m;
+              const wBox = Math.max(0.02, bx[1] - bx[0]);
+              const hBox = Math.max(0.02, by[1] - by[0]);
+              const dBox = Math.max(0.02, z1 - z0);
+              const cols = ["#22d3ee", "#4ade80", "#facc15"];
+              return (
+                <mesh
+                  key={rv.rig_id}
+                  position={[0.5 * (bx[0] + bx[1]), 0.5 * (by[0] + by[1]), 0.5 * (z0 + z1)]}
+                >
+                  <boxGeometry args={[wBox, hBox, dBox]} />
+                  <meshBasicMaterial
+                    color={cols[idx % cols.length] ?? "#22d3ee"}
+                    wireframe
+                    transparent
+                    opacity={rv.priority === "primary_hard" ? 0.55 : 0.25}
+                  />
+                </mesh>
+              );
+            })}
+          <StationVolumeSlices3D />
+          <StationPatchExclusionOverlay3D />
         </SceneCanvas>
 
         {/* Quiet overlay badge in viewport corner */}
@@ -335,6 +469,51 @@ export function Viewport3D() {
           <span>·</span>
           <span>{sources.length} LEDs</span>
         </div>
+
+        {/* 3D Volumetric Illumination & Exclusion Overlay Mode Switcher */}
+        <div className="absolute top-2 right-2 flex items-center gap-1 rounded-control border border-line bg-surface/90 p-0.5 font-mono text-[10px] backdrop-blur-xs">
+          {(
+            [
+              ["none", "3D Off"],
+              ["volume_slices", "Vol Slices"],
+              ["exclusion_margin", "Margin"],
+              ["glare_sensitivity", "Sens"],
+              ["drive_glare", "Glare"],
+            ] as [StationOverlayMode, string][]
+          ).map(([m, lbl]) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setStationOverlayMode(m)}
+              className={`rounded px-1.5 py-0.5 transition-colors ${
+                stationOverlayMode === m
+                  ? "bg-signal text-white"
+                  : "text-fg-muted hover:text-fg"
+              }`}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+
+        {stationOverlayMode === "volume_slices" && stationVolumeField && (
+          <div className="pointer-events-none absolute right-2 bottom-2 rounded-control border border-line bg-surface/90 px-2 py-1 font-mono text-[10px] text-fg-muted backdrop-blur-xs">
+            Vol Mean {stationVolumeField.volume_mean_w_m2.toFixed(1)} W/m² · Unif{" "}
+            {(stationVolumeField.volume_uniformity_min_over_max * 100).toFixed(0)}% · Max Glare{" "}
+            {(stationVolumeField.volume_worst_glare_ratio * 100).toFixed(1)}%
+          </div>
+        )}
+        {(stationOverlayMode === "exclusion_margin" ||
+          stationOverlayMode === "glare_sensitivity" ||
+          stationOverlayMode === "drive_glare") &&
+          stationExclusion && (
+            <div className="pointer-events-none absolute right-2 bottom-2 rounded-control border border-line bg-surface/90 px-2 py-1 font-mono text-[10px] text-fg-muted backdrop-blur-xs">
+              Min Margin {stationExclusion.global_min_angular_margin_deg.toFixed(1)}°
+              {stationExclusion.worst_reflector_glare
+                ? ` · Worst ${stationExclusion.worst_reflector_glare.source_id} (${stationExclusion.worst_reflector_glare.predicted_glare_e_ms.toFixed(1)} e-/ms)`
+                : ""}
+            </div>
+          )}
       </div>
     </SceneColorsProvider>
   );

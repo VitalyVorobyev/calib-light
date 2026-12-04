@@ -899,3 +899,457 @@ export interface OptimizeVerifyDetectorResponse {
   before_detector: DetectorEvalReport;
   after_detector: DetectorEvalReport;
 }
+
+// ============================================================================
+// Annular Station, Work Volume, Volumetric Field & Constrained Control Types
+// ============================================================================
+
+export type RigPriority = "primary_hard" | "secondary_soft";
+
+export interface ToolEnvelopeSpec {
+  target_thickness_m: number;
+  wrist_radius_m: number;
+  wrist_height_m: number;
+}
+
+export interface RigStationInput {
+  id: string;
+  name: string;
+  priority: RigPriority;
+  weight: number;
+  rig: CameraRig;
+  target: TargetSpec;
+  poses: NamedPose[];
+  target_origin_offset_m: [number, number, number];
+  station_se3_rig_override?: Pose3;
+  canonicalize_rig: boolean;
+  tool: ToolEnvelopeSpec;
+}
+
+export interface PoseDistributionStats {
+  pose_count: number;
+  z_min_m: number;
+  z_max_m: number;
+  z_p50_m: number;
+  corner_z_min_m: number;
+  corner_z_max_m: number;
+  r_center_max_m: number;
+  r_corner_max_m: number;
+  tilt_min_deg: number;
+  tilt_p50_deg: number;
+  tilt_p95_deg: number;
+  tilt_max_deg: number;
+  x_bounds_m: [number, number];
+  y_bounds_m: [number, number];
+  min_visible_cameras: number;
+  mean_visible_cameras: number;
+  mean_in_focus_fraction: number;
+}
+
+export interface StratifiedPoseSplit {
+  train_indices: number[];
+  validation_indices: number[];
+  coarse_opt_indices: number[];
+}
+
+export interface DerivedRigWorkVolume {
+  rig_id: string;
+  rig_name: string;
+  priority: RigPriority;
+  weight: number;
+  station_se3_rig: Pose3;
+  canonical_rig: CameraRig;
+  canonical_poses: NamedPose[];
+  ring_radius_mean_m: number;
+  convergence_deg_mean: number;
+  optical_z_bounds_m: [number, number];
+  optical_r_max_m: number;
+  pose_stats: PoseDistributionStats;
+  ceiling_by_radius: [number, number][];
+  split: StratifiedPoseSplit;
+  voxel_bounds_m: [[number, number], [number, number], [number, number]];
+  voxel_dims: [number, number, number];
+}
+
+export interface StationEnvelopeConstraints {
+  inner_keepout_profile: [number, number][];
+  upper_ceiling_profile: [number, number][];
+  primary_work_box_m: [[number, number], [number, number], [number, number]];
+  full_work_box_m: [[number, number], [number, number], [number, number]];
+  max_station_outer_radius_m: number;
+  max_station_height_m: number;
+  mechanical_clearance_m: number;
+  fov_margin_deg: number;
+  rigs: DerivedRigWorkVolume[];
+}
+
+export interface ReflectorMaterial {
+  id: string;
+  name: string;
+  reflectance_curve: Tagged<SpectralCurve>;
+  scatter_fwhm_deg: number;
+  depolarizing: boolean;
+  output_polarizer: PolarizationState;
+}
+
+export type StationCandidateFamily =
+  | {
+      kind: "annular_bowl";
+      inner_radius_m: number;
+      outer_radius_m: number;
+      base_z_m: number;
+      rise_m: number;
+      exponent_p: number;
+    }
+  | {
+      kind: "annular_cone";
+      inner_radius_m: number;
+      outer_radius_m: number;
+      base_z_m: number;
+      rise_m: number;
+    }
+  | {
+      kind: "faceted_annulus";
+      inner_radius_m: number;
+      outer_radius_m: number;
+      base_z_m: number;
+      rise_m: number;
+      exponent_p: number;
+      n_facets: number;
+      n_radial_rings: number;
+    }
+  | {
+      kind: "bowl_with_side_wall";
+      inner_radius_m: number;
+      outer_radius_m: number;
+      base_z_m: number;
+      rise_m: number;
+      exponent_p: number;
+      wall_height_m: number;
+      wall_flare_deg: number;
+    }
+  | {
+      kind: "direct_diffuse_panels";
+      inner_radius_m: number;
+      outer_radius_m: number;
+      z_m: number;
+      tilt_inward_deg: number;
+      panel_height_m: number;
+      n_sectors: number;
+      transmission: number;
+    }
+  | {
+      kind: "direct_ring_reference";
+      radius_m: number;
+      z_m: number;
+      aim_z_m: number;
+    };
+
+export interface LedBankSpec {
+  bank_id: string;
+  radius_m: number;
+  z_m: number;
+  aim_elevation_deg: number;
+  aim_azimuth_offset_deg: number;
+  fwhm_deg: number;
+  wavelength_nm: number;
+  max_optical_power_w_per_led: Tagged<number>;
+  electrical_efficiency_opt_per_elec: Tagged<number>;
+  emitter_radius_mm: number;
+  polarization: PolarizationState;
+}
+
+export interface AnnularLedArray {
+  n_sectors: number;
+  rotate_rz_deg: number;
+  banks: LedBankSpec[];
+}
+
+export interface BaffleLipSpec {
+  enabled: boolean;
+  inner_radius_m: number;
+  outer_radius_m: number;
+  z_bottom_m: number;
+  z_top_m: number;
+  overhang_inner_m: number;
+  reflectance: number;
+}
+
+export interface AnnularStationDesign {
+  id: string;
+  name: string;
+  mount: MountFrame;
+  family: StationCandidateFamily;
+  material: ReflectorMaterial;
+  baffle: BaffleLipSpec;
+  led_array: AnnularLedArray;
+  quadrature: { n_radial: number; n_azimuth: number };
+  holder_radius_m: number;
+  holder_z_min_m: number;
+  holder_z_max_m: number;
+  transport_mode: "legacy_block_direct" | "physical_visibility";
+}
+
+export interface PatchExclusionSummary {
+  patch_id: string;
+  sector_idx: number;
+  position_local: [number, number, number];
+  normal_local: [number, number, number];
+  min_angular_margin_deg: number;
+  max_glare_sensitivity: number;
+  max_drive_weighted_glare_e_ms: number;
+  active_power_w: number;
+}
+
+export interface WorstGlareAttribution {
+  pose_id: string;
+  camera_id: string;
+  sample_target_xy_m: [number, number];
+  source_id: string;
+  is_direct_led: boolean;
+  angular_margin_deg: number;
+  glare_sensitivity: number;
+  predicted_glare_e_ms: number;
+  score_unit: string;
+}
+
+export interface ExclusionReport {
+  rig_id: string;
+  patch_summaries: PatchExclusionSummary[];
+  worst_reflector_glare?: WorstGlareAttribution | null;
+  worst_direct_led_glare?: WorstGlareAttribution | null;
+  global_min_angular_margin_deg: number;
+}
+
+export interface VolumeZSliceSummary {
+  z_m: number;
+  nx: number;
+  ny: number;
+  irradiance_w_m2: number[];
+  worst_glare_ratio: number[];
+  min_w_m2: number;
+  mean_w_m2: number;
+  max_w_m2: number;
+  uniformity_min_over_max: number;
+  cv: number;
+  p95_glare_ratio: number;
+}
+
+export interface AxialSliceField {
+  axis_label: string;
+  nx: number;
+  nz: number;
+  lateral_bounds_m: [number, number];
+  z_bounds_m: [number, number];
+  irradiance_w_m2: number[];
+  glare_ratio: number[];
+  obstacle_mask: boolean[];
+}
+
+export interface VolumeIlluminationField {
+  design_id: string;
+  design_name: string;
+  voxel_bounds_m: [[number, number], [number, number], [number, number]];
+  voxel_dims: [number, number, number];
+  volume_min_w_m2: number;
+  volume_mean_w_m2: number;
+  volume_max_w_m2: number;
+  volume_uniformity_min_over_max: number;
+  volume_cv: number;
+  volume_worst_glare_ratio: number;
+  axial_xz: AxialSliceField;
+  xy_slices: VolumeZSliceSummary[];
+}
+
+export type ControlPolicy =
+  | { kind: "uniform" }
+  | { kind: "static" }
+  | { kind: "adaptive" }
+  | {
+      kind: "multi_shot";
+      max_shots: number;
+      max_sequence_energy_j: number;
+      max_sequence_time_ms: number;
+      settle_time_ms: number;
+    };
+
+export interface ControlConstraints {
+  min_diffuse_well_fraction: number;
+  min_michelson_contrast: number;
+  max_glare_ratio_gamma: number;
+  max_well_fraction: number;
+  max_optical_power_w: number;
+  max_electrical_power_w: number;
+  exposure_bounds_ms: [number, number];
+  power_penalty_lambda: number;
+  pwm_bits?: number | null;
+}
+
+export interface RowConstraintViolation {
+  rig_id: string;
+  pose_id: string;
+  pose_index: number;
+  camera_id: string;
+  sample_index: number;
+  constraint_kind: string;
+  slack_value: number;
+}
+
+export interface ControlValidationSummary {
+  feasible: boolean;
+  worst_glare_e: number;
+  worst_glare_ratio: number;
+  min_contrast: number;
+  min_diffuse_well_fraction: number;
+  max_well_fraction: number;
+  total_optical_power_w: number;
+  total_electrical_power_w: number;
+  total_capture_time_ms: number;
+  total_energy_j: number;
+  violations: RowConstraintViolation[];
+}
+
+export interface ShotCommand {
+  shot_index: number;
+  exposure_ms: number;
+  continuous_drives: number[];
+  quantized_drives: number[];
+  pwm_counts: number[];
+  optical_power_w: number;
+  electrical_power_w: number;
+}
+
+export interface PoseControlEntry {
+  pose_id: string;
+  pose_index: number;
+  shots: ShotCommand[];
+}
+
+export interface ControlSolution {
+  policy: ControlPolicy;
+  feasible: boolean;
+  quantized_feasible: boolean;
+  channel_ids: string[];
+  per_pose_commands: PoseControlEntry[];
+  train_validation: ControlValidationSummary;
+  heldout_validation: ControlValidationSummary;
+  solve_time_ms: number;
+}
+
+export type CandidateFamilyKind =
+  | "annular_bowl"
+  | "annular_cone"
+  | "faceted_annulus"
+  | "bowl_with_side_wall"
+  | "direct_diffuse_panels"
+  | "direct_ring_reference";
+
+export interface StationOptimizationRequest {
+  envelope: StationEnvelopeConstraints;
+  rig_inputs: RigStationInput[];
+  candidate_families: CandidateFamilyKind[];
+  materials: ReflectorMaterial[];
+  policy: ControlPolicy;
+  constraints: ControlConstraints;
+  wavelength_nm: number;
+  secondary_wavelength_nm?: number | null;
+  n_sectors: number;
+  max_evaluations_per_family: number;
+  seed: number;
+  radiosity: { enabled: boolean; max_iters: number; tolerance: number };
+  verify_finalists: number;
+  include_secondary_rigs_in_control: boolean;
+  require_zero_direct_pupil_sight: boolean;
+}
+
+export interface StationParetoPoint {
+  candidate_id: string;
+  family: CandidateFamilyKind;
+  material_id: string;
+  feasible: boolean;
+  worst_glare_ratio: number;
+  min_contrast: number;
+  electrical_power_w: number;
+  optical_power_w: number;
+  optical_throughput: number;
+  min_mech_clearance_mm: number;
+  capture_time_ms: number;
+  design: AnnularStationDesign;
+}
+
+export interface VerifiedStationFinalist {
+  rank: number;
+  family: CandidateFamilyKind;
+  design: AnnularStationDesign;
+  feasibility: {
+    feasible: boolean;
+    min_mech_clearance_m: number;
+    min_fov_clearance_deg: number;
+  };
+  visibility: {
+    direct_led_to_pupil_total_hits: number;
+    direct_led_to_target_leaking_channels: string[];
+    worst_camera_fov_occluded_fraction: number;
+    max_out_of_fov_stray_w_m2: number;
+  };
+  control_solution: ControlSolution;
+  convergence: {
+    diffuse_rel_delta_2_to_3: number;
+    glare_rel_delta_2_to_3: number;
+    converged_within_tolerance: boolean;
+  };
+  secondary_rig_evals: {
+    rig_id: string;
+    feasible: boolean;
+    worst_glare_ratio: number;
+    min_contrast: number;
+    required_exposure_ms: number;
+    detail: string;
+  }[];
+  optical_throughput: number;
+  electrical_power_w: number;
+  optical_power_w: number;
+  capture_time_ms: number;
+  score: number;
+}
+
+export interface StationOptimizationResult {
+  policy: ControlPolicy;
+  evaluations_run: number;
+  feasible_candidates_found: number;
+  elapsed_ms: number;
+  cancelled: boolean;
+  pareto_front: StationParetoPoint[];
+  finalists: VerifiedStationFinalist[];
+  infeasibility_summary?: string | null;
+}
+
+export interface StationOptStatusResponse {
+  job_id: string;
+  status: string;
+  result?: StationOptimizationResult | null;
+  error?: string | null;
+}
+
+export interface StationVerifyResponse {
+  detector_report: {
+    rig_id: string;
+    overall_completeness: number;
+    worst_camera_pose_completeness: number;
+    overall_rms_error_px: number;
+    overall_p95_error_px: number;
+    worst_rms_error_px: number;
+    worst_glare_p95: number;
+    worst_contrast: number;
+    worst_case_label: string;
+  };
+  calibration_report?: {
+    train_reproj_rms_px: number;
+    heldout_reproj_rms_px: number;
+    heldout_reproj_p95_px: number;
+    max_focal_err_px: number;
+    max_rel_rot_err_deg: number;
+    max_rel_trans_err_mm: number;
+    converged: boolean;
+  } | null;
+}

@@ -332,6 +332,18 @@ pub struct CameraSpec {
     /// Extrinsics mapping Rig coordinates into this Camera's OpenCV frame (`T_cam_from_rig`).
     #[serde(default)]
     pub cam_se3_rig: Pose3,
+    /// Axial entrance-pupil offset from the projection center along camera `+Z` (meters).
+    #[serde(default = "default_pupil_offset")]
+    pub entrance_pupil_offset_z_m: Tagged<f64>,
+    /// Entrance-pupil radius in meters (`m`) for angular glare and finite-aperture visibility checks.
+    #[serde(default = "default_pupil_radius")]
+    pub entrance_pupil_radius_m: f64,
+    /// Outer mechanical barrel radius of the camera/lens housing in meters (`m`).
+    #[serde(default = "default_housing_radius")]
+    pub housing_radius_m: f64,
+    /// Axial mechanical length of the camera/lens housing behind the front rim in meters (`m`).
+    #[serde(default = "default_housing_length")]
+    pub housing_length_m: f64,
 }
 
 fn default_true() -> bool {
@@ -340,6 +352,22 @@ fn default_true() -> bool {
 
 fn default_focus_distance_m() -> f64 {
     0.30
+}
+
+fn default_pupil_offset() -> Tagged<f64> {
+    Tagged::assumed(0.0, Some("Nominal zero entrance-pupil offset".into()))
+}
+
+fn default_pupil_radius() -> f64 {
+    0.002
+}
+
+fn default_housing_radius() -> f64 {
+    0.014
+}
+
+fn default_housing_length() -> f64 {
+    0.032
 }
 
 impl CameraSpec {
@@ -567,6 +595,12 @@ impl CameraSpec {
         rig_se3_world.to_isometry() * self.cam_se3_rig.to_isometry().inverse()
     }
 
+    /// Entrance-pupil center in World coordinates (accounting for `entrance_pupil_offset_z_m`).
+    pub fn entrance_pupil_world(&self, rig_se3_world: &Pose3) -> Point3<f64> {
+        self.world_se3_cam(rig_se3_world)
+            .transform_point(&Point3::new(0.0, 0.0, self.entrance_pupil_offset_z_m.value))
+    }
+
     /// Project a 3D World point into pixel `(u, v)`. Returns `None` if behind the camera (`z <= 1e-6`).
     pub fn project_world(&self, p_world: [f64; 3], rig_se3_world: &Pose3) -> Option<[f64; 2]> {
         let p_cam = self
@@ -736,6 +770,10 @@ pub fn imx287_with_8mm_smount(id: impl Into<String>, name: impl Into<String>) ->
         enable_dof: true,
         dof_model: DofModelConfig::default(),
         cam_se3_rig: Pose3::identity(),
+        entrance_pupil_offset_z_m: default_pupil_offset(),
+        entrance_pupil_radius_m: 0.0015,
+        housing_radius_m: 0.012,
+        housing_length_m: 0.028,
     }
 }
 
@@ -792,5 +830,9 @@ pub fn imx265_with_50mm_cmount(id: impl Into<String>, name: impl Into<String>) -
         enable_dof: true,
         dof_model: DofModelConfig::default(),
         cam_se3_rig: Pose3::identity(),
+        entrance_pupil_offset_z_m: default_pupil_offset(),
+        entrance_pupil_radius_m: 0.00625,
+        housing_radius_m: 0.018,
+        housing_length_m: 0.055,
     }
 }

@@ -14,6 +14,7 @@ calib-light-core = { workspace = true }
 calib-targets = { workspace = true }
 chess-corners = { workspace = true }
 image = { workspace = true }
+nalgebra = { workspace = true }
 rayon = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }

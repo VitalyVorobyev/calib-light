@@ -1,15 +1,25 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use calib_light_core::{
-    CalibrationSetupItem, ObjectivePreset, OptimizationObjective, OptimizationTarget,
-    OptimizationVariables, OptimizerAlgorithm, RenderOptions, SceneConfig, SensorTemplate,
-    SuiteEvalRequest, SuiteThresholds, SystemOptimizationRequest, compare_layouts,
-    evaluate_lighting_suite, evaluate_pose_sweep, get_preset, import_vision_calibration_json,
-    list_presets, optimize_lighting_system, render_camera_image, sweep_to_csv,
+    AnnularStationDesign, CalibrationSetupItem, CandidateFamilyKind, ControlConstraints,
+    ControlPolicy, ObjectivePreset, OptimizationObjective, OptimizationTarget,
+    OptimizationVariables, OptimizerAlgorithm, QuadratureSpec, RadiosityConfig, ReflectorMaterial,
+    RenderOptions, RigPriority, RigStationInput, SceneConfig, SensorTemplate,
+    StationOptimizationRequest, SuiteEvalRequest, SuiteThresholds, SystemOptimizationRequest,
+    ToolEnvelopeSpec, TransportBuildConfig, VolumeFieldSpec, build_hardware_replay_table,
+    build_station_transport, combine_station_envelopes, compare_layouts,
+    compare_policies_on_design, evaluate_lighting_suite, evaluate_pose_sweep,
+    evaluate_volume_illumination_field, get_preset, import_vision_calibration_json,
+    import_vision_calibration_path, list_presets, optimize_annular_station,
+    optimize_lighting_system, render_camera_image, render_volume_illustration_png,
+    render_volume_illustration_svg, sweep_to_csv,
 };
-use calib_light_eval::{evaluate_sweep_detectors, evaluate_synthetic_image};
+use calib_light_eval::{
+    CalibrationSolveConfig, evaluate_sweep_detectors, evaluate_synthetic_image,
+    run_calibration_roundtrip, verify_station_detectors,
+};
 use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser, Debug)]
@@ -106,13 +116,105 @@ enum Commands {
         #[arg(long)]
         out_scene: Option<PathBuf>,
     },
+    /// Derive multi-rig 3D work volumes & mechanical station envelope from presets or vision-calibration JSONs.
+    DeriveVolume {
+        /// Primary preset IDs, SceneConfig JSONs, or vision-calibration export.json paths.
+        #[arg(long, value_delimiter = ',', required = true)]
+        rigs: Vec<String>,
+        /// Optional secondary/advisory rigs (e.g. stereo_highres_cmount).
+        #[arg(long, value_delimiter = ',')]
+        secondary: Vec<String>,
+        #[arg(long, default_value_t = 6.0)]
+        clearance_mm: f64,
+        #[arg(long, default_value_t = 2.0)]
+        fov_margin_deg: f64,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Run full reproducible annular station study: work-volume derivation, family & policy
+    /// optimization, convergence/radiosity check, 3D volumetric illustrations, detector & calibration round-trip.
+    AnnularStudy {
+        /// Primary preset IDs, SceneConfig JSONs, or vision-calibration export.json paths.
+        #[arg(long, value_delimiter = ',')]
+        rigs: Vec<String>,
+        /// Optional secondary/advisory rigs (e.g. stereo_highres_cmount).
+        #[arg(long, value_delimiter = ',')]
+        secondary: Vec<String>,
+        /// Primary LED wavelength (`nm`).
+        #[arg(long, default_value_t = 405.0)]
+        wavelength_nm: f64,
+        /// Optional dual-bank secondary wavelength (`nm`, e.g. `525`).
+        #[arg(long)]
+        secondary_wavelength_nm: Option<f64>,
+        /// Control policy (`uniform`, `static`, `adaptive`, `multi-shot`).
+        #[arg(long, default_value = "static")]
+        policy: String,
+        #[arg(long, default_value_t = 18)]
+        max_evals_per_family: usize,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        #[arg(long)]
+        radiosity: bool,
+        #[arg(long, default_value_t = true)]
+        verify_detectors: bool,
+        #[arg(long, default_value_t = true)]
+        verify_calibration: bool,
+        #[arg(long)]
+        out_dir: PathBuf,
+    },
+    /// Run standalone synthetic calibration round-trip on a SceneConfig file.
+    VerifyCalibration {
+        scene: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
-fn load_scene(path: &PathBuf) -> Result<SceneConfig> {
+fn load_scene(path: &Path) -> Result<SceneConfig> {
     let text = fs::read_to_string(path)
         .with_context(|| format!("failed to read scene {}", path.display()))?;
     serde_json::from_str(&text)
         .with_context(|| format!("failed to parse SceneConfig {}", path.display()))
+}
+
+fn load_rig_input(spec: &str, priority: RigPriority) -> Result<RigStationInput> {
+    if let Some(scene) = get_preset(spec) {
+        return Ok(RigStationInput::from_scene(spec, &scene, priority));
+    }
+    let path = PathBuf::from(spec);
+    if !path.exists() {
+        bail!("unknown preset or missing file: {spec}");
+    }
+    let text = fs::read_to_string(&path)?;
+    if let Ok(scene) = serde_json::from_str::<SceneConfig>(&text) {
+        let id = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("scene")
+            .to_string();
+        return Ok(RigStationInput::from_scene(id, &scene, priority));
+    }
+    let imported = import_vision_calibration_path(&path, SensorTemplate::Imx287, false)?;
+    let fallback_scene = get_preset("tricam_compact_rig").context("default preset missing")?;
+    let target = imported.inferred_target.unwrap_or(fallback_scene.target);
+    let label = format!("rig_{}cam", imported.rig.cameras.len());
+    Ok(RigStationInput {
+        id: label.clone(),
+        name: format!(
+            "{} ({} cams)",
+            imported.rig.name,
+            imported.rig.cameras.len()
+        ),
+        priority,
+        weight: 1.0,
+        rig: imported.rig,
+        target,
+        poses: imported.poses,
+        target_origin_offset_m: [0.0, 0.0, 0.0],
+        station_se3_rig_override: None,
+        canonicalize_rig: true,
+        tool: ToolEnvelopeSpec::default(),
+    })
 }
 
 fn run(cli: Cli) -> Result<()> {
@@ -355,6 +457,431 @@ fn run(cli: Cli) -> Result<()> {
                 fs::write(&p, serde_json::to_string_pretty(&cfg)?)?;
             }
         }
+        Commands::DeriveVolume {
+            rigs,
+            secondary,
+            clearance_mm,
+            fov_margin_deg,
+            out,
+        } => {
+            let mut inputs = Vec::new();
+            for s in &rigs {
+                inputs.push(load_rig_input(s, RigPriority::PrimaryHard)?);
+            }
+            for s in &secondary {
+                inputs.push(load_rig_input(s, RigPriority::SecondarySoft)?);
+            }
+            let env = combine_station_envelopes(&inputs, clearance_mm * 1e-3, fov_margin_deg)?;
+            for rv in &env.rigs {
+                println!(
+                    "Rig {} ({:?}): {} cams, ring_r={:.1} mm, conv={:.1}°, {} poses, Z=[{:.1}, {:.1}] mm, tilt=[{:.1}, {:.1}]°",
+                    rv.rig_id,
+                    rv.priority,
+                    rv.canonical_rig.cameras.len(),
+                    rv.ring_radius_mean_m * 1000.0,
+                    rv.convergence_deg_mean,
+                    rv.pose_stats.pose_count,
+                    rv.pose_stats.z_min_m * 1000.0,
+                    rv.pose_stats.z_max_m * 1000.0,
+                    rv.pose_stats.tilt_min_deg,
+                    rv.pose_stats.tilt_max_deg
+                );
+            }
+            if let Some(parent) = out.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&out, serde_json::to_string_pretty(&env)?)?;
+            println!("Saved derived work volume to {}", out.display());
+        }
+        Commands::AnnularStudy {
+            rigs,
+            secondary,
+            wavelength_nm,
+            secondary_wavelength_nm,
+            policy,
+            max_evals_per_family,
+            seed,
+            radiosity,
+            verify_detectors,
+            verify_calibration,
+            out_dir,
+        } => {
+            fs::create_dir_all(&out_dir)?;
+            let rig_specs = if rigs.is_empty() {
+                vec![
+                    "tricam_compact_rig".to_string(),
+                    "scheimpflug_hex_rig".to_string(),
+                ]
+            } else {
+                rigs
+            };
+            let mut inputs = Vec::new();
+            for s in &rig_specs {
+                inputs.push(load_rig_input(s, RigPriority::PrimaryHard)?);
+            }
+            for s in &secondary {
+                inputs.push(load_rig_input(s, RigPriority::SecondarySoft)?);
+            }
+            let envelope = combine_station_envelopes(&inputs, 0.006, 2.0)?;
+            fs::write(
+                out_dir.join("derived_work_volume.json"),
+                serde_json::to_string_pretty(&envelope)?,
+            )?;
+
+            let constraints = ControlConstraints {
+                min_diffuse_well_fraction: 0.18,
+                min_michelson_contrast: 0.35,
+                max_glare_ratio_gamma: 0.25,
+                max_well_fraction: 0.90,
+                max_optical_power_w: 24.0,
+                max_electrical_power_w: 75.0,
+                exposure_bounds_ms: [0.2, 25.0],
+                ..ControlConstraints::default()
+            };
+            let chosen_policy = match policy.to_ascii_lowercase().as_str() {
+                "uniform" => ControlPolicy::Uniform,
+                "static" => ControlPolicy::Static,
+                "adaptive" => ControlPolicy::Adaptive,
+                "multi-shot" | "multi_shot" | "multishot" => ControlPolicy::MultiShot {
+                    max_shots: 2,
+                    max_sequence_energy_j: 2.5,
+                    max_sequence_time_ms: 50.0,
+                    settle_time_ms: 1.5,
+                },
+                other => {
+                    bail!("unknown policy '{other}' (expected uniform|static|adaptive|multi-shot)")
+                }
+            };
+            let rad_cfg = RadiosityConfig {
+                enabled: radiosity,
+                ..RadiosityConfig::default()
+            };
+            let opt_req = StationOptimizationRequest {
+                envelope: envelope.clone(),
+                rig_inputs: inputs.clone(),
+                candidate_families: CandidateFamilyKind::all(),
+                materials: ReflectorMaterial::all_presets(),
+                policy: chosen_policy,
+                constraints: constraints.clone(),
+                wavelength_nm,
+                secondary_wavelength_nm,
+                n_sectors: 8,
+                max_evaluations_per_family: max_evals_per_family,
+                seed,
+                radiosity: rad_cfg,
+                verify_finalists: 2,
+                include_secondary_rigs_in_control: false,
+                require_zero_direct_pupil_sight: true,
+            };
+
+            let opt_res = optimize_annular_station(&opt_req, None)?;
+            println!(
+                "Station study complete: {} evals ({} feasible) in {} ms",
+                opt_res.evaluations_run, opt_res.feasible_candidates_found, opt_res.elapsed_ms
+            );
+            for f in &opt_res.finalists {
+                let hv = &f.control_solution.heldout_validation;
+                println!(
+                    "  #{} {} ({}): feas={}, glare_ratio={:.3}, contrast={:.3}, P_elec={:.2}W, eta_opt={:.1}%, conv_diff={:.2}%",
+                    f.rank,
+                    f.design.family.family_label(),
+                    f.design.material.id,
+                    f.control_solution.quantized_feasible,
+                    hv.worst_glare_ratio,
+                    hv.min_contrast,
+                    f.electrical_power_w,
+                    f.optical_throughput * 100.0,
+                    f.convergence.diffuse_rel_delta_2_to_3 * 100.0
+                );
+            }
+
+            let mut policy_cmp = Vec::new();
+            let mut detector_reports = Vec::new();
+            let mut calib_reports = Vec::new();
+            let mut replay_table = None;
+
+            if let Some(best) = opt_res.finalists.first() {
+                policy_cmp = compare_policies_on_design(
+                    &best.design,
+                    &envelope,
+                    &inputs,
+                    &constraints,
+                    rad_cfg,
+                )?;
+                let mut primary_inp = inputs[0].clone();
+                primary_inp.rig = envelope.rigs[0].canonical_rig.clone();
+                primary_inp.poses = envelope.rigs[0].canonical_poses.clone();
+                primary_inp.target_origin_offset_m = [0.0; 3];
+                primary_inp.canonicalize_rig = false;
+
+                let all_idx: Vec<usize> = (0..primary_inp.poses.len()).collect();
+                let tr = build_station_transport(
+                    &best.design,
+                    Some(QuadratureSpec::medium()),
+                    &[(&primary_inp, all_idx.as_slice())],
+                    &TransportBuildConfig {
+                        radiosity: rad_cfg,
+                        ..TransportBuildConfig::default()
+                    },
+                );
+                let drives = best
+                    .control_solution
+                    .per_pose_commands
+                    .first()
+                    .and_then(|p| p.shots.first())
+                    .map(|s| s.quantized_drives.clone())
+                    .unwrap_or_else(|| vec![0.5; tr.linear_model.n_channels()]);
+
+                let vol_field = evaluate_volume_illumination_field(
+                    &best.design,
+                    &tr,
+                    &drives,
+                    &envelope,
+                    &primary_inp.target.material,
+                    &VolumeFieldSpec::default(),
+                );
+                let svg = render_volume_illustration_svg(&vol_field, &best.design, &envelope);
+                let png = render_volume_illustration_png(&vol_field, &best.design, &envelope);
+                fs::write(out_dir.join("volume_finalist.svg"), svg)?;
+                png.save(out_dir.join("volume_finalist.png"))?;
+
+                replay_table = Some(build_hardware_replay_table(
+                    &best.design,
+                    &best.control_solution,
+                    &constraints,
+                    0.5,
+                    2.5,
+                    false,
+                ));
+
+                if let Some(dir_ref) = opt_res
+                    .finalists
+                    .iter()
+                    .find(|f| f.family == CandidateFamilyKind::DirectRingReference)
+                {
+                    let tr_d = build_station_transport(
+                        &dir_ref.design,
+                        Some(QuadratureSpec::coarse()),
+                        &[(&primary_inp, all_idx.as_slice())],
+                        &TransportBuildConfig::default(),
+                    );
+                    let d_drives = dir_ref
+                        .control_solution
+                        .per_pose_commands
+                        .first()
+                        .and_then(|p| p.shots.first())
+                        .map(|s| s.quantized_drives.clone())
+                        .unwrap_or_else(|| vec![0.5; tr_d.linear_model.n_channels()]);
+                    let vf_d = evaluate_volume_illumination_field(
+                        &dir_ref.design,
+                        &tr_d,
+                        &d_drives,
+                        &envelope,
+                        &primary_inp.target.material,
+                        &VolumeFieldSpec::default(),
+                    );
+                    fs::write(
+                        out_dir.join("volume_direct_ref.svg"),
+                        render_volume_illustration_svg(&vf_d, &dir_ref.design, &envelope),
+                    )?;
+                    render_volume_illustration_png(&vf_d, &dir_ref.design, &envelope)
+                        .save(out_dir.join("volume_direct_ref.png"))?;
+                }
+
+                if verify_detectors {
+                    for (ri, rv) in envelope.rigs.iter().enumerate() {
+                        if rv.priority != RigPriority::PrimaryHard {
+                            continue;
+                        }
+                        let mut rig_in = inputs[ri].clone();
+                        rig_in.rig = rv.canonical_rig.clone();
+                        rig_in.poses = rv.canonical_poses.clone();
+                        rig_in.target_origin_offset_m = [0.0; 3];
+                        rig_in.canonicalize_rig = false;
+                        let pose_sub: Vec<usize> = rv
+                            .split
+                            .coarse_opt_indices
+                            .iter()
+                            .copied()
+                            .take(5)
+                            .collect();
+                        let tr_r = build_station_transport(
+                            &best.design,
+                            Some(QuadratureSpec::coarse()),
+                            &[(&rig_in, pose_sub.as_slice())],
+                            &TransportBuildConfig::default(),
+                        );
+                        let det_rep = verify_station_detectors(
+                            &rig_in,
+                            &best.design,
+                            &tr_r,
+                            &best.control_solution,
+                            &pose_sub,
+                            &RenderOptions {
+                                supersample: 1,
+                                add_noise: true,
+                                seed,
+                                apply_psf: true,
+                                apply_cover_parallax: false,
+                            },
+                            1,
+                        )?;
+                        println!(
+                            "  Detector [{}]: completeness={:.1}%, rms={:.3} px, p95={:.3} px, bias=({:.3},{:.3})",
+                            rv.rig_id,
+                            det_rep.overall_completeness * 100.0,
+                            det_rep.overall_rms_error_px,
+                            det_rep.overall_p95_error_px,
+                            det_rep.mean_bias_px[0],
+                            det_rep.mean_bias_px[1]
+                        );
+                        if verify_calibration && !det_rep.observation_bundle.observations.is_empty()
+                        {
+                            let n_sub = pose_sub.len();
+                            let split_k = (n_sub * 3 / 4).max(1).min(n_sub);
+                            let cal_rep = run_calibration_roundtrip(
+                                &det_rep.observation_bundle,
+                                &rig_in.rig,
+                                &rig_in.poses,
+                                &pose_sub[..split_k],
+                                &pose_sub[split_k..],
+                                &CalibrationSolveConfig {
+                                    max_iters: 12,
+                                    ..CalibrationSolveConfig::default()
+                                },
+                            )?;
+                            println!(
+                                "  Calibration [{}]: train_rms={:.3} px, heldout_rms={:.3} px, dfocal={:.2} px, drot={:.3}°",
+                                rv.rig_id,
+                                cal_rep.train_reproj_rms_px,
+                                cal_rep.heldout_reproj_rms_px,
+                                cal_rep.max_focal_err_px,
+                                cal_rep.max_rel_rot_err_deg
+                            );
+                            calib_reports.push(cal_rep);
+                        }
+                        detector_reports.push(det_rep);
+                    }
+                }
+            }
+
+            let mut csv = String::from(
+                "rank,family,material,feasible,worst_glare_ratio,min_contrast,electrical_w,optical_w,throughput,capture_ms,conv_diffuse_delta,conv_glare_delta\n",
+            );
+            for f in &opt_res.finalists {
+                let hv = &f.control_solution.heldout_validation;
+                csv.push_str(&format!(
+                    "{},{},{},{},{:.5},{:.5},{:.3},{:.3},{:.5},{:.3},{:.5},{:.5}\n",
+                    f.rank,
+                    f.design.family.family_label(),
+                    f.design.material.id,
+                    f.control_solution.quantized_feasible,
+                    hv.worst_glare_ratio,
+                    hv.min_contrast,
+                    f.electrical_power_w,
+                    f.optical_power_w,
+                    f.optical_throughput,
+                    f.capture_time_ms,
+                    f.convergence.diffuse_rel_delta_2_to_3,
+                    f.convergence.glare_rel_delta_2_to_3,
+                ));
+            }
+            fs::write(out_dir.join("comparison.csv"), csv)?;
+            let mut p_csv = String::from(
+                "policy,feasible,worst_glare_ratio,min_contrast,min_diffuse_wf,electrical_w,capture_ms\n",
+            );
+            for p in &policy_cmp {
+                let p_name = match &p.policy {
+                    ControlPolicy::Uniform => "uniform".to_string(),
+                    ControlPolicy::Static => "static".to_string(),
+                    ControlPolicy::Adaptive => "adaptive".to_string(),
+                    ControlPolicy::MultiShot { max_shots, .. } => format!("multi_shot_{max_shots}"),
+                };
+                let hv = &p.heldout_validation;
+                p_csv.push_str(&format!(
+                    "{},{},{:.5},{:.5},{:.5},{:.3},{:.3}\n",
+                    p_name,
+                    p.quantized_feasible,
+                    hv.worst_glare_ratio,
+                    hv.min_contrast,
+                    hv.min_diffuse_well_fraction,
+                    hv.total_electrical_power_w,
+                    hv.total_capture_time_ms
+                ));
+            }
+            fs::write(out_dir.join("policy_comparison.csv"), p_csv)?;
+            if let Some(rt) = &replay_table {
+                fs::write(
+                    out_dir.join("hardware_replay_dryrun.json"),
+                    serde_json::to_string_pretty(rt)?,
+                )?;
+            }
+            let study_payload = serde_json::json!({
+                "seed": seed,
+                "wavelength_nm": wavelength_nm,
+                "secondary_wavelength_nm": secondary_wavelength_nm,
+                "constraints": constraints,
+                "optimization": opt_res,
+                "policy_comparison": policy_cmp,
+                "detector_reports": detector_reports,
+                "calibration_reports": calib_reports,
+            });
+            fs::write(
+                out_dir.join("study_report.json"),
+                serde_json::to_string_pretty(&study_payload)?,
+            )?;
+            println!("Wrote annular study outputs to {}", out_dir.display());
+        }
+        Commands::VerifyCalibration { scene, out } => {
+            let cfg = load_scene(&scene)?;
+            let rig_in = RigStationInput::from_scene("scene", &cfg, RigPriority::PrimaryHard);
+            let design = AnnularStationDesign::default();
+            let all_idx: Vec<usize> = (0..rig_in.poses.len()).collect();
+            let tr = build_station_transport(
+                &design,
+                Some(QuadratureSpec::coarse()),
+                &[(&rig_in, all_idx.as_slice())],
+                &TransportBuildConfig::default(),
+            );
+            let sol = calib_light_core::solve_station_control(
+                &design,
+                &tr.linear_model,
+                &ControlPolicy::Static,
+                &ControlConstraints::default(),
+                &all_idx,
+                &[],
+                false,
+            )?;
+            let det = verify_station_detectors(
+                &rig_in,
+                &design,
+                &tr,
+                &sol,
+                &all_idx,
+                &RenderOptions {
+                    supersample: 1,
+                    add_noise: false,
+                    seed: 42,
+                    apply_psf: true,
+                    apply_cover_parallax: false,
+                },
+                1,
+            )?;
+            let split_k = (all_idx.len() * 3 / 4).max(1);
+            let cal = run_calibration_roundtrip(
+                &det.observation_bundle,
+                &rig_in.rig,
+                &rig_in.poses,
+                &all_idx[..split_k],
+                &all_idx[split_k..],
+                &CalibrationSolveConfig::default(),
+            )?;
+            fs::write(&out, serde_json::to_string_pretty(&cal)?)?;
+            println!(
+                "Calibration round-trip: train_rms={:.4} px, heldout_rms={:.4} px",
+                cal.train_reproj_rms_px, cal.heldout_reproj_rms_px
+            );
+        }
     }
     if false {
         bail!("unreachable");
@@ -426,6 +953,49 @@ mod tests {
         })
         .unwrap();
         assert!(csv_path.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_derive_volume_and_annular_study_smoke() {
+        let dir = std::env::temp_dir().join("calib_light_cli_station_smoke");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let vol_json = dir.join("work_volume.json");
+        run(Cli {
+            command: Commands::DeriveVolume {
+                rigs: vec!["tricam_compact_rig".into()],
+                secondary: vec!["stereo_highres_cmount".into()],
+                clearance_mm: 6.0,
+                fov_margin_deg: 2.0,
+                out: vol_json.clone(),
+            },
+        })
+        .unwrap();
+        assert!(vol_json.exists());
+
+        let study_dir = dir.join("study");
+        run(Cli {
+            command: Commands::AnnularStudy {
+                rigs: vec!["tricam_compact_rig".into()],
+                secondary: vec![],
+                wavelength_nm: 405.0,
+                secondary_wavelength_nm: None,
+                policy: "static".into(),
+                max_evals_per_family: 2,
+                seed: 42,
+                radiosity: false,
+                verify_detectors: false,
+                verify_calibration: false,
+                out_dir: study_dir.clone(),
+            },
+        })
+        .unwrap();
+        assert!(study_dir.join("study_report.json").exists());
+        assert!(study_dir.join("comparison.csv").exists());
+        assert!(study_dir.join("volume_finalist.svg").exists());
+        assert!(study_dir.join("volume_finalist.png").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

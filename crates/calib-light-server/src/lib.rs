@@ -1,7 +1,10 @@
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
-use axum::extract::{DefaultBodyLimit, Path};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -9,20 +12,27 @@ use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use calib_light_core::{
-    AutoExposeResult, BrdfEvalReport, BrdfEvalRequest, CameraImageMetrics, CameraRig, CoreError,
-    GroupOptimizationResult, ImportedCalibration, IrradianceGrid, LayoutComparison,
-    LayoutGeneratorParams, LightSource, LightingLayout, MaterialPreset, NamedPose, Pose3,
-    PoseSweepResult, PresetSummary, ProjectedFeatureGt, RenderOptions, ResolvedModifier3d,
-    ResolvedSource, RigGeneratorParams, SceneConfig, SensorTemplate, SensorTilt, SuiteEvalRequest,
-    SuiteIntegralMetrics, SystemOptimizationRequest, SystemOptimizationResult, compare_layouts,
-    compute_target_irradiance, evaluate_lighting_suite, evaluate_pose_sweep, generate_camera_rig,
-    generate_layout, get_preset, import_vision_calibration_json, list_material_presets,
-    list_presets, optimize_group_scales, optimize_lighting_system, render_camera_image,
-    resolve_world_lighting, suggest_camera_exposure, sweep_to_csv,
+    AnnularStationDesign, AutoExposeResult, BrdfEvalReport, BrdfEvalRequest, CameraImageMetrics,
+    CameraRig, ControlConstraints, ControlPolicy, ControlSolution, CoreError, ExclusionReport,
+    GroupOptimizationResult, HardwareReplayTable, ImportedCalibration, IrradianceGrid,
+    LayoutComparison, LayoutGeneratorParams, LightSource, LightingLayout, MaterialPreset,
+    NamedPose, Pose3, PoseSweepResult, PresetSummary, ProjectedFeatureGt, QuadratureSpec,
+    RadiosityConfig, RenderOptions, ResolvedModifier3d, ResolvedSource, RigGeneratorParams,
+    RigPriority, RigStationInput, SceneConfig, SensorTemplate, SensorTilt,
+    StationEnvelopeConstraints, StationOptimizationRequest, StationOptimizationResult,
+    SuiteEvalRequest, SuiteIntegralMetrics, SystemOptimizationRequest, SystemOptimizationResult,
+    TransportBuildConfig, VolumeFieldSpec, VolumeIlluminationField, build_hardware_replay_table,
+    build_station_transport, combine_station_envelopes, compare_layouts, compute_target_irradiance,
+    evaluate_exclusion_analysis, evaluate_lighting_suite, evaluate_pose_sweep,
+    evaluate_volume_illumination_field, generate_camera_rig, generate_layout, get_preset,
+    import_vision_calibration_json, list_material_presets, list_presets, optimize_annular_station,
+    optimize_group_scales, optimize_lighting_system, render_camera_image, resolve_world_lighting,
+    solve_station_control, suggest_camera_exposure, sweep_to_csv,
 };
 use calib_light_eval::{
-    DetectorEvalReport, EvalError, SweepDetectorSummary, evaluate_sweep_detectors,
-    evaluate_synthetic_image,
+    CalibrationRoundTripReport, CalibrationSolveConfig, DetectorEvalReport, EvalError,
+    StationDetectorVerificationReport, SweepDetectorSummary, evaluate_sweep_detectors,
+    evaluate_synthetic_image, run_calibration_roundtrip, verify_station_detectors,
 };
 use image::ImageEncoder;
 use image::codecs::png::PngEncoder;
@@ -595,6 +605,10 @@ pub struct OptimizeVerifyDetectorRequest {
     pub optimized_lighting: LightingLayout,
     #[serde(default)]
     pub camera_id: Option<String>,
+    #[serde(default)]
+    pub render_options: Option<RenderOptions>,
+    #[serde(default)]
+    pub all_poses: bool,
 }
 
 #[derive(Serialize)]
@@ -604,52 +618,510 @@ pub struct OptimizeVerifyDetectorResponse {
     pub after_metrics: CameraImageMetrics,
     pub before_detector: DetectorEvalReport,
     pub after_detector: DetectorEvalReport,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_sweep_detector: Option<SweepDetectorSummary>,
 }
 
 async fn system_optimize(
     Json(req): Json<SystemOptimizationRequest>,
 ) -> Result<Json<SystemOptimizationResult>, ApiError> {
-    Ok(Json(optimize_lighting_system(&req)?))
+    tokio::task::spawn_blocking(move || optimize_lighting_system(&req))
+        .await
+        .map_err(|e| ApiError::bad_request(format!("optimization task failed: {e}")))?
+        .map(Json)
+        .map_err(ApiError::from)
 }
 
 async fn optimize_verify_detector(
     Json(req): Json<OptimizeVerifyDetectorRequest>,
 ) -> Result<Json<OptimizeVerifyDetectorResponse>, ApiError> {
-    let cam_before = select_camera(&req.scene, req.camera_id.as_deref())?;
-    let mut after_scene = req.scene.clone();
-    after_scene.lighting = req.optimized_lighting;
-    let cam_after = select_camera(&after_scene, req.camera_id.as_deref())?;
-    let compiled = req.scene.target.pattern.compile()?;
-    let opts = RenderOptions {
-        supersample: 2,
-        add_noise: false,
-        seed: 42,
-        apply_psf: true,
-        apply_cover_parallax: false,
-    };
-    let synth_before = render_camera_image(
-        &req.scene,
-        &compiled,
-        cam_before,
-        &req.scene.active_pose,
-        &opts,
-    )?;
-    let synth_after = render_camera_image(
-        &after_scene,
-        &compiled,
-        cam_after,
-        &after_scene.active_pose,
-        &opts,
-    )?;
-    let before_detector = evaluate_synthetic_image(&synth_before, &req.scene.target.pattern)?;
-    let after_detector = evaluate_synthetic_image(&synth_after, &after_scene.target.pattern)?;
-    Ok(Json(OptimizeVerifyDetectorResponse {
-        camera_id: cam_before.id.clone(),
-        before_metrics: synth_before.metrics,
-        after_metrics: synth_after.metrics,
-        before_detector,
-        after_detector,
+    tokio::task::spawn_blocking(move || {
+        let cam_before = select_camera(&req.scene, req.camera_id.as_deref())?.clone();
+        let mut after_scene = req.scene.clone();
+        after_scene.lighting = req.optimized_lighting;
+        let cam_after = select_camera(&after_scene, req.camera_id.as_deref())?.clone();
+        let compiled = req.scene.target.pattern.compile()?;
+        let opts = req.render_options.unwrap_or(RenderOptions {
+            supersample: 2,
+            add_noise: false,
+            seed: 42,
+            apply_psf: true,
+            apply_cover_parallax: false,
+        });
+        let synth_before = render_camera_image(
+            &req.scene,
+            &compiled,
+            &cam_before,
+            &req.scene.active_pose,
+            &opts,
+        )?;
+        let synth_after = render_camera_image(
+            &after_scene,
+            &compiled,
+            &cam_after,
+            &after_scene.active_pose,
+            &opts,
+        )?;
+        let before_detector = evaluate_synthetic_image(&synth_before, &req.scene.target.pattern)?;
+        let after_detector = evaluate_synthetic_image(&synth_after, &after_scene.target.pattern)?;
+        let after_sweep_detector = if req.all_poses {
+            let sweep = evaluate_pose_sweep(&after_scene, 16, 16, &opts)?;
+            Some(evaluate_sweep_detectors(&after_scene, &sweep, &opts)?)
+        } else {
+            None
+        };
+        Ok(OptimizeVerifyDetectorResponse {
+            camera_id: cam_before.id,
+            before_metrics: synth_before.metrics,
+            after_metrics: synth_after.metrics,
+            before_detector,
+            after_detector,
+            after_sweep_detector,
+        })
+    })
+    .await
+    .map_err(|e| ApiError::bad_request(format!("verify task failed: {e}")))?
+    .map(Json)
+}
+
+// ============================================================================
+// Annular Station, Work Volume, Exclusion, Volumetric Field & Async Jobs
+// ============================================================================
+
+#[derive(Clone, Default)]
+struct AppState {
+    jobs: Arc<Mutex<HashMap<String, StationOptJobEntry>>>,
+    next_job_id: Arc<AtomicU64>,
+}
+
+struct StationOptJobEntry {
+    status: String,
+    cancel_flag: Arc<AtomicBool>,
+    result: Option<StationOptimizationResult>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct DeriveVolumeRequest {
+    pub rigs: Vec<RigStationInput>,
+    #[serde(default = "default_clearance_m")]
+    pub mechanical_clearance_m: f64,
+    #[serde(default = "default_fov_margin_deg")]
+    pub fov_margin_deg: f64,
+}
+
+fn default_clearance_m() -> f64 {
+    0.006
+}
+fn default_fov_margin_deg() -> f64 {
+    2.0
+}
+
+async fn derive_volume_endpoint(
+    Json(req): Json<DeriveVolumeRequest>,
+) -> Result<Json<StationEnvelopeConstraints>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        combine_station_envelopes(&req.rigs, req.mechanical_clearance_m, req.fov_margin_deg)
+    })
+    .await
+    .map_err(|e| ApiError::bad_request(format!("derive volume failed: {e}")))?
+    .map(Json)
+    .map_err(ApiError::from)
+}
+
+#[derive(Deserialize)]
+pub struct StationExclusionRequest {
+    pub scene: SceneConfig,
+    pub design: AnnularStationDesign,
+    #[serde(default)]
+    pub drives: Option<Vec<f64>>,
+    #[serde(default)]
+    pub radiosity: RadiosityConfig,
+}
+
+async fn station_exclusion_endpoint(
+    Json(req): Json<StationExclusionRequest>,
+) -> Result<Json<ExclusionReport>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        let rig_in = RigStationInput::from_scene("active", &req.scene, RigPriority::PrimaryHard);
+        let all_idx: Vec<usize> = (0..rig_in.poses.len()).collect();
+        let tr = build_station_transport(
+            &req.design,
+            None,
+            &[(&rig_in, all_idx.as_slice())],
+            &TransportBuildConfig {
+                radiosity: req.radiosity,
+                ..TransportBuildConfig::default()
+            },
+        );
+        let drives = req
+            .drives
+            .unwrap_or_else(|| vec![0.75; tr.linear_model.n_channels()]);
+        let poses_ref: Vec<(&str, usize, Pose3)> = rig_in
+            .poses
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.name.as_str(), i, p.pose))
+            .collect();
+        Ok::<_, ApiError>(evaluate_exclusion_analysis(
+            &rig_in.id,
+            &rig_in.rig,
+            &poses_ref,
+            rig_in.target.width_m,
+            rig_in.target.height_m,
+            &rig_in.target.material,
+            &rig_in.tool,
+            &req.design,
+            &tr,
+            &drives,
+            5,
+            5,
+        ))
+    })
+    .await
+    .map_err(|e| ApiError::bad_request(format!("exclusion failed: {e}")))?
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+pub struct StationVolumeFieldRequest {
+    pub envelope: StationEnvelopeConstraints,
+    pub design: AnnularStationDesign,
+    pub drives: Vec<f64>,
+    #[serde(default)]
+    pub spec: VolumeFieldSpec,
+}
+
+async fn station_volume_field_endpoint(
+    Json(req): Json<StationVolumeFieldRequest>,
+) -> Result<Json<VolumeIlluminationField>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        let dummy_rig = req
+            .envelope
+            .rigs
+            .first()
+            .map(|rv| RigStationInput {
+                id: rv.rig_id.clone(),
+                name: rv.rig_name.clone(),
+                priority: rv.priority,
+                weight: rv.weight,
+                rig: rv.canonical_rig.clone(),
+                target: get_preset("tricam_compact_rig")
+                    .unwrap_or_else(|| get_preset("upward_eink_mono").unwrap())
+                    .target,
+                poses: rv.canonical_poses.clone(),
+                target_origin_offset_m: [0.0; 3],
+                station_se3_rig_override: None,
+                canonicalize_rig: false,
+                tool: Default::default(),
+            })
+            .ok_or_else(|| ApiError::bad_request("envelope has zero rigs"))?;
+        let idx = vec![0_usize];
+        let tr = build_station_transport(
+            &req.design,
+            Some(QuadratureSpec::coarse()),
+            &[(&dummy_rig, idx.as_slice())],
+            &TransportBuildConfig::default(),
+        );
+        Ok(evaluate_volume_illumination_field(
+            &req.design,
+            &tr,
+            &req.drives,
+            &req.envelope,
+            &dummy_rig.target.material,
+            &req.spec,
+        ))
+    })
+    .await
+    .map_err(|e| ApiError::bad_request(format!("volume field failed: {e}")))?
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+pub struct StationControlRequest {
+    pub design: AnnularStationDesign,
+    pub rig_inputs: Vec<RigStationInput>,
+    #[serde(default)]
+    pub policy: ControlPolicy,
+    #[serde(default)]
+    pub constraints: ControlConstraints,
+    #[serde(default)]
+    pub radiosity: RadiosityConfig,
+}
+
+async fn station_control_endpoint(
+    Json(req): Json<StationControlRequest>,
+) -> Result<Json<ControlSolution>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        let env = combine_station_envelopes(&req.rig_inputs, 0.006, 2.0)?;
+        let mut can_inputs = Vec::new();
+        let mut train_all = Vec::new();
+        let mut val_all = Vec::new();
+        let mut all_slices = Vec::new();
+        for (i, rv) in env.rigs.iter().enumerate() {
+            let mut inp = req.rig_inputs[i].clone();
+            inp.rig = rv.canonical_rig.clone();
+            inp.poses = rv.canonical_poses.clone();
+            inp.target_origin_offset_m = [0.0; 3];
+            inp.canonicalize_rig = false;
+            can_inputs.push(inp);
+            let mut c = rv.split.train_indices.clone();
+            c.extend(rv.split.validation_indices.iter().copied());
+            c.sort_unstable();
+            c.dedup();
+            train_all.extend(rv.split.train_indices.iter().copied());
+            val_all.extend(rv.split.validation_indices.iter().copied());
+            all_slices.push(c);
+        }
+        let refs: Vec<(&RigStationInput, &[usize])> = can_inputs
+            .iter()
+            .zip(all_slices.iter())
+            .map(|(a, b)| (a, b.as_slice()))
+            .collect();
+        let tr = build_station_transport(
+            &req.design,
+            None,
+            &refs,
+            &TransportBuildConfig {
+                radiosity: req.radiosity,
+                ..TransportBuildConfig::default()
+            },
+        );
+        solve_station_control(
+            &req.design,
+            &tr.linear_model,
+            &req.policy,
+            &req.constraints,
+            &train_all,
+            &val_all,
+            false,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::bad_request(format!("control solve failed: {e}")))?
+    .map(Json)
+    .map_err(ApiError::from)
+}
+
+#[derive(Serialize)]
+pub struct StationOptStartResponse {
+    pub job_id: String,
+    pub status: String,
+}
+
+#[derive(Serialize)]
+pub struct StationOptStatusResponse {
+    pub job_id: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<StationOptimizationResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+async fn station_optimize_start(
+    State(state): State<AppState>,
+    Json(req): Json<StationOptimizationRequest>,
+) -> Json<StationOptStartResponse> {
+    let seq = state.next_job_id.fetch_add(1, Ordering::Relaxed) + 1;
+    let job_id = format!("opt_{seq}");
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    {
+        let mut map = state.jobs.lock().unwrap();
+        if map.len() > 32 {
+            map.clear();
+        }
+        map.insert(
+            job_id.clone(),
+            StationOptJobEntry {
+                status: "running".into(),
+                cancel_flag: Arc::clone(&cancel_flag),
+                result: None,
+                error: None,
+            },
+        );
+    }
+
+    let state_bg = state.clone();
+    let jid_bg = job_id.clone();
+    tokio::spawn(async move {
+        let flag = Arc::clone(&cancel_flag);
+        let res =
+            tokio::task::spawn_blocking(move || optimize_annular_station(&req, Some(&flag))).await;
+        let mut map = state_bg.jobs.lock().unwrap();
+        if let Some(entry) = map.get_mut(&jid_bg) {
+            match res {
+                Ok(Ok(r)) => {
+                    entry.status = if r.cancelled {
+                        "cancelled".into()
+                    } else {
+                        "completed".into()
+                    };
+                    entry.result = Some(r);
+                }
+                Ok(Err(e)) => {
+                    entry.status = "failed".into();
+                    entry.error = Some(e.to_string());
+                }
+                Err(e) => {
+                    entry.status = "failed".into();
+                    entry.error = Some(format!("join error: {e}"));
+                }
+            }
+        }
+    });
+
+    Json(StationOptStartResponse {
+        job_id,
+        status: "running".into(),
+    })
+}
+
+async fn station_optimize_status(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+) -> Result<Json<StationOptStatusResponse>, ApiError> {
+    let map = state.jobs.lock().unwrap();
+    let entry = map
+        .get(&job_id)
+        .ok_or_else(|| ApiError::not_found(format!("unknown job '{job_id}'")))?;
+    Ok(Json(StationOptStatusResponse {
+        job_id,
+        status: entry.status.clone(),
+        result: entry.result.clone(),
+        error: entry.error.clone(),
     }))
+}
+
+async fn station_optimize_cancel(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+) -> Result<Json<StationOptStartResponse>, ApiError> {
+    let mut map = state.jobs.lock().unwrap();
+    let entry = map
+        .get_mut(&job_id)
+        .ok_or_else(|| ApiError::not_found(format!("unknown job '{job_id}'")))?;
+    entry.cancel_flag.store(true, Ordering::Relaxed);
+    entry.status = "cancelling".into();
+    Ok(Json(StationOptStartResponse {
+        job_id,
+        status: entry.status.clone(),
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct StationVerifyRequest {
+    pub rig_input: RigStationInput,
+    pub design: AnnularStationDesign,
+    pub control_solution: ControlSolution,
+    #[serde(default)]
+    pub pose_indices: Vec<usize>,
+    #[serde(default)]
+    pub render_options: Option<RenderOptions>,
+    #[serde(default = "default_trials")]
+    pub noise_trials: usize,
+    #[serde(default)]
+    pub run_calibration_roundtrip: bool,
+}
+
+fn default_trials() -> usize {
+    1
+}
+
+#[derive(Serialize)]
+pub struct StationVerifyResponse {
+    pub detector_report: StationDetectorVerificationReport,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibration_report: Option<CalibrationRoundTripReport>,
+}
+
+async fn station_verify_endpoint(
+    Json(req): Json<StationVerifyRequest>,
+) -> Result<Json<StationVerifyResponse>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        let pose_idx: Vec<usize> = if req.pose_indices.is_empty() {
+            (0..req.rig_input.poses.len()).collect()
+        } else {
+            req.pose_indices
+        };
+        let tr = build_station_transport(
+            &req.design,
+            None,
+            &[(&req.rig_input, pose_idx.as_slice())],
+            &TransportBuildConfig::default(),
+        );
+        let opts = req.render_options.unwrap_or(RenderOptions {
+            supersample: 1,
+            add_noise: true,
+            seed: 42,
+            apply_psf: true,
+            apply_cover_parallax: false,
+        });
+        let detector_report = verify_station_detectors(
+            &req.rig_input,
+            &req.design,
+            &tr,
+            &req.control_solution,
+            &pose_idx,
+            &opts,
+            req.noise_trials,
+        )?;
+        let calibration_report = if req.run_calibration_roundtrip
+            && !detector_report.observation_bundle.observations.is_empty()
+            && pose_idx.len() >= 3
+        {
+            let k = (pose_idx.len() * 3 / 4).max(1).min(pose_idx.len());
+            Some(run_calibration_roundtrip(
+                &detector_report.observation_bundle,
+                &req.rig_input.rig,
+                &req.rig_input.poses,
+                &pose_idx[..k],
+                &pose_idx[k..],
+                &CalibrationSolveConfig::default(),
+            )?)
+        } else {
+            None
+        };
+        Ok::<_, ApiError>(StationVerifyResponse {
+            detector_report,
+            calibration_report,
+        })
+    })
+    .await
+    .map_err(|e| ApiError::bad_request(format!("station verify failed: {e}")))?
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+pub struct ReplayExportRequest {
+    pub design: AnnularStationDesign,
+    pub control_solution: ControlSolution,
+    #[serde(default)]
+    pub constraints: ControlConstraints,
+    #[serde(default = "default_amb")]
+    pub ambient_w_m2: f64,
+    #[serde(default = "default_settle")]
+    pub settle_ms: f64,
+    #[serde(default)]
+    pub is_calibrated: bool,
+}
+
+fn default_amb() -> f64 {
+    0.5
+}
+fn default_settle() -> f64 {
+    2.5
+}
+
+async fn station_replay_export(Json(req): Json<ReplayExportRequest>) -> Json<HardwareReplayTable> {
+    Json(build_hardware_replay_table(
+        &req.design,
+        &req.control_solution,
+        &req.constraints,
+        req.ambient_w_m2,
+        req.settle_ms,
+        req.is_calibrated,
+    ))
 }
 
 async fn export_csv(Json(req): Json<CsvExportRequest>) -> impl IntoResponse {
@@ -707,6 +1179,7 @@ async fn serve_embedded_web(uri: axum::http::Uri) -> Response {
 
 /// Build the complete Axum router for CalibLight API + optional static SPA directory.
 pub fn build_router(static_dir: Option<PathBuf>) -> Router {
+    let state = AppState::default();
     let api = Router::new()
         .route("/api/health", get(health))
         .route("/api/presets", get(presets_list))
@@ -731,7 +1204,26 @@ pub fn build_router(static_dir: Option<PathBuf>) -> Router {
         .route("/api/sweep", post(run_sweep))
         .route("/api/compare", post(run_compare))
         .route("/api/import/calibration-rs", post(import_calibration_rs))
-        .route("/api/export/csv", post(export_csv));
+        .route("/api/export/csv", post(export_csv))
+        .route("/api/work-volume/derive", post(derive_volume_endpoint))
+        .route("/api/station/exclusion", post(station_exclusion_endpoint))
+        .route(
+            "/api/station/volume-field",
+            post(station_volume_field_endpoint),
+        )
+        .route("/api/station/control", post(station_control_endpoint))
+        .route("/api/station/optimize/start", post(station_optimize_start))
+        .route(
+            "/api/station/optimize/{job_id}",
+            get(station_optimize_status),
+        )
+        .route(
+            "/api/station/optimize/{job_id}/cancel",
+            post(station_optimize_cancel),
+        )
+        .route("/api/station/verify", post(station_verify_endpoint))
+        .route("/api/station/replay/export", post(station_replay_export))
+        .with_state(state);
 
     let app = match static_dir {
         Some(dir) => {
@@ -784,7 +1276,12 @@ mod tests {
         let bytes = axum::body::to_bytes(resp.into_body(), 16 * 1024 * 1024)
             .await
             .unwrap();
-        let val: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let val: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            panic!(
+                "POST {uri} returned status {status} non-JSON body ({e}): {}",
+                String::from_utf8_lossy(&bytes)
+            )
+        });
         (status, val)
     }
 
@@ -810,7 +1307,7 @@ mod tests {
             .await
             .unwrap();
         let presets: Vec<PresetSummary> = serde_json::from_slice(&presets_bytes).unwrap();
-        assert_eq!(presets.len(), 4);
+        assert_eq!(presets.len(), 5);
 
         // 2. Irradiance + resolved 3D info
         let mut scene = get_preset("upward_eink_mono").unwrap();
@@ -1020,6 +1517,182 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         assert!(
             ver_val["after_detector"]["detection_rate"]
+                .as_f64()
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn station_endpoints_smoke() {
+        let app = build_router(None);
+        let tricam = calib_light_core::get_preset("tricam_compact_rig").unwrap();
+        let stereo = calib_light_core::get_preset("stereo_highres_cmount").unwrap();
+        let mut rig_primary = RigStationInput::from_scene(
+            "tricam",
+            &tricam,
+            calib_light_core::RigPriority::PrimaryHard,
+        );
+        rig_primary.poses.truncate(1);
+        let mut rig_sec = RigStationInput::from_scene(
+            "stereo",
+            &stereo,
+            calib_light_core::RigPriority::SecondarySoft,
+        );
+        rig_sec.poses.truncate(1);
+
+        // 1. /api/work-volume/derive
+        let (st, env_val) = json_post(
+            &app,
+            "/api/work-volume/derive",
+            serde_json::json!({
+                "rigs": [rig_primary, rig_sec],
+                "mechanical_clearance_m": 0.006,
+                "fov_margin_deg": 2.0
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let envelope: StationEnvelopeConstraints = serde_json::from_value(env_val).unwrap();
+        assert_eq!(envelope.rigs.len(), 2);
+
+        let design = AnnularStationDesign {
+            quadrature: calib_light_core::QuadratureSpec::coarse(),
+            ..AnnularStationDesign::default()
+        };
+
+        // 2. /api/station/exclusion
+        let (st, excl_val) = json_post(
+            &app,
+            "/api/station/exclusion",
+            serde_json::json!({
+                "scene": tricam,
+                "design": design
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(!excl_val["patch_summaries"].as_array().unwrap().is_empty());
+
+        // 3. /api/station/volume-field
+        let (st, vol_val) = json_post(
+            &app,
+            "/api/station/volume-field",
+            serde_json::json!({
+                "envelope": envelope,
+                "design": design,
+                "drives": vec![0.75; 16],
+                "spec": {
+                    "voxel_dims": [5, 5, 3],
+                    "axial_dims": [16, 12],
+                    "xy_slice_dims": [8, 8],
+                    "num_xy_slices": 3
+                }
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(vol_val["volume_mean_w_m2"].as_f64().unwrap() > 0.0);
+
+        // 4. /api/station/control
+        let (st, ctrl_val) = json_post(
+            &app,
+            "/api/station/control",
+            serde_json::json!({
+                "design": design,
+                "rig_inputs": [rig_primary],
+                "policy": { "kind": "static" },
+                "constraints": {
+                    "min_diffuse_well_fraction": 0.08,
+                    "min_michelson_contrast": 0.25,
+                    "max_glare_ratio_gamma": 0.65,
+                    "max_well_fraction": 0.92,
+                    "max_optical_power_w": 40.0,
+                    "max_electrical_power_w": 120.0,
+                    "exposure_bounds_ms": [0.2, 40.0],
+                    "power_penalty_lambda": 0.002,
+                    "pwm_bits": 10
+                }
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let control_sol: ControlSolution = serde_json::from_value(ctrl_val).unwrap();
+        assert!(control_sol.feasible);
+
+        // 5. /api/station/replay/export
+        let (st, rep_val) = json_post(
+            &app,
+            "/api/station/replay/export",
+            serde_json::json!({
+                "design": design,
+                "control_solution": control_sol,
+                "constraints": ControlConstraints::default()
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(!rep_val["records"].as_array().unwrap().is_empty());
+
+        // 6. /api/station/optimize/start + status poll + cancel
+        let (st, start_val) = json_post(
+            &app,
+            "/api/station/optimize/start",
+            serde_json::json!({
+                "envelope": envelope,
+                "rig_inputs": [rig_primary],
+                "candidate_families": ["annular_bowl"],
+                "max_evaluations_per_family": 2,
+                "verify_finalists": 1
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let job_id = start_val["job_id"].as_str().unwrap().to_string();
+
+        let (st, cancel_val) = json_post(
+            &app,
+            &format!("/api/station/optimize/{job_id}/cancel"),
+            serde_json::json!({}),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(cancel_val["status"], "cancelling");
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/station/optimize/{job_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // 7. /api/station/verify (detector report only for fast smoke test)
+        let (st, verify_val) = json_post(
+            &app,
+            "/api/station/verify",
+            serde_json::json!({
+                "rig_input": rig_primary,
+                "design": design,
+                "control_solution": control_sol,
+                "pose_indices": [0],
+                "render_options": {
+                    "supersample": 1,
+                    "add_noise": false,
+                    "seed": 42,
+                    "apply_psf": false,
+                    "apply_cover_parallax": false
+                },
+                "noise_trials": 1,
+                "run_calibration_roundtrip": false
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(
+            verify_val["detector_report"]["overall_completeness"]
                 .as_f64()
                 .is_some()
         );

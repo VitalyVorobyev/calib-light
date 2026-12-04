@@ -8,9 +8,10 @@ use crate::camera::{CameraSpec, PsfKernelKind};
 use crate::error::CoreError;
 use crate::geometry::Pose3;
 use crate::pattern::CompiledPattern;
-use crate::radiometry::evaluate_surface_electrons_with_baffles;
+use crate::radiometry::evaluate_surface_electrons_with_occluders;
 use crate::scene::SceneConfig;
-use crate::source::resolve_world_lighting;
+use crate::source::{ResolvedBaffle, ResolvedSource, resolve_world_lighting};
+use crate::visibility::PreparedOccluder;
 
 /// Options controlling synthetic camera image generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,6 +336,36 @@ pub fn render_camera_image(
     target_pose: &Pose3,
     opts: &RenderOptions,
 ) -> Result<SyntheticImage, CoreError> {
+    let resolved = resolve_world_lighting(
+        &scene.lighting,
+        &scene.rig.rig_se3_world,
+        &scene.rig.cameras,
+        target_pose,
+    );
+    render_camera_image_with_resolved(
+        scene,
+        compiled_pattern,
+        camera,
+        target_pose,
+        opts,
+        &resolved.sources,
+        &resolved.baffles,
+        &[],
+    )
+}
+
+/// Synthesize a quantitative linear camera frame using explicit resolved sources, baffles, and occluders.
+#[allow(clippy::too_many_arguments)]
+pub fn render_camera_image_with_resolved(
+    scene: &SceneConfig,
+    compiled_pattern: &CompiledPattern,
+    camera: &CameraSpec,
+    target_pose: &Pose3,
+    opts: &RenderOptions,
+    sources: &[ResolvedSource],
+    baffles: &[ResolvedBaffle],
+    occluders: &[PreparedOccluder],
+) -> Result<SyntheticImage, CoreError> {
     let w = camera.width_px as usize;
     let h = camera.height_px as usize;
     if w == 0 || h == 0 {
@@ -354,14 +385,6 @@ pub fn render_camera_image(
     let world_se3_cam = camera.world_se3_cam(&scene.rig.rig_se3_world);
     let cam_origin = Point3::from(world_se3_cam.translation.vector);
 
-    let resolved = resolve_world_lighting(
-        &scene.lighting,
-        &scene.rig.rig_se3_world,
-        &scene.rig.cameras,
-        target_pose,
-    );
-    let sources = &resolved.sources;
-    let baffles = &resolved.baffles;
     let ambient_w_m2 = scene.lighting.ambient.irradiance_w_m2.value.max(0.0);
     let ambient_nm = scene.lighting.ambient.wavelength_nm;
     let (wl_weighted, power_sum) = sources.iter().fold((0.0, 0.0), |(ws, ps), s| {
@@ -488,7 +511,7 @@ pub fn render_camera_image(
 
                         let cos_cam = dir_cam.z.clamp(0.0, 1.0);
                         let wo_world = -dir_world;
-                        let rad = evaluate_surface_electrons_with_baffles(
+                        let rad = evaluate_surface_electrons_with_occluders(
                             p_world,
                             n_world,
                             wo_world,
@@ -497,6 +520,7 @@ pub fn render_camera_image(
                             white_frac,
                             sources,
                             baffles,
+                            occluders,
                             ambient_w_m2,
                             ambient_nm,
                             &scene.target.material,

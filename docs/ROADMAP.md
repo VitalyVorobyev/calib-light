@@ -70,5 +70,5 @@ This roadmap tracks the incremental vertical slices from initial architecture th
     - **Linux (`x86_64`)**: `.AppImage`, `.deb`, and `.rpm` packages.
 - [x] **Versioning, CI/CD Matrix & Supply-Chain Integrity**:
   - Adopt Semantic Versioning (`v0.x` public previews through Phase 7 measurement-schema stabilization, then `v1.0.0`).
-  - Tag-triggered (`v*`) GitHub Actions release pipeline (`.github/workflows/release.yml`) building across `macos-14` (`aarch64` & `x86_64`), `ubuntu-22.04` (`x86_64`), and `windows-latest` (`x86_64`) with `SHA256SUMS.txt` checksums and installers.
+  - Tag-triggered (`v*`) GitHub Actions release pipeline (`.github/workflows/release.yml`) building across `macos-15` (`aarch64` & `x86_64`), `ubuntu-22.04` (`x86_64`), and `windows-latest` (`x86_64`) with `SHA256SUMS.txt` checksums and installers.
   - Publish `calib-light-core` and `calib-light-eval` crates to `crates.io` once `SceneConfig` and BRDF APIs reach `v1.0` stability.

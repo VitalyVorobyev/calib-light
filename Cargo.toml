@@ -26,6 +26,7 @@ calib-targets = { version = "0.18.0", default-features = false, features = ["ima
 chess-corners = { version = "2.1.0", default-features = false }
 clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+microlp = "0.8"
 nalgebra = { version = "0.34", features = ["serde-serialize"] }
 rand = { version = "0.10", default-features = false, features = ["std_rng"] }
 rayon = "1.12"

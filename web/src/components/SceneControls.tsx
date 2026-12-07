@@ -201,6 +201,7 @@ function shortPresetLabel(id: string, fallback: string): string {
   if (id === "stereo_highres_cmount") return "Stereo 50mm";
   if (id === "tricam_compact_rig") return "Tri-Cam 405";
   if (id === "scheimpflug_hex_rig") return "6-Cam Tilt";
+  if (id === "annular_station_study") return "Annular 405";
   return fallback.slice(0, 14);
 }
 
@@ -309,6 +310,13 @@ export function SceneControls() {
   const loadingAutoExpose = useCalibLightStore((s) => s.loadingAutoExpose);
   const renderOptions = useCalibLightStore((s) => s.renderOptions);
   const setRenderOptions = useCalibLightStore((s) => s.setRenderOptions);
+  const stationDesign = useCalibLightStore((s) => s.stationDesign);
+  const stationDrives = useCalibLightStore((s) => s.stationDrives);
+  const stationOverlayMode = useCalibLightStore((s) => s.stationOverlayMode);
+  const setStationOverlayMode = useCalibLightStore((s) => s.setStationOverlayMode);
+  const refreshStationAnalysis = useCalibLightStore((s) => s.refreshStationAnalysis);
+  const loadingStationAnalysis = useCalibLightStore((s) => s.loadingStationAnalysis);
+  const applyStationDesignToStudio = useCalibLightStore((s) => s.applyStationDesignToStudio);
 
   const [subTab, setSubTab] = useState<StudioSubTab>("scene");
   const [presetDialogOpen, setPresetDialogOpen] = useState(false);
@@ -1864,6 +1872,59 @@ export function SceneControls() {
                 aria-label="Ambient irradiance"
               />
             </Field>
+
+            <Disclosure summary="Annular Station & 8×2 Channels" defaultOpen={false}>
+              <div className="mt-2 flex flex-col gap-2">
+                <div className="text-[10px] leading-snug text-ink-3">
+                  {stationDesign.name} · {stationDesign.led_array.n_sectors} sectors ×{" "}
+                  {stationDesign.led_array.banks.length} banks (
+                  {stationDesign.led_array.banks[0]?.wavelength_nm ?? 405} nm)
+                </div>
+                <Field label="3D Station Overlay">
+                  <SegmentedControl
+                    value={stationOverlayMode}
+                    onValueChange={(v) =>
+                      setStationOverlayMode(
+                        v as "none" | "exclusion_margin" | "glare_sensitivity" | "volume_slices",
+                      )
+                    }
+                    options={[
+                      { value: "none", label: "Off" },
+                      { value: "exclusion_margin", label: "Exclusion" },
+                      { value: "glare_sensitivity", label: "Glare" },
+                      { value: "volume_slices", label: "3D Volume" },
+                    ]}
+                  />
+                </Field>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={loadingStationAnalysis}
+                    onClick={() => void refreshStationAnalysis()}
+                  >
+                    {loadingStationAnalysis ? "Analysing..." : "Analyze Station"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => applyStationDesignToStudio(stationDesign, stationDrives)}
+                  >
+                    Apply to Scene
+                  </Button>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {stationDrives.slice(0, 16).map((drv, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded border border-edge bg-panel px-1.5 py-1 text-center font-mono text-[9px] text-ink-2"
+                    >
+                      Ch{idx}: {(drv * 100).toFixed(0)}%
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </Disclosure>
 
             {uiMode === "expert" && (
               <>

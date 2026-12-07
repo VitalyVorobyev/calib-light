@@ -1,5 +1,8 @@
+pub mod annular_geom;
 pub mod camera;
+pub mod control;
 pub mod error;
+pub mod exclusion;
 pub mod geometry;
 pub mod importer;
 pub mod material;
@@ -8,19 +11,45 @@ pub mod optimize;
 pub mod pattern;
 pub mod presets;
 pub mod radiometry;
+pub mod replay;
 pub mod scene;
 pub mod source;
+pub mod station_optimize;
 pub mod suite;
 pub mod synth;
+pub mod transport;
 pub mod units;
+pub mod visibility;
+pub mod volume_field;
+pub mod work_volume;
 
+pub use annular_geom::{
+    AnnularLedArray, AnnularStationDesign, BaffleLipSpec, FeasibilityReport, GeometryViolation,
+    LedBankSpec, LedChannel, OccluderTriangle, QuadratureSpec, ReflectorMaterial,
+    ResolvedStationGeometry, StationCandidateFamily, StationOccluder, SurfacePatch, TransportMode,
+    build_led_channels, build_station_patches, camera_housing_occluders, check_station_feasibility,
+    target_and_tool_occluders,
+};
 pub use camera::{
     CameraRig, CameraSpec, DistortionModel, DofModelConfig, OpticalFilter, PsfKernelKind,
     SensorTilt,
 };
+pub use control::{
+    ControlConstraints, ControlPolicy, ControlSolution, ControlValidationSummary, PoseControlEntry,
+    RowConstraintViolation, ShotCommand, quantize_drives, solve_station_control,
+    validate_rows_against_constraints,
+};
 pub use error::CoreError;
+pub use exclusion::{
+    CameraPoseExclusionSummary, ExclusionReport, PatchExclusionSummary, WorstGlareAttribution,
+    evaluate_exclusion_analysis, reverse_mirror_direction,
+};
 pub use geometry::{NamedPose, Pose3, PoseSweepConfig, SweepAxis};
-pub use importer::{ImportedCalibration, SensorTemplate, import_vision_calibration_json};
+pub use importer::{
+    CanonicalizedRig, CanonicalizedRigSummary, ImportOptions, ImportedCalibration, SensorTemplate,
+    canonicalize_rig_to_station_frame, import_vision_calibration_json,
+    import_vision_calibration_path, import_vision_calibration_with_options, offset_target_poses,
+};
 pub use material::{
     BrdfAngleSample, BrdfComponents, BrdfEvalReport, BrdfEvalRequest, BrdfPolarGrid,
     BrdfSpectralSample, MaterialPreset, PolarizationComparisonRow, SurfaceModel, TargetMaterial,
@@ -46,9 +75,12 @@ pub use presets::{
 };
 pub use radiometry::{
     IrradianceGrid, IrradianceSummary, SurfaceRadianceSample, compute_target_irradiance,
-    evaluate_surface_electrons, evaluate_surface_electrons_with_baffles, is_occluded_by_baffles,
-    ray_hits_baffle, source_irradiance_at, source_irradiance_at_with_baffles,
+    evaluate_surface_electrons, evaluate_surface_electrons_with_baffles,
+    evaluate_surface_electrons_with_occluders, is_occluded_by_baffles, ray_hits_baffle,
+    ray_hits_baffle_with_eps, source_irradiance_at, source_irradiance_at_with_baffles,
+    source_irradiance_at_with_occluders,
 };
+pub use replay::{HardwareReplayRecord, HardwareReplayTable, build_hardware_replay_table};
 pub use scene::{SCENE_SCHEMA_VERSION, SceneConfig, TargetSpec};
 pub use source::{
     AimMode, AmbientConfig, BeamProfile, DiffuserKind, LayoutGeneratorParams, LayoutKind,
@@ -56,14 +88,41 @@ pub use source::{
     ResolvedBaffle, ResolvedLighting, ResolvedModifier3d, ResolvedSource, generate_layout,
     resolve_world_lighting, resolve_world_sources,
 };
+pub use station_optimize::{
+    CandidateFamilyKind, SecondaryRigEvalSummary, StationOptimizationRequest,
+    StationOptimizationResult, StationParetoPoint, ToleranceRobustnessReport,
+    VerifiedStationFinalist, compare_policies_on_design, new_cancel_token,
+    optimize_annular_station,
+};
 pub use suite::{
     CalibrationSetupItem, FastSceneProxyResult, SetupEvalSummary, SuiteEvalRequest,
     SuiteIntegralMetrics, SuiteThresholds, evaluate_lighting_suite, evaluate_scene_fast_proxy,
 };
 pub use synth::{
     CameraImageMetrics, ProjectedFeatureGt, RenderOptions, SyntheticImage, render_camera_image,
+    render_camera_image_with_resolved,
+};
+pub use transport::{
+    ChannelSpillSummary, ConvergenceLevelReport, LinearResponseModel, QuadratureConvergenceReport,
+    RadiosityConfig, RadiosityStats, ResponseRowId, StationTransport, TransportBuildConfig,
+    build_station_transport, evaluate_quadrature_convergence, evaluate_station_target_irradiance,
 };
 pub use units::{HC_J_NM, PLANCK_H, Provenance, SPEED_OF_LIGHT_C, SpectralCurve, Tagged};
+pub use visibility::{
+    CameraVisibilityDiagnostic, PreparedOccluder, SegmentClass, StationVisibilityDiagnostics,
+    VisibilityQueryResult, build_pose_occluders, evaluate_station_visibility_diagnostics,
+    query_disk_sampled_visibility, query_segment_visibility, segment_hits_prepared_occluder,
+};
+pub use volume_field::{
+    AxialSliceField, VolumeFieldSpec, VolumeIlluminationField, VolumeZSliceSummary,
+    evaluate_volume_illumination_field, render_volume_illustration_png,
+    render_volume_illustration_svg,
+};
+pub use work_volume::{
+    DerivedRigWorkVolume, PoseDistributionStats, RadialEnvelopeSample, RigPriority,
+    RigStationInput, StationEnvelopeConstraints, StratifiedPoseSplit, ToolEnvelopeSpec,
+    combine_station_envelopes, derive_rig_work_volume, stratify_calibration_poses,
+};
 
 #[cfg(test)]
 mod tests {

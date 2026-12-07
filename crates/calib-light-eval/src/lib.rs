@@ -1,5 +1,16 @@
+pub mod calibration_roundtrip;
 mod puzzleboard_eval;
 mod ringgrid_eval;
+pub mod study_verify;
+
+pub use calibration_roundtrip::{
+    CalibrationRoundTripReport, CalibrationSolveConfig, CameraCalibrationDrift,
+    run_calibration_roundtrip,
+};
+pub use study_verify::{
+    CalibrationObservation, CalibrationObservationBundle, CameraPoseDetectorVerification,
+    FeatureTrialStability, StationDetectorVerificationReport, verify_station_detectors,
+};
 
 use calib_light_core::{
     PoseSweepResult, RenderOptions, SceneConfig, SyntheticImage, TargetPattern, render_camera_image,

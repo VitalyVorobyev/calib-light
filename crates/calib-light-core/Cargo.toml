@@ -10,6 +10,7 @@ homepage.workspace = true
 description = "Radiometric illumination, camera rig, and calibration target simulation core for CalibLight"
 
 [dependencies]
+calib-light-physics = { workspace = true }
 calib-targets = { workspace = true }
 image = { workspace = true }
 nalgebra = { workspace = true }

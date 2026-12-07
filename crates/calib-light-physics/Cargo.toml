@@ -1,0 +1,19 @@
+[package]
+name = "calib-light-physics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Pure-Rust SI radiometry, BRDF/Fresnel polarization, thin-lens DoF optics, and EMVA 1288 sensor physics"
+
+[dependencies]
+nalgebra = { workspace = true }
+rand = { version = "0.10", default-features = false }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+rand = { workspace = true }

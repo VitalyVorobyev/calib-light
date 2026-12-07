@@ -1,18 +1,14 @@
-pub mod camera;
-pub mod error;
-pub mod geometry;
+pub use calib_light_physics::{camera, error, geometry, material, sensor, source, units};
+
 pub mod importer;
-pub mod material;
 pub mod metrics;
 pub mod optimize;
 pub mod pattern;
 pub mod presets;
 pub mod radiometry;
 pub mod scene;
-pub mod source;
 pub mod suite;
 pub mod synth;
-pub mod units;
 
 pub use camera::{
     CameraRig, CameraSpec, DistortionModel, DofModelConfig, OpticalFilter, PsfKernelKind,

@@ -337,6 +337,7 @@ dependencies = [
 name = "calib-light-core"
 version = "0.2.0"
 dependencies = [
+ "calib-light-physics",
  "calib-targets",
  "image",
  "nalgebra 0.34.2",
@@ -358,6 +359,16 @@ dependencies = [
  "image",
  "rayon",
  "ringgrid",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "calib-light-physics"
+version = "0.2.0"
+dependencies = [
+ "nalgebra 0.34.2",
+ "rand 0.10.4",
  "serde",
  "thiserror",
 ]

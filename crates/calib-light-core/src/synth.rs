@@ -1,6 +1,6 @@
 use nalgebra::{Point3, Vector3};
+use rand::SeedableRng;
 use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +10,7 @@ use crate::geometry::Pose3;
 use crate::pattern::CompiledPattern;
 use crate::radiometry::evaluate_surface_electrons_with_baffles;
 use crate::scene::SceneConfig;
+use crate::sensor::{build_1d_psf_kernel, readout_pixel_emva1288};
 use crate::source::resolve_world_lighting;
 
 /// Options controlling synthetic camera image generation.
@@ -134,32 +135,6 @@ impl SyntheticImage {
     }
 }
 
-fn build_1d_kernel(sigma: f64, kernel_kind: PsfKernelKind) -> Vec<f64> {
-    let radius = match kernel_kind {
-        PsfKernelKind::Gaussian => (sigma * 3.0).ceil() as isize,
-        PsfKernelKind::PillboxDisk => (sigma * 2.4).ceil() as isize,
-    }
-    .max(1);
-    let mut kernel = Vec::with_capacity((2 * radius + 1) as usize);
-    let mut ksum = 0.0;
-    for k in -radius..=radius {
-        let kf = k as f64;
-        let v = match kernel_kind {
-            PsfKernelKind::Gaussian => (-0.5 * (kf / sigma).powi(2)).exp(),
-            // Super-Gaussian flat-top approximation to geometric defocus disk MTF.
-            PsfKernelKind::PillboxDisk => (-0.5 * (kf.abs() / (1.20 * sigma)).powi(4)).exp(),
-        };
-        kernel.push(v);
-        ksum += v;
-    }
-    if ksum > 0.0 {
-        for v in &mut kernel {
-            *v /= ksum;
-        }
-    }
-    kernel
-}
-
 fn convolve_separable_aniso(
     buf: &[f64],
     w: usize,
@@ -173,7 +148,7 @@ fn convolve_separable_aniso(
     }
 
     let tmp = if sigma_x > 0.05 {
-        let kx = build_1d_kernel(sigma_x, kernel_kind);
+        let kx = build_1d_psf_kernel(sigma_x, kernel_kind);
         let rx = ((kx.len() - 1) / 2) as isize;
         let mut t = vec![0.0_f64; w * h];
         t.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
@@ -196,7 +171,7 @@ fn convolve_separable_aniso(
     if sigma_y <= 0.05 {
         return tmp;
     }
-    let ky = build_1d_kernel(sigma_y, kernel_kind);
+    let ky = build_1d_psf_kernel(sigma_y, kernel_kind);
     let ry = ((ky.len() - 1) / 2) as isize;
     let mut out = vec![0.0_f64; w * h];
     out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
@@ -297,34 +272,6 @@ fn convolve_spatially_varying_psf(
             (1.0 - t) * level_bufs[lo][i] + t * level_bufs[hi][i]
         })
         .collect()
-}
-
-fn sample_standard_normal(rng: &mut StdRng) -> f64 {
-    let u1: f64 = rng.random::<f64>().clamp(1e-12, 1.0 - 1e-12);
-    let u2: f64 = rng.random::<f64>();
-    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
-}
-
-fn sample_poisson(rng: &mut StdRng, lambda: f64) -> f64 {
-    if lambda <= 0.0 {
-        return 0.0;
-    }
-    if lambda < 30.0 {
-        let l = (-lambda).exp();
-        let mut k = 0_u32;
-        let mut p = 1.0;
-        loop {
-            k += 1;
-            p *= rng.random::<f64>();
-            if p <= l {
-                return (k - 1) as f64;
-            }
-        }
-    } else {
-        (lambda + lambda.sqrt() * sample_standard_normal(rng))
-            .round()
-            .max(0.0)
-    }
 }
 
 /// Synthesize a quantitative linear camera frame for one camera in the scene at `target_pose`.
@@ -573,12 +520,8 @@ pub fn render_camera_image(
         raw_e
     };
 
-    let dark_e = camera.dark_current_e_s.value.max(0.0) * (camera.exposure_ms.max(0.0) * 1e-3);
-    let full_well = camera.full_well_e.value.max(1.0);
     let read_noise = camera.read_noise_e.value.max(0.0);
     let gain = camera.gain_dn_per_e.value.max(1e-9);
-    let max_dn = camera.max_dn();
-    let max_dn_f = f64::from(max_dn);
 
     let mut rng = StdRng::seed_from_u64(opts.seed);
     let mut raw_dn = Vec::with_capacity(w * h);
@@ -604,17 +547,12 @@ pub fn render_camera_image(
     let coc_crit_px = camera.dof_model.coc_criterion_px.max(0.1);
 
     for (i, acc) in pixel_accums.iter().enumerate() {
-        let mu_e = (blurred_e[i] + dark_e).max(0.0);
-        let e_noisy = if opts.add_noise {
-            sample_poisson(&mut rng, mu_e) + read_noise * sample_standard_normal(&mut rng)
-        } else {
-            mu_e
-        };
-        let is_sat = e_noisy >= full_well;
-        let e_clamped = e_noisy.clamp(0.0, full_well);
-        let dn_f = (e_clamped * gain + camera.black_level_dn).clamp(0.0, max_dn_f);
-        let dn = dn_f.round() as u16;
-        let u8_val = ((dn_f / max_dn_f) * 255.0).round().clamp(0.0, 255.0) as u8;
+        let readout = readout_pixel_emva1288(blurred_e[i], camera, opts.add_noise, &mut rng);
+        let is_sat = readout.saturated;
+        let e_clamped = readout.clamped_e;
+        let dn_f = readout.dn_f;
+        let dn = readout.raw_dn;
+        let u8_val = readout.gray_u8;
 
         raw_dn.push(dn);
         gray_u8.push(u8_val);

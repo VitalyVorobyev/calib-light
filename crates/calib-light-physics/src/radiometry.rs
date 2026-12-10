@@ -351,7 +351,12 @@ pub fn evaluate_surface_electrons_with_occluder_fn(
             PolarizationState::LinearVertical | PolarizationState::LinearHorizontal => 0.5,
         };
         let cover_trans = material.cover_double_pass_transmittance(0.75, cos_theta_cam.max(0.1));
-        let l_amb = pol_diff * cover_trans * ambient_w_m2 * (rho_d / std::f64::consts::PI);
+        // Exactly `1` for the default `DiffuseCoupling::Independent`, so the legacy value is kept
+        // bit for bit; incidence cosine `0.75` is the same hemisphere stand-in as for `cover_trans`.
+        let coupling =
+            material.diffuse_coupling_factor(0.75, cos_theta_cam.max(0.1), ambient_wavelength_nm);
+        let l_amb =
+            pol_diff * (cover_trans * coupling) * ambient_w_m2 * (rho_d / std::f64::consts::PI);
         out.ambient_e = l_amb * electrons_fn(cos_theta_cam, z_cam_m, ambient_wavelength_nm);
     }
 

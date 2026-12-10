@@ -19,8 +19,9 @@ pub use geometry::{NamedPose, Pose3, PoseSweepConfig, SweepAxis};
 pub use importer::{ImportedCalibration, SensorTemplate, import_vision_calibration_json};
 pub use material::{
     BrdfAngleSample, BrdfComponents, BrdfEvalReport, BrdfEvalRequest, BrdfPolarGrid,
-    BrdfSpectralSample, MaterialPreset, PolarizationComparisonRow, SurfaceModel, TargetMaterial,
-    fresnel_conductor_sp, fresnel_dielectric_sp, get_material_preset, list_material_presets,
+    BrdfSpectralSample, DiffuseCoupling, DirectionalAlbedo, MaterialPreset,
+    PolarizationComparisonRow, SurfaceModel, TargetMaterial, fresnel_conductor_sp,
+    fresnel_dielectric_sp, get_material_preset, list_material_presets,
 };
 pub use metrics::{
     ComparisonDeltas, LayoutComparison, PoseEvalResult, PoseSweepResult, SweepAggregateSummary,

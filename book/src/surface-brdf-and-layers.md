@@ -1,6 +1,6 @@
 # Multi-Layer Surface BRDF & Polarization
 
-*Implementation: `crates/calib-light-core/src/material.rs`*
+*Implementation: `crates/calib-light-physics/src/material.rs`*
 
 ---
 
@@ -10,7 +10,7 @@ Reflective targets differ fundamentally in how light enters and scatters:
 
 1. **`LayeredDielectric`** (e.g., **E Ink AG** satin cover glass or **E Ink Gloss** bare glass): explicitly models an air–dielectric Fresnel interface of index $n_{\text{cover}}$ and thickness $d_{\text{cover}}$, optional anti-reflection scaling $s_{\text{AR}}$, optical spacer absorption $\alpha$, and an internal depolarizing pigment/microcapsule substrate.
 2. **`EmpiricalDielectric`** (e.g., **Ceramic Matte**, **Matte Paper**): Lambertian spectral diffuse reflectance paired with a Schlick–GGX microfacet cover lobe parameterized by normal reflectance $F_0(\lambda)$.
-3. **`Conductor`** (e.g., **Brushed Aluminum / Steel**): metallic reflection governed by complex refractive index $\tilde{n}(\lambda) = n(\lambda) + i k(\lambda)$.
+3. **`Conductor`** (e.g., **Brushed Aluminum / Steel**): metallic reflection governed by complex refractive index $\tilde{n}(\lambda) = n(\lambda) + i k(\lambda)$. The **Brushed / Anodized Metal** preset uses aluminium constants (close to Rakić, *Appl. Opt.* 34, 4755 (1995); $R_0 \approx 0.92$).
 
 ---
 
@@ -55,6 +55,26 @@ $$
 Here $\rho_d(w, \lambda) = w\,\rho_{\text{white}}(\lambda) + (1-w)\,\rho_{\text{black}}(\lambda)$. Under cross-polarization (linearly polarized LED $\perp$ camera analyzer):
 - Subsurface multiple scattering in E Ink microcapsules depolarizes light (`substrate_depolarization` $\approx 0.90\text{–}0.94$), passing nearly $\frac{1}{2}$ of the diffuse signal through the crossed analyzer.
 - First-surface specular reflection preserves polarization state, so `cross_pol_specular_factor` attenuates glare by $90\text{–}98\%$.
+
+---
+
+## Energy Conservation & Diffuse Coupling
+
+A passive surface reflects at most what it receives. The check is the directional–hemispherical reflectance (albedo) for a view direction $\hat{\omega}_o$,
+
+$$
+A(\hat{\omega}_o) = \int_{\Omega^+} \bigl(f_d + f_s\bigr)(\hat{\omega}_i, \hat{\omega}_o)\,\cos\theta_i\,d\omega_i \;\le\; 1,
+$$
+
+which by reciprocity is also the reflected fraction of a beam arriving from $\hat{\omega}_o$. `TargetMaterial::directional_albedo` evaluates it by deterministic quadrature: the diffuse lobe on a cosine-weighted grid, the specular lobe on a grid in half-vector space distributed as its own $D_{\text{GGX}}(\hat{\mathbf{h}})\,(\hat{\mathbf{n}}\cdot\hat{\mathbf{h}})$, so even the sharpest lobe is resolved (error $< 10^{-3}$, checked against a $4\times$ finer grid). The unit test `every_preset_conserves_energy` asserts $A \le 1 + 2\cdot10^{-3}$ for every built-in preset from $0^\circ$ to $85^\circ$, at 400–850 nm, for point and finite emitters.
+
+By default (`DiffuseCoupling::Independent`) the Lambertian lobe is simply added to the specular lobe, so energy conservation is a property of the parameters: a conductor with $R_0 \approx 0.92$ and a paint-like $\rho_d = 0.28$ reflects about $1.05$ of the incident light at normal view. The opt-in `DiffuseCoupling::FresnelComplement` lets the diffuse lobe receive only the light the specular interface does not reflect, on the way in and out:
+
+$$
+f_d = \frac{\rho_d}{\pi}\,T(\theta_i)\,T(\theta_o), \qquad T(\theta) = \operatorname{clamp}\bigl(1 - s_{\text{spec}}\,F(\theta),\,0,\,1\bigr),
+$$
+
+with Schlick $F$ for `EmpiricalDielectric` and the exact unpolarized conductor $F$ for `Conductor` (`LayeredDielectric` already carries this factor as $T_{\text{double}}$). Any $\rho_d \le 1$ then conserves energy for $s_{\text{spec}} \le 1$ (checked over dielectric and conductor parameter sweeps). For a metal, $1 - F$ is refracted and absorbed within the skin depth, so the coupled diffuse lobe nearly vanishes; a brushed metal's broad sheen is *reflected* light scattered out of the GGX lobe, better modelled by the independent lobe bounded by $\rho_d \le (1 - s_{\text{spec}})\,R_0$, so that the total albedo stays at or below the metal's Fresnel reflectance.
 
 ---
 

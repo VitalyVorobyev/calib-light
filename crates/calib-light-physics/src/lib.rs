@@ -15,8 +15,9 @@ pub use error::CoreError;
 pub use geometry::{NamedPose, Pose3, PoseSweepConfig, SweepAxis};
 pub use material::{
     BrdfAngleSample, BrdfComponents, BrdfEvalReport, BrdfEvalRequest, BrdfPolarGrid,
-    BrdfSpectralSample, MaterialPreset, PolarizationComparisonRow, SurfaceModel, TargetMaterial,
-    fresnel_conductor_sp, fresnel_dielectric_sp, get_material_preset, list_material_presets,
+    BrdfSpectralSample, DiffuseCoupling, DirectionalAlbedo, MaterialPreset,
+    PolarizationComparisonRow, SurfaceModel, TargetMaterial, fresnel_conductor_sp,
+    fresnel_dielectric_sp, get_material_preset, list_material_presets,
 };
 pub use radiometry::{
     IrradianceGrid, IrradianceSummary, SurfaceRadianceSample, evaluate_surface_electrons,

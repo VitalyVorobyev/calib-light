@@ -184,7 +184,11 @@ export interface TargetMaterial {
   cross_pol_diffuse_factor: Tagged<number>;
   cross_pol_specular_factor: Tagged<number>;
   parallel_pol_specular_factor: Tagged<number>;
+  /** Omitted (= "independent") unless the diffuse lobe is Fresnel-coupled. */
+  diffuse_coupling?: DiffuseCoupling;
 }
+
+export type DiffuseCoupling = "independent" | "fresnel_complement";
 
 export interface MaterialPreset {
   id: string;

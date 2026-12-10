@@ -25,8 +25,9 @@ pub use radiometry::{
     source_irradiance_at_with_baffles, source_irradiance_at_with_occluder_fn,
 };
 pub use sensor::{
-    SensorReadoutSample, build_1d_psf_kernel, convolve_separable_aniso_serial,
-    readout_pixel_emva1288, sample_poisson, sample_standard_normal,
+    SensorReadoutSample, build_1d_psf_kernel, convolve_separable_aniso_banded,
+    convolve_separable_aniso_serial, readout_pixel_emva1288, sample_poisson,
+    sample_standard_normal,
 };
 pub use source::{
     AimMode, AmbientConfig, BeamProfile, DiffuserKind, LayoutGeneratorParams, LayoutKind,

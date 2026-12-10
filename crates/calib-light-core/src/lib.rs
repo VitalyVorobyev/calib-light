@@ -576,9 +576,9 @@ mod tests {
         let (rs_m, rp_m) = fresnel_conductor_sp(1.0, 1.35, 6.2);
         assert!(rs_m > 0.85 && rp_m > 0.85);
 
-        // 3. Five built-in material presets serialize cleanly and produce valid goniometer reports
+        // 3. Six built-in material presets serialize cleanly and produce valid goniometer reports
         let presets = list_material_presets();
-        assert_eq!(presets.len(), 5);
+        assert_eq!(presets.len(), 6);
         for p in &presets {
             let report = p.material.evaluate_goniometer(&BrdfEvalRequest {
                 material: p.material.clone(),

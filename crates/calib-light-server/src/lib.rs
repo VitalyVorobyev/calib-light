@@ -908,7 +908,7 @@ mod tests {
             .await
             .unwrap();
         let mats: Vec<MaterialPreset> = serde_json::from_slice(&mat_bytes).unwrap();
-        assert_eq!(mats.len(), 5);
+        assert_eq!(mats.len(), 6);
 
         let (st, brdf_val) = json_post(
             &app,

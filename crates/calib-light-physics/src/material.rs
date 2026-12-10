@@ -993,9 +993,70 @@ impl TargetMaterial {
             diffuse_coupling: DiffuseCoupling::Independent,
         }
     }
+
+    /// Brushed (stainless) steel prior with complex conductor Fresnel and an energy-consistent
+    /// diffuse sheen.
+    ///
+    /// Optical constants: iron, Johnson & Christy, Phys. Rev. B 9, 5056 (1974), linearly
+    /// interpolated from the tabulated values (refractiveindex.info `main/Fe/nk/Johnson`) at
+    /// 400 / 450 / 525 / 630 / 850 nm; normal-incidence reflectance `R0 = 0.48 / 0.50 / 0.51 /
+    /// 0.53 / 0.57`. Iron stands in for the steel alloy (composition, passivation layer and
+    /// finish shift these values), hence `Assumed`.
+    ///
+    /// A metal has no subsurface diffuse: its broad sheen is Fresnel-reflected light that the
+    /// brushing marks scatter out of the GGX lobe. With the lobe weighted by `specular_scale =
+    /// 0.85`, the sheen gets at most the remaining `(1 - 0.85) * R0`, `0.072..0.086` over
+    /// 400-850 nm, so the white diffuse is `0.07` and the total directional albedo stays at or
+    /// below the Fresnel reflectance of iron (about `0.50` at normal view, 525 nm). Roughness and polarization
+    /// factors are those of [`Self::brushed_metal_default`].
+    pub fn brushed_steel_default() -> Self {
+        Self {
+            name: "Brushed Steel".into(),
+            surface_model: SurfaceModel::Conductor {
+                refractive_index_n: Tagged::assumed(
+                    SpectralCurve::from_points(vec![
+                        [400.0, 2.26],
+                        [450.0, 2.58],
+                        [525.0, 2.87],
+                        [630.0, 2.89],
+                        [850.0, 2.95],
+                    ]),
+                    Some("Iron n(lambda), Johnson & Christy, Phys. Rev. B 9, 5056 (1974)".into()),
+                ),
+                extinction_k: Tagged::assumed(
+                    SpectralCurve::from_points(vec![
+                        [400.0, 2.59],
+                        [450.0, 2.77],
+                        [525.0, 2.91],
+                        [630.0, 3.07],
+                        [850.0, 3.46],
+                    ]),
+                    Some("Iron k(lambda), Johnson & Christy, Phys. Rev. B 9, 5056 (1974)".into()),
+                ),
+            },
+            white_diffuse: Tagged::assumed(
+                SpectralCurve::constant(0.07),
+                Some("Brushing-mark sheen: (1 - specular_scale) * R0 of iron".into()),
+            ),
+            black_diffuse: Tagged::assumed(
+                SpectralCurve::constant(0.025),
+                Some("Dark etched/laser-marked pattern".into()),
+            ),
+            specular_f0: Tagged::assumed(
+                SpectralCurve::constant(0.51),
+                Some("Unused by the conductor model; iron R0 at 525 nm for reference".into()),
+            ),
+            ggx_roughness: Tagged::assumed(0.22, Some("Brushed metal microfacet roughness".into())),
+            specular_scale: Tagged::assumed(0.85, None),
+            cross_pol_diffuse_factor: Tagged::assumed(0.40, None),
+            cross_pol_specular_factor: Tagged::assumed(0.08, None),
+            parallel_pol_specular_factor: Tagged::assumed(0.98, None),
+            diffuse_coupling: DiffuseCoupling::Independent,
+        }
+    }
 }
 
-/// Return all 5 built-in calibration surface material presets.
+/// Return all 6 built-in calibration surface material presets.
 pub fn list_material_presets() -> Vec<MaterialPreset> {
     vec![
         MaterialPreset {
@@ -1033,6 +1094,15 @@ pub fn list_material_presets() -> Vec<MaterialPreset> {
             description: "Conductor Fresnel metallic substrate with strong directional reflection"
                 .into(),
             material: TargetMaterial::brushed_metal_default(),
+        },
+        MaterialPreset {
+            id: "brushed_steel".into(),
+            label: "Brushed Steel".into(),
+            short_label: "Steel".into(),
+            description: "Iron-constant conductor with a brushing sheen bounded by its Fresnel \
+                          reflectance"
+                .into(),
+            material: TargetMaterial::brushed_steel_default(),
         },
     ]
 }
@@ -1153,6 +1223,32 @@ mod tests {
         assert!(fixed.total() < 0.8, "{fixed:?}");
         // The specular lobe is untouched by the coupling.
         assert_eq!(fixed.specular.to_bits(), independent.specular.to_bits());
+    }
+
+    /// The brushed-steel preset reflects at most the Fresnel reflectance of iron: its sheen is
+    /// reflected light, not extra light.
+    #[test]
+    fn brushed_steel_reflects_at_most_the_fresnel_reflectance_of_iron() {
+        let m = TargetMaterial::brushed_steel_default();
+        let SurfaceModel::Conductor {
+            refractive_index_n,
+            extinction_k,
+        } = &m.surface_model
+        else {
+            panic!("conductor");
+        };
+        for wl in [400.0, 450.0, 525.0, 630.0, 850.0] {
+            let (rs, rp) = fresnel_conductor_sp(
+                1.0,
+                refractive_index_n.value.sample(wl),
+                extinction_k.value.sample(wl),
+            );
+            let r0 = 0.5 * (rs + rp);
+            assert!((0.47..0.58).contains(&r0), "{wl} nm: R0 {r0}");
+            let a = m.directional_albedo(1.0, 0.0, wl, 0.0);
+            assert!(a.total() <= r0, "{wl} nm: {a:?} vs R0 {r0}");
+            assert!(a.total() > 0.9 * r0, "{wl} nm: {a:?} vs R0 {r0}");
+        }
     }
 
     /// The default coupling is the legacy additive model bit for bit, the Layered model ignores

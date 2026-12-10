@@ -10,7 +10,7 @@ Reflective targets differ fundamentally in how light enters and scatters:
 
 1. **`LayeredDielectric`** (e.g., **E Ink AG** satin cover glass or **E Ink Gloss** bare glass): explicitly models an air–dielectric Fresnel interface of index $n_{\text{cover}}$ and thickness $d_{\text{cover}}$, optional anti-reflection scaling $s_{\text{AR}}$, optical spacer absorption $\alpha$, and an internal depolarizing pigment/microcapsule substrate.
 2. **`EmpiricalDielectric`** (e.g., **Ceramic Matte**, **Matte Paper**): Lambertian spectral diffuse reflectance paired with a Schlick–GGX microfacet cover lobe parameterized by normal reflectance $F_0(\lambda)$.
-3. **`Conductor`** (e.g., **Brushed Aluminum / Steel**): metallic reflection governed by complex refractive index $\tilde{n}(\lambda) = n(\lambda) + i k(\lambda)$. The **Brushed / Anodized Metal** preset uses aluminium constants (close to Rakić, *Appl. Opt.* 34, 4755 (1995); $R_0 \approx 0.92$).
+3. **`Conductor`** (e.g., **Brushed Aluminum / Steel**): metallic reflection governed by complex refractive index $\tilde{n}(\lambda) = n(\lambda) + i k(\lambda)$. The **Brushed / Anodized Metal** preset uses aluminium constants (close to Rakić, *Appl. Opt.* 34, 4755 (1995); $R_0 \approx 0.92$), the **Brushed Steel** preset iron constants (Johnson & Christy, *Phys. Rev. B* 9, 5056 (1974); $R_0 \approx 0.51$ at 525 nm).
 
 ---
 
@@ -74,7 +74,7 @@ $$
 f_d = \frac{\rho_d}{\pi}\,T(\theta_i)\,T(\theta_o), \qquad T(\theta) = \operatorname{clamp}\bigl(1 - s_{\text{spec}}\,F(\theta),\,0,\,1\bigr),
 $$
 
-with Schlick $F$ for `EmpiricalDielectric` and the exact unpolarized conductor $F$ for `Conductor` (`LayeredDielectric` already carries this factor as $T_{\text{double}}$). Any $\rho_d \le 1$ then conserves energy for $s_{\text{spec}} \le 1$ (checked over dielectric and conductor parameter sweeps). For a metal, $1 - F$ is refracted and absorbed within the skin depth, so the coupled diffuse lobe nearly vanishes; a brushed metal's broad sheen is *reflected* light scattered out of the GGX lobe, better modelled by the independent lobe bounded by $\rho_d \le (1 - s_{\text{spec}})\,R_0$, so that the total albedo stays at or below the metal's Fresnel reflectance.
+with Schlick $F$ for `EmpiricalDielectric` and the exact unpolarized conductor $F$ for `Conductor` (`LayeredDielectric` already carries this factor as $T_{\text{double}}$). Any $\rho_d \le 1$ then conserves energy for $s_{\text{spec}} \le 1$ (checked over dielectric and conductor parameter sweeps). For a metal, $1 - F$ is refracted and absorbed within the skin depth, so the coupled diffuse lobe nearly vanishes; a brushed metal's broad sheen is *reflected* light scattered out of the GGX lobe, which the **Brushed Steel** preset models with the independent lobe bounded by $\rho_d \le (1 - s_{\text{spec}})\,R_0$ — its total albedo stays at or below the Fresnel reflectance of iron.
 
 ---
 

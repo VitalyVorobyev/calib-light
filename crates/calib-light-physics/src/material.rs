@@ -36,6 +36,47 @@ pub enum SurfaceModel {
     },
 }
 
+/// How the diffuse lobe of a [`TargetMaterial`] shares the incident light with its specular
+/// lobe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffuseCoupling {
+    /// Legacy behaviour: the Lambertian lobe `rho_d / pi` is added to the specular lobe
+    /// independently of it. Energy is conserved only if the material's parameters keep
+    /// `rho_d` plus the specular albedo below one (check with
+    /// [`TargetMaterial::directional_albedo`]); a conductor with a sizeable `rho_d` beside its
+    /// Fresnel reflectance reflects more light than it receives.
+    #[default]
+    Independent,
+    /// The diffuse lobe receives only the light the specular interface does not reflect, on
+    /// the way in and on the way out:
+    ///
+    /// ```text
+    /// f_d = rho_d / pi * T(theta_i) * T(theta_o),   T(theta) = clamp(1 - s * F(theta), 0, 1)
+    /// ```
+    ///
+    /// with `s` the material's `specular_scale` and `F(theta)` the model's unpolarized Fresnel
+    /// reflectance against the macro normal: Schlick with `specular_f0` for
+    /// [`SurfaceModel::EmpiricalDielectric`], exact `(Rs + Rp) / 2` of
+    /// [`fresnel_conductor_sp`] for [`SurfaceModel::Conductor`]. It is reciprocal, and since
+    /// the specular lobe reflects at most about `s * F` of what arrives, `rho_d <= 1` keeps the
+    /// directional albedo at or below one for `s <= 1` (the tests check every preset and a
+    /// parameter sweep numerically; with `s > 1` the specular lobe alone can exceed one). It only removes energy, it never redistributes the lost specular energy
+    /// into the diffuse lobe (no multiple-scattering compensation). For a conductor `1 - F` is
+    /// the fraction refracted into the metal and absorbed within its skin depth, so the coupled
+    /// diffuse lobe is small (about `rho_d * (1 - s * R0)^2`): a metal has no subsurface diffuse.
+    /// [`SurfaceModel::LayeredDielectric`] already weights its diffuse substrate by the cover's
+    /// double-pass Fresnel transmittance ([`TargetMaterial::cover_double_pass_transmittance`]),
+    /// so this coupling leaves it unchanged.
+    FresnelComplement,
+}
+
+impl DiffuseCoupling {
+    fn is_independent(&self) -> bool {
+        *self == Self::Independent
+    }
+}
+
 /// Empirical or multi-layer reflective BRDF model for planar calibration targets.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TargetMaterial {
@@ -59,6 +100,10 @@ pub struct TargetMaterial {
     pub cross_pol_specular_factor: Tagged<f64>,
     /// Empirical specular multiplier under parallel polarization.
     pub parallel_pol_specular_factor: Tagged<f64>,
+    /// How the diffuse lobe shares light with the specular lobe; [`DiffuseCoupling::Independent`]
+    /// (the legacy additive model) when absent from JSON.
+    #[serde(default, skip_serializing_if = "DiffuseCoupling::is_independent")]
+    pub diffuse_coupling: DiffuseCoupling,
 }
 
 /// Built-in material preset descriptor exposed to UI and CLI.
@@ -77,6 +122,25 @@ pub struct BrdfComponents {
     pub diffuse_sr_inv: f64,
     pub specular_sr_inv: f64,
 }
+
+/// Directional-hemispherical reflectance (albedo) of a surface for one view direction, split
+/// into its diffuse and specular lobes (dimensionless; see
+/// [`TargetMaterial::directional_albedo`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DirectionalAlbedo {
+    pub diffuse: f64,
+    pub specular: f64,
+}
+
+impl DirectionalAlbedo {
+    /// Diffuse plus specular albedo: the reflected fraction of the incident light.
+    pub fn total(&self) -> f64 {
+        self.diffuse + self.specular
+    }
+}
+
+/// Quadrature grid of [`TargetMaterial::directional_albedo`]: `[n_u, n_xi, n_phi]`.
+const ALBEDO_GRID: [usize; 3] = [128, 256, 128];
 
 /// Request payload for virtual goniometer BRDF evaluation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -191,6 +255,15 @@ pub fn fresnel_conductor_sp(cos_theta_i: f64, n: f64, k: f64) -> (f64, f64) {
     (rs, rp)
 }
 
+/// GGX (Trowbridge-Reitz) normal distribution `D(h) = a^2 / (pi ((n.h)^2 (a^2 - 1) + 1)^2)`
+/// (`sr^-1`), normalized so that `integral D(h) (n.h) d(omega_h) = 1` over the hemisphere.
+#[inline]
+fn ggx_ndf(ndoth: f64, alpha: f64) -> f64 {
+    let a2 = alpha * alpha;
+    let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    a2 / (PI * denom * denom).max(1e-18)
+}
+
 fn dir_from_zenith_azimuth_deg(zenith_deg: f64, azimuth_deg: f64) -> Vector3<f64> {
     let th = zenith_deg.to_radians();
     let ph = azimuth_deg.to_radians();
@@ -210,6 +283,19 @@ impl TargetMaterial {
             SurfaceModel::LayeredDielectric { .. } => "layered_dielectric",
             SurfaceModel::Conductor { .. } => "conductor",
         }
+    }
+
+    /// GGX width `alpha` of the specular lobe: `roughness^2` (roughness clamped to
+    /// `0.02..=1`), widened in quadrature by half the emitter's angular radius
+    /// `source_half_angle_rad` (itself capped at `0.75` rad after halving), at most `1`.
+    #[inline]
+    fn ggx_alpha(&self, source_half_angle_rad: f64) -> f64 {
+        let rough = self.ggx_roughness.value.clamp(0.02, 1.0);
+        let alpha_base = rough * rough;
+        let half_ang = (0.5 * source_half_angle_rad.max(0.0)).min(0.75);
+        (alpha_base * alpha_base + half_ang * half_ang)
+            .sqrt()
+            .min(1.0)
     }
 
     /// Apparent lateral feature parallax shift in micrometers (`um`) caused by refraction in a cover layer.
@@ -265,6 +351,38 @@ impl TargetMaterial {
             }
             _ => 1.0,
         }
+    }
+
+    /// Diffuse coupling factor `T(theta_i) * T(theta_o)` of [`DiffuseCoupling::FresnelComplement`]
+    /// for the incidence and view cosines `cos_i`, `cos_o` (against the macro normal, clamped
+    /// to `[0, 1]`) at `wavelength_nm`; exactly `1` for [`DiffuseCoupling::Independent`] and for
+    /// [`SurfaceModel::LayeredDielectric`]. Dimensionless, in `[0, 1]`.
+    pub fn diffuse_coupling_factor(&self, cos_i: f64, cos_o: f64, wavelength_nm: f64) -> f64 {
+        if self.diffuse_coupling == DiffuseCoupling::Independent {
+            return 1.0;
+        }
+        let s = self.specular_scale.value.max(0.0);
+        let fresnel = |cos_t: f64| -> f64 {
+            let cos_t = cos_t.clamp(0.0, 1.0);
+            match &self.surface_model {
+                SurfaceModel::EmpiricalDielectric => {
+                    let f0 = self.specular_f0.value.sample(wavelength_nm).clamp(0.0, 1.0);
+                    f0 + (1.0 - f0) * (1.0 - cos_t).powi(5)
+                }
+                SurfaceModel::Conductor {
+                    refractive_index_n,
+                    extinction_k,
+                } => {
+                    let n_m = refractive_index_n.value.sample(wavelength_nm).max(0.05);
+                    let k_m = extinction_k.value.sample(wavelength_nm).max(0.01);
+                    let (rs, rp) = fresnel_conductor_sp(cos_t, n_m, k_m);
+                    0.5 * (rs + rp)
+                }
+                SurfaceModel::LayeredDielectric { .. } => 0.0,
+            }
+        };
+        let t = |cos_t: f64| (1.0 - s * fresnel(cos_t)).clamp(0.0, 1.0);
+        t(cos_i) * t(cos_o)
     }
 
     /// Evaluate diffuse and specular BRDF components (`sr^-1`) for a white fraction `w in [0, 1]`.
@@ -355,7 +473,13 @@ impl TargetMaterial {
         };
 
         let cover_trans = self.cover_double_pass_transmittance(ndotl, ndotv);
-        let diffuse_sr_inv = pol_diff * cover_trans * (rho_d / PI);
+        let diffuse_sr_inv = match self.diffuse_coupling {
+            DiffuseCoupling::Independent => pol_diff * cover_trans * (rho_d / PI),
+            DiffuseCoupling::FresnelComplement => {
+                let coupling = self.diffuse_coupling_factor(ndotl, ndotv, wavelength_nm);
+                pol_diff * cover_trans * coupling * (rho_d / PI)
+            }
+        };
 
         let spec_scale = self.specular_scale.value.max(0.0);
         let specular_sr_inv = if spec_scale <= 0.0 {
@@ -368,15 +492,8 @@ impl TargetMaterial {
                 let h = h_vec.normalize();
                 let ndoth = n.dot(&h).clamp(0.0, 1.0);
                 let vdoth = wo.dot(&h).clamp(0.0, 1.0);
-                let rough = self.ggx_roughness.value.clamp(0.02, 1.0);
-                let alpha_base = rough * rough;
-                let half_ang = (0.5 * source_half_angle_rad.max(0.0)).min(0.75);
-                let alpha = (alpha_base * alpha_base + half_ang * half_ang)
-                    .sqrt()
-                    .min(1.0);
-                let a2 = alpha * alpha;
-                let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
-                let d_ggx = a2 / (PI * denom * denom).max(1e-18);
+                let alpha = self.ggx_alpha(source_half_angle_rad);
+                let d_ggx = ggx_ndf(ndoth, alpha);
 
                 let fresnel = match &self.surface_model {
                     SurfaceModel::EmpiricalDielectric => {
@@ -436,6 +553,115 @@ impl TargetMaterial {
             diffuse_sr_inv,
             specular_sr_inv,
         }
+    }
+
+    /// Directional-hemispherical reflectance (albedo, dimensionless) for unpolarized light seen
+    /// from `view_angle_rad` off the normal:
+    ///
+    /// ```text
+    /// A(wo) = integral over the incident hemisphere of (f_d + f_s)(wi, wo) cos(theta_i) d(omega_i)
+    /// ```
+    ///
+    /// with `f_d`, `f_s` exactly as [`Self::evaluate_brdf_with_source_angle`] gives them
+    /// (white fraction `white_fraction`, `wavelength_nm`, emitter half-angle
+    /// `source_half_angle_rad`, unpolarized source and camera). By Helmholtz reciprocity this is
+    /// also the fraction of a collimated beam incident from `wo` that the surface reflects, so a
+    /// passive surface needs `A <= 1` (and `1 - A` is what it absorbs).
+    ///
+    /// Deterministic midpoint quadrature, no allocation: the diffuse part on a cosine-weighted
+    /// `128 x 128` grid (`u = sin^2 theta_i`, `phi`), the specular part on a `256 x 128` grid
+    /// in half-vector space distributed as the lobe's own GGX `D(h) (n.h)`, so that even the
+    /// sharpest lobe (`alpha = 4e-4`) is resolved and the integrand left on the grid is the
+    /// smooth `F G (wo.h) / ((n.wo)(n.h))`. The quadrature error is below `1e-3` absolute for
+    /// the built-in presets (checked against a 4x finer grid in the tests). `view_angle_rad` is
+    /// clamped to `[0, 89 deg]`.
+    pub fn directional_albedo(
+        &self,
+        white_fraction: f64,
+        view_angle_rad: f64,
+        wavelength_nm: f64,
+        source_half_angle_rad: f64,
+    ) -> DirectionalAlbedo {
+        self.directional_albedo_with_grid(
+            white_fraction,
+            view_angle_rad,
+            wavelength_nm,
+            source_half_angle_rad,
+            ALBEDO_GRID,
+        )
+    }
+
+    fn directional_albedo_with_grid(
+        &self,
+        white_fraction: f64,
+        view_angle_rad: f64,
+        wavelength_nm: f64,
+        source_half_angle_rad: f64,
+        [n_u, n_xi, n_phi]: [usize; 3],
+    ) -> DirectionalAlbedo {
+        let unpol = PolarizationState::Unpolarized;
+        let n = Vector3::new(0.0, 0.0, 1.0);
+        let th_o = view_angle_rad.clamp(0.0, 89.0_f64.to_radians());
+        let wo = Vector3::new(th_o.sin(), 0.0, th_o.cos());
+        let eval = |wi: Vector3<f64>| {
+            self.evaluate_brdf_with_source_angle(
+                white_fraction,
+                n,
+                wi,
+                wo,
+                wavelength_nm,
+                unpol,
+                unpol,
+                source_half_angle_rad,
+            )
+        };
+        let d_phi = 2.0 * PI / n_phi as f64;
+
+        // Diffuse: cos(theta) d(omega) = du d(phi) / 2 with u = sin^2(theta).
+        let mut diffuse = 0.0;
+        for iu in 0..n_u {
+            let u = (iu as f64 + 0.5) / n_u as f64;
+            let (sin_t, cos_t) = (u.sqrt(), (1.0 - u).sqrt());
+            for ip in 0..n_phi {
+                let ph = (ip as f64 + 0.5) * d_phi;
+                let wi = Vector3::new(sin_t * ph.cos(), sin_t * ph.sin(), cos_t);
+                diffuse += eval(wi).diffuse_sr_inv;
+            }
+        }
+        diffuse *= 0.5 * d_phi / n_u as f64;
+
+        // Specular: h distributed as D(h) (n.h) (inverse GGX CDF in xi), wi the mirror of wo
+        // about h, d(omega_i) = 4 (wo.h) d(omega_h).
+        let mut specular = 0.0;
+        if self.specular_scale.value > 0.0 {
+            let alpha = self.ggx_alpha(source_half_angle_rad);
+            let a2 = alpha * alpha;
+            for ix in 0..n_xi {
+                let xi = (ix as f64 + 0.5) / n_xi as f64;
+                let cos2_h = ((1.0 - xi) / (1.0 + (a2 - 1.0) * xi)).clamp(0.0, 1.0);
+                let (cos_h, sin_h) = (cos2_h.sqrt(), (1.0 - cos2_h).sqrt());
+                let pdf_per_d = ggx_ndf(cos_h, alpha) * cos_h;
+                if pdf_per_d <= 0.0 {
+                    continue;
+                }
+                for ip in 0..n_phi {
+                    let ph = (ip as f64 + 0.5) * d_phi;
+                    let h = Vector3::new(sin_h * ph.cos(), sin_h * ph.sin(), cos_h);
+                    let odoth = wo.dot(&h);
+                    if odoth <= 0.0 {
+                        continue;
+                    }
+                    let wi = 2.0 * odoth * h - wo;
+                    if wi.z <= 0.0 {
+                        continue;
+                    }
+                    specular += eval(wi).specular_sr_inv * wi.z * 4.0 * odoth / pdf_per_d;
+                }
+            }
+            specular /= (n_xi * n_phi) as f64;
+        }
+
+        DirectionalAlbedo { diffuse, specular }
     }
 
     fn eval_angle_sample(
@@ -666,6 +892,7 @@ impl TargetMaterial {
                 Some("Nominal polarizer extinction on specular cover glare".into()),
             ),
             parallel_pol_specular_factor: Tagged::assumed(0.95, None),
+            diffuse_coupling: DiffuseCoupling::Independent,
         }
     }
 
@@ -704,6 +931,7 @@ impl TargetMaterial {
             cross_pol_diffuse_factor: Tagged::assumed(0.48, None),
             cross_pol_specular_factor: Tagged::assumed(0.05, None),
             parallel_pol_specular_factor: Tagged::assumed(0.95, None),
+            diffuse_coupling: DiffuseCoupling::Independent,
         }
     }
 
@@ -720,6 +948,7 @@ impl TargetMaterial {
             cross_pol_diffuse_factor: Tagged::assumed(0.47, None),
             cross_pol_specular_factor: Tagged::assumed(0.05, None),
             parallel_pol_specular_factor: Tagged::assumed(0.95, None),
+            diffuse_coupling: DiffuseCoupling::Independent,
         }
     }
 
@@ -761,6 +990,7 @@ impl TargetMaterial {
             cross_pol_diffuse_factor: Tagged::assumed(0.40, None),
             cross_pol_specular_factor: Tagged::assumed(0.08, None),
             parallel_pol_specular_factor: Tagged::assumed(0.98, None),
+            diffuse_coupling: DiffuseCoupling::Independent,
         }
     }
 }
@@ -813,4 +1043,182 @@ pub fn get_material_preset(id: &str) -> Option<TargetMaterial> {
         .into_iter()
         .find(|p| p.id == id)
         .map(|p| p.material)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Numerical tolerance on `A <= 1`: the quadrature error of `directional_albedo` (below
+    /// `1e-3` for the sharpest lobes at 85 deg, see `albedo_quadrature_converges`) with margin.
+    const ALBEDO_TOL: f64 = 2e-3;
+    /// The view angles of the energy checks: 0 to 85 deg in 5 deg steps.
+    fn views_deg() -> impl Iterator<Item = f64> {
+        (0..=17).map(|i| 5.0 * i as f64)
+    }
+
+    fn coupled(mut m: TargetMaterial) -> TargetMaterial {
+        m.diffuse_coupling = DiffuseCoupling::FresnelComplement;
+        m
+    }
+
+    fn constant(v: f64) -> Tagged<SpectralCurve> {
+        Tagged::assumed(SpectralCurve::constant(v), None)
+    }
+
+    fn conductor(n: f64, k: f64) -> SurfaceModel {
+        SurfaceModel::Conductor {
+            refractive_index_n: constant(n),
+            extinction_k: constant(k),
+        }
+    }
+
+    /// Every built-in preset, as shipped and with the Fresnel-complement coupling, reflects at
+    /// most what it receives (diffuse plus specular directional albedo <= 1 + `ALBEDO_TOL`)
+    /// from 0 to 85 deg, across the visible and NIR, for point and finite (0.25 rad) emitters.
+    /// The white state is the worst case: no preset's black diffuse exceeds its white diffuse.
+    #[test]
+    fn every_preset_conserves_energy() {
+        for p in list_material_presets() {
+            for m in [p.material.clone(), coupled(p.material.clone())] {
+                for wl in [400.0, 525.0, 630.0, 850.0] {
+                    let (w, b) = (
+                        m.white_diffuse.value.sample(wl),
+                        m.black_diffuse.value.sample(wl),
+                    );
+                    assert!(b <= w, "{}: black {b} > white {w}", p.id);
+                    for deg in views_deg() {
+                        for half_angle in [0.0, 0.25] {
+                            let a = m.directional_albedo(1.0, deg.to_radians(), wl, half_angle);
+                            assert!(
+                                a.total() <= 1.0 + ALBEDO_TOL,
+                                "{} ({:?}) {wl} nm, {deg} deg, half-angle {half_angle}: {a:?}",
+                                p.id,
+                                m.diffuse_coupling
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The Fresnel-complement coupling keeps a white (`rho_d = 1`) diffuse lobe energy
+    /// conserving whatever the specular lobe, for dielectrics and conductors (from aluminium to
+    /// a low-k, dielectric-like one), `specular_scale <= 1`, smooth to fully rough lobes and
+    /// point to very wide emitters.
+    #[test]
+    fn fresnel_complement_conserves_energy_across_parameters() {
+        let mut models: Vec<(SurfaceModel, f64)> = [0.0, 0.08, 0.5]
+            .map(|f0| (SurfaceModel::EmpiricalDielectric, f0))
+            .to_vec();
+        for (n, k) in [(0.91, 6.34), (2.87, 2.91), (1.5, 0.5)] {
+            models.push((conductor(n, k), 0.04));
+        }
+        let mut m = coupled(TargetMaterial::ceramic_matte_default());
+        m.white_diffuse = constant(1.0);
+        for (model, f0) in models {
+            m.surface_model = model;
+            m.specular_f0 = constant(f0);
+            for s in [0.5, 1.0] {
+                m.specular_scale = Tagged::assumed(s, None);
+                for rough in [0.02, 0.2, 1.0] {
+                    m.ggx_roughness = Tagged::assumed(rough, None);
+                    for half_angle in [0.0, 0.5] {
+                        for deg in [0.0_f64, 15.0, 30.0, 45.0, 60.0, 75.0, 85.0] {
+                            let a = m.directional_albedo(1.0, deg.to_radians(), 525.0, half_angle);
+                            assert!(
+                                a.total() <= 1.0 + ALBEDO_TOL,
+                                "{:?} f0 {f0} s {s} rough {rough} half-angle {half_angle} \
+                                 {deg} deg: {a:?}",
+                                m.surface_model
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The failure mode the coupling fixes: aluminium constants (as in `brushed_metal`) with a
+    /// paint-like diffuse 0.28 reflect more than they receive when the lobes are independent,
+    /// and not when the diffuse lobe takes only what the specular one leaves.
+    #[test]
+    fn independent_conductor_diffuse_can_violate_energy_and_the_coupling_fixes_it() {
+        let mut m = TargetMaterial::brushed_metal_default();
+        m.white_diffuse = constant(0.28);
+        let independent = m.directional_albedo(1.0, 0.0, 525.0, 0.0);
+        assert!(independent.total() > 1.04, "{independent:?}");
+        let fixed = coupled(m).directional_albedo(1.0, 0.0, 525.0, 0.0);
+        assert!(fixed.total() < 0.8, "{fixed:?}");
+        // The specular lobe is untouched by the coupling.
+        assert_eq!(fixed.specular.to_bits(), independent.specular.to_bits());
+    }
+
+    /// The default coupling is the legacy additive model bit for bit, the Layered model ignores
+    /// the coupling, and JSON without the field reads as `Independent` (and writes without it).
+    #[test]
+    fn default_coupling_is_the_legacy_model() {
+        let n = Vector3::new(0.0, 0.0, 1.0);
+        let wi = Vector3::new(0.3, 0.1, 0.95).normalize();
+        let wo = Vector3::new(-0.5, 0.2, 0.84).normalize();
+        let unpol = PolarizationState::Unpolarized;
+        for p in list_material_presets() {
+            let m = &p.material;
+            assert_eq!(m.diffuse_coupling, DiffuseCoupling::Independent, "{}", p.id);
+            assert_eq!(m.diffuse_coupling_factor(0.3, 0.7, 525.0), 1.0);
+            let json = serde_json::to_value(m).expect("serialize");
+            assert!(json.get("diffuse_coupling").is_none(), "{}", p.id);
+            let back: TargetMaterial = serde_json::from_value(json).expect("deserialize");
+            assert_eq!(&back, m);
+            let c = coupled(m.clone());
+            let json = serde_json::to_value(&c).expect("serialize");
+            assert_eq!(json["diffuse_coupling"], "fresnel_complement");
+            let a = m.evaluate_brdf_with_source_angle(0.7, n, wi, wo, 525.0, unpol, unpol, 0.01);
+            let b = c.evaluate_brdf_with_source_angle(0.7, n, wi, wo, 525.0, unpol, unpol, 0.01);
+            assert_eq!(a.specular_sr_inv.to_bits(), b.specular_sr_inv.to_bits());
+            if matches!(m.surface_model, SurfaceModel::LayeredDielectric { .. }) {
+                assert_eq!(
+                    a.diffuse_sr_inv.to_bits(),
+                    b.diffuse_sr_inv.to_bits(),
+                    "{}",
+                    p.id
+                );
+            } else {
+                assert!(b.diffuse_sr_inv < a.diffuse_sr_inv, "{}", p.id);
+            }
+        }
+    }
+
+    /// A Lambertian lobe alone integrates to its reflectance exactly, independent of the view.
+    #[test]
+    fn lambertian_albedo_is_its_reflectance() {
+        let mut m = TargetMaterial::matte_paper_default();
+        m.specular_scale = Tagged::assumed(0.0, None);
+        for deg in [0.0, 40.0, 85.0] {
+            let a = m.directional_albedo(1.0, f64::to_radians(deg), 525.0, 0.0);
+            assert!((a.diffuse - 0.78).abs() < 1e-12, "{a:?}");
+            assert_eq!(a.specular, 0.0);
+        }
+    }
+
+    /// The default quadrature agrees with a 4x finer one to `1e-3` for every preset, including
+    /// the sharpest lobes at grazing view.
+    #[test]
+    fn albedo_quadrature_converges() {
+        for p in list_material_presets() {
+            for deg in [0.0, 60.0, 85.0] {
+                let th = f64::to_radians(deg);
+                let a = p.material.directional_albedo(1.0, th, 525.0, 0.0);
+                let fine =
+                    p.material
+                        .directional_albedo_with_grid(1.0, th, 525.0, 0.0, [512, 1024, 512]);
+                assert!(
+                    (a.total() - fine.total()).abs() < 1e-3,
+                    "{} {deg} deg: {a:?} vs {fine:?}",
+                    p.id
+                );
+            }
+        }
+    }
 }

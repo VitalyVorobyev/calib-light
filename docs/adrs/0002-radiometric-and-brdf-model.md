@@ -18,3 +18,8 @@ Calibration lighting cannot be designed using human-perceived photometric units 
 
 - **Positive**: Active-to-ambient ratio, exposure invariance, cross-polarization glare trade-offs, and wavelength selection (e.g., 405 nm vs 525 nm vs 850 nm) emerge naturally from first principles.
 - **Negative**: Ignores inter-reflections, secondary baffle shading, and target occlusion in v1 (tracked for Phase 6 if measured discrepancies motivate them).
+
+## Addendum (2026-12-10): diffuse/specular energy coupling
+
+The additive Lambertian + GGX model of decision 3 conserves energy only if the parameters do; a conductor with a sizeable diffuse term beside its Fresnel reflectance reflects more light than it receives. `TargetMaterial` gains `diffuse_coupling` (`#[serde(default)]`, omitted from JSON when default): `Independent` keeps the additive model bit for bit (the default, so existing scenes and outputs are unchanged), `FresnelComplement` weights the diffuse lobe by $(1 - s F(\theta_i))(1 - s F(\theta_o))$ so it receives only what the specular interface does not reflect. `TargetMaterial::directional_albedo` provides the numerical hemisphere check, which every built-in preset passes from 0° to 85°.
+

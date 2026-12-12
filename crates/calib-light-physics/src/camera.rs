@@ -5,12 +5,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 use crate::geometry::Pose3;
+use crate::serde_compat::legacy_tag_serde;
 use crate::source::PolarizationState;
 use crate::units::{HC_J_NM, SpectralCurve, Tagged};
 
 /// Radial-tangential lens distortion model.
+///
+/// Serialized like calibration-rs's `DistortionParams`: tagged on `type`, the same variant and
+/// coefficient names, so a calibration-rs `distortion` block reads as is. Documents written
+/// before the tag moved carry it as `kind`, which is still read.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(remote = "Self", tag = "type", rename_all = "snake_case")]
 pub enum DistortionModel {
     #[default]
     None,
@@ -103,14 +108,27 @@ impl DistortionModel {
 }
 
 /// Tilted sensor / Scheimpflug homography model matching OpenCV and `vision-calibration`.
+///
+/// Serialized like calibration-rs's `SensorParams`: tagged on `type`, tilts `tilt_x`/`tilt_y` in
+/// radians (OpenCV's `tau_x`/`tau_y` are accepted, as calibration-rs accepts them), so a
+/// calibration-rs `sensor` block reads as is. Documents written before the change carry the tag
+/// as `kind` and the tilts as `tilt_x_rad`/`tilt_y_rad`; both are still read.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(remote = "Self", tag = "type", rename_all = "snake_case")]
 pub enum SensorTilt {
     #[default]
     Identity,
-    /// OpenCV tilted sensor homography `proj_z * Ry(tilt_y_rad) * Rx(tilt_x_rad)`.
-    Scheimpflug { tilt_x_rad: f64, tilt_y_rad: f64 },
+    /// OpenCV tilted sensor homography `proj_z * Ry(tilt_y) * Rx(tilt_x)` (radians).
+    Scheimpflug {
+        #[serde(alias = "tilt_x_rad", alias = "tau_x")]
+        tilt_x: f64,
+        #[serde(alias = "tilt_y_rad", alias = "tau_y")]
+        tilt_y: f64,
+    },
 }
+
+legacy_tag_serde!(DistortionModel, "type", ["kind"]);
+legacy_tag_serde!(SensorTilt, "type", ["kind"]);
 
 impl SensorTilt {
     /// OpenCV tilted-sensor homography matrix `H = proj_z * Ry(tau_y) * Rx(tau_x)`.
@@ -141,11 +159,8 @@ impl SensorTilt {
     pub fn normalized_to_sensor(&self, n: Point2<f64>) -> Result<Point2<f64>, CoreError> {
         match *self {
             SensorTilt::Identity => Ok(n),
-            SensorTilt::Scheimpflug {
-                tilt_x_rad,
-                tilt_y_rad,
-            } => {
-                let h = Self::tilt_projection_matrix(tilt_x_rad, tilt_y_rad);
+            SensorTilt::Scheimpflug { tilt_x, tilt_y } => {
+                let h = Self::tilt_projection_matrix(tilt_x, tilt_y);
                 let q = h * Vector3::new(n.x, n.y, 1.0);
                 if q.z.abs() < 1e-12 {
                     return Err(CoreError::SingularTransform(
@@ -161,11 +176,8 @@ impl SensorTilt {
     pub fn sensor_to_normalized(&self, s: Point2<f64>) -> Result<Point2<f64>, CoreError> {
         match *self {
             SensorTilt::Identity => Ok(s),
-            SensorTilt::Scheimpflug {
-                tilt_x_rad,
-                tilt_y_rad,
-            } => {
-                let h = Self::tilt_projection_matrix(tilt_x_rad, tilt_y_rad);
+            SensorTilt::Scheimpflug { tilt_x, tilt_y } => {
+                let h = Self::tilt_projection_matrix(tilt_x, tilt_y);
                 let h_inv = h.try_inverse().ok_or_else(|| {
                     CoreError::SingularTransform("Scheimpflug homography is singular".into())
                 })?;
@@ -291,7 +303,8 @@ pub struct CameraSpec {
     pub cy: f64,
     #[serde(default)]
     pub distortion: DistortionModel,
-    #[serde(default)]
+    /// Sensor tilt; calibration-rs's camera block names it `sensor`, which is read too.
+    #[serde(default, alias = "sensor")]
     pub sensor_tilt: SensorTilt,
     pub f_number: Tagged<f64>,
     pub focal_length_mm: Tagged<f64>,
@@ -381,13 +394,10 @@ impl CameraSpec {
     pub fn scheimpflug_tilt_slopes(&self) -> (f64, f64, f64) {
         match self.sensor_tilt {
             SensorTilt::Identity => (0.0, 0.0, 1.0),
-            SensorTilt::Scheimpflug {
-                tilt_x_rad,
-                tilt_y_rad,
-            } => {
-                let n_sx = tilt_y_rad.sin();
-                let n_sy = -tilt_x_rad.sin() * tilt_y_rad.cos();
-                let n_sz = (tilt_x_rad.cos() * tilt_y_rad.cos()).max(0.1);
+            SensorTilt::Scheimpflug { tilt_x, tilt_y } => {
+                let n_sx = tilt_y.sin();
+                let n_sy = -tilt_x.sin() * tilt_y.cos();
+                let n_sz = (tilt_x.cos() * tilt_y.cos()).max(0.1);
                 (n_sx / n_sz, n_sy / n_sz, n_sz)
             }
         }

@@ -122,8 +122,8 @@ pub fn generate_camera_rig(params: &RigGeneratorParams) -> CameraRig {
             cam.focus_distance_m = aim_z;
             if tilt_rad.abs() > 1e-6 {
                 cam.sensor_tilt = SensorTilt::Scheimpflug {
-                    tilt_x_rad: 0.0,
-                    tilt_y_rad: tilt_rad,
+                    tilt_x: 0.0,
+                    tilt_y: tilt_rad,
                 };
             }
             vec![cam]
@@ -143,8 +143,8 @@ pub fn generate_camera_rig(params: &RigGeneratorParams) -> CameraRig {
                 cam.focus_distance_m = half_b.hypot(aim_z);
                 if tilt_rad.abs() > 1e-6 {
                     cam.sensor_tilt = SensorTilt::Scheimpflug {
-                        tilt_x_rad: 0.0,
-                        tilt_y_rad: sign * tilt_rad,
+                        tilt_x: 0.0,
+                        tilt_y: sign * tilt_rad,
                     };
                 }
                 cam
@@ -170,8 +170,8 @@ pub fn generate_camera_rig(params: &RigGeneratorParams) -> CameraRig {
                     cam.focus_distance_m = ring_r.hypot(aim_z);
                     if tilt_rad.abs() > 1e-6 {
                         cam.sensor_tilt = SensorTilt::Scheimpflug {
-                            tilt_x_rad: 0.0,
-                            tilt_y_rad: tilt_rad,
+                            tilt_x: 0.0,
+                            tilt_y: tilt_rad,
                         };
                     }
                     cam
@@ -212,13 +212,10 @@ pub fn summarize_scene_preset(id: &str, s: &SceneConfig) -> PresetSummary {
     let lens_summary = if let Some(c) = cam {
         let tilt_note = match c.sensor_tilt {
             SensorTilt::Identity => String::new(),
-            SensorTilt::Scheimpflug {
-                tilt_x_rad,
-                tilt_y_rad,
-            } => format!(
+            SensorTilt::Scheimpflug { tilt_x, tilt_y } => format!(
                 " · tilt ({:.1}°, {:.1}°)",
-                tilt_x_rad.to_degrees(),
-                tilt_y_rad.to_degrees()
+                tilt_x.to_degrees(),
+                tilt_y.to_degrees()
             ),
         };
         format!(
@@ -629,8 +626,8 @@ pub fn scheimpflug_hex_rig() -> SceneConfig {
                 Some("Effective focal length for 32.2° x 24.43° FOV on IMX287".into()),
             );
             cam.sensor_tilt = SensorTilt::Scheimpflug {
-                tilt_x_rad: 0.0,
-                tilt_y_rad: tau_y,
+                tilt_x: 0.0,
+                tilt_y: tau_y,
             };
             cam.filter = OpticalFilter::Bandpass {
                 center_nm: 405.0,

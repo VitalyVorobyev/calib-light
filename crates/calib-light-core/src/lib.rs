@@ -406,8 +406,8 @@ mod tests {
 
         let mut cam = imx287_with_8mm_smount("c", "c");
         cam.sensor_tilt = SensorTilt::Scheimpflug {
-            tilt_x_rad: tau_x,
-            tilt_y_rad: tau_y,
+            tilt_x: tau_x,
+            tilt_y: tau_y,
         };
         cam.distortion = DistortionModel::BrownConrady5 {
             k1: -0.12,
@@ -460,12 +460,9 @@ mod tests {
         assert_eq!(imported.rig.cameras.len(), 1);
         assert_eq!(imported.poses.len(), 1);
         match imported.rig.cameras[0].sensor_tilt {
-            SensorTilt::Scheimpflug {
-                tilt_x_rad,
-                tilt_y_rad,
-            } => {
-                assert!((tilt_x_rad - 0.0).abs() < 1e-12);
-                assert!((tilt_y_rad - 0.2588).abs() < 1e-12);
+            SensorTilt::Scheimpflug { tilt_x, tilt_y } => {
+                assert!((tilt_x - 0.0).abs() < 1e-12);
+                assert!((tilt_y - 0.2588).abs() < 1e-12);
             }
             _ => panic!("expected Scheimpflug"),
         }
@@ -841,8 +838,8 @@ mod tests {
         let mut scam = imx287_with_8mm_smount("s", "Scheimpflug");
         scam.focus_distance_m = 0.20;
         scam.sensor_tilt = SensorTilt::Scheimpflug {
-            tilt_x_rad: 0.0,
-            tilt_y_rad: 10.0_f64.to_radians(),
+            tilt_x: 0.0,
+            tilt_y: 10.0_f64.to_radians(),
         };
         let (center, norm_arr, tilt_deg) = scam.posf_plane_cam();
         assert!(tilt_deg > 45.0, "expected steep PoSF tilt, got {tilt_deg}");
@@ -1153,8 +1150,8 @@ mod tests {
         cam.focus_distance_m = 0.20;
         let flat_cam = cam.clone();
         cam.sensor_tilt = SensorTilt::Scheimpflug {
-            tilt_x_rad: 0.0,
-            tilt_y_rad: 14.83_f64.to_radians(),
+            tilt_x: 0.0,
+            tilt_y: 14.83_f64.to_radians(),
         };
         let ((c_near, _), (c_far, _)) = cam.dof_wedge_planes_cam();
         assert!(c_near[2] < cam.focus_distance_m);

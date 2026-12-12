@@ -4,6 +4,7 @@ pub mod geometry;
 pub mod material;
 pub mod radiometry;
 pub mod sensor;
+pub mod serde_compat;
 pub mod source;
 pub mod units;
 
@@ -122,6 +123,118 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<Pose3>(written["world_se3_rig"].clone()).expect("pose"),
             pose
+        );
+    }
+
+    /// Reads `legacy` and `canonical`, both into `expected`, and writes `canonical`.
+    fn check_legacy_and_canonical<T>(
+        legacy: serde_json::Value,
+        canonical: serde_json::Value,
+        expected: T,
+    ) where
+        T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+    {
+        let from_legacy: T = serde_json::from_value(legacy).expect("legacy spelling reads");
+        let from_canonical: T = serde_json::from_value(canonical.clone()).expect("canonical reads");
+        assert_eq!(from_legacy, expected);
+        assert_eq!(from_canonical, expected);
+        assert_eq!(
+            serde_json::to_value(&expected).expect("serializes"),
+            canonical
+        );
+    }
+
+    #[test]
+    fn distortion_model_reads_the_kind_tag_and_writes_type() {
+        let bc5 = DistortionModel::BrownConrady5 {
+            k1: -0.1,
+            k2: 0.02,
+            k3: 0.0,
+            p1: 0.001,
+            p2: -0.002,
+            iters: 12,
+        };
+        let fields = r#""k1":-0.1,"k2":0.02,"k3":0.0,"p1":0.001,"p2":-0.002,"iters":12"#;
+        check_legacy_and_canonical(
+            serde_json::from_str(&format!(r#"{{"kind":"brown_conrady5",{fields}}}"#)).unwrap(),
+            serde_json::from_str(&format!(r#"{{"type":"brown_conrady5",{fields}}}"#)).unwrap(),
+            bc5,
+        );
+        check_legacy_and_canonical(
+            serde_json::json!({"kind": "none"}),
+            serde_json::json!({"type": "none"}),
+            DistortionModel::None,
+        );
+    }
+
+    #[test]
+    fn sensor_tilt_reads_the_kind_tag_and_rad_fields_and_writes_calibration_rs_names() {
+        let tilt = SensorTilt::Scheimpflug {
+            tilt_x: 0.01,
+            tilt_y: 0.2588,
+        };
+        check_legacy_and_canonical(
+            serde_json::json!({"kind": "scheimpflug", "tilt_x_rad": 0.01, "tilt_y_rad": 0.2588}),
+            serde_json::json!({"type": "scheimpflug", "tilt_x": 0.01, "tilt_y": 0.2588}),
+            tilt,
+        );
+        check_legacy_and_canonical(
+            serde_json::json!({"kind": "identity"}),
+            serde_json::json!({"type": "identity"}),
+            SensorTilt::Identity,
+        );
+    }
+
+    #[test]
+    fn mount_frame_reads_the_frame_tag_and_writes_kind() {
+        check_legacy_and_canonical(
+            serde_json::json!({"frame": "camera", "camera_id": "cam_0"}),
+            serde_json::json!({"kind": "camera", "camera_id": "cam_0"}),
+            MountFrame::Camera {
+                camera_id: "cam_0".into(),
+            },
+        );
+        for (name, frame) in [
+            ("world", MountFrame::World),
+            ("rig", MountFrame::Rig),
+            ("target", MountFrame::Target),
+        ] {
+            check_legacy_and_canonical(
+                serde_json::json!({ "frame": name }),
+                serde_json::json!({ "kind": name }),
+                frame,
+            );
+        }
+    }
+
+    /// The `distortion` and `sensor` blocks of a calibration-rs camera (`DistortionParams`,
+    /// `SensorParams`, OpenCV's `tau_x`/`tau_y` spelling included) paste into a `CameraSpec`.
+    #[test]
+    fn calibration_rs_camera_blocks_paste_into_a_camera_spec() {
+        let mut cam = serde_json::to_value(imx287_with_8mm_smount("c0", "c")).unwrap();
+        cam["distortion"] = serde_json::json!({
+            "type": "brown_conrady5", "k1": -0.1, "k2": 0.02, "k3": 0.0, "p1": 0.0, "p2": 0.0, "iters": 8
+        });
+        cam.as_object_mut().unwrap().remove("sensor_tilt");
+        cam["sensor"] = serde_json::json!({"type": "scheimpflug", "tau_x": 0.0, "tau_y": 0.2588});
+        let spec: CameraSpec = serde_json::from_value(cam).expect("calibration-rs blocks read");
+        assert_eq!(
+            spec.distortion,
+            DistortionModel::BrownConrady5 {
+                k1: -0.1,
+                k2: 0.02,
+                k3: 0.0,
+                p1: 0.0,
+                p2: 0.0,
+                iters: 8
+            }
+        );
+        assert_eq!(
+            spec.sensor_tilt,
+            SensorTilt::Scheimpflug {
+                tilt_x: 0.0,
+                tilt_y: 0.2588
+            }
         );
     }
 

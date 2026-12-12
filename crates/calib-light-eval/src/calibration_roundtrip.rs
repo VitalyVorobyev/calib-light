@@ -404,14 +404,11 @@ pub fn run_calibration_roundtrip(
             if cfg.fit_scheimpflug {
                 let (tx, ty) = match cam.sensor_tilt {
                     SensorTilt::Identity => (0.0, 0.0),
-                    SensorTilt::Scheimpflug {
-                        tilt_x_rad,
-                        tilt_y_rad,
-                    } => (tilt_x_rad, tilt_y_rad),
+                    SensorTilt::Scheimpflug { tilt_x, tilt_y } => (tilt_x, tilt_y),
                 };
                 cam.sensor_tilt = SensorTilt::Scheimpflug {
-                    tilt_x_rad: (tx + step[off]).clamp(-0.6, 0.6),
-                    tilt_y_rad: (ty + step[off + 1]).clamp(-0.6, 0.6),
+                    tilt_x: (tx + step[off]).clamp(-0.6, 0.6),
+                    tilt_y: (ty + step[off + 1]).clamp(-0.6, 0.6),
                 };
             }
         }
@@ -502,18 +499,15 @@ pub fn run_calibration_roundtrip(
                         let tk = local_k - k_off;
                         let (tx, ty) = match p_cam.sensor_tilt {
                             SensorTilt::Identity => (0.0, 0.0),
-                            SensorTilt::Scheimpflug {
-                                tilt_x_rad,
-                                tilt_y_rad,
-                            } => (tilt_x_rad, tilt_y_rad),
+                            SensorTilt::Scheimpflug { tilt_x, tilt_y } => (tilt_x, tilt_y),
                         };
                         p_cam.sensor_tilt = SensorTilt::Scheimpflug {
-                            tilt_x_rad: if tk == 0 {
+                            tilt_x: if tk == 0 {
                                 (tx + eps).clamp(-0.6, 0.6)
                             } else {
                                 tx
                             },
-                            tilt_y_rad: if tk == 1 {
+                            tilt_y: if tk == 1 {
                                 (ty + eps).clamp(-0.6, 0.6)
                             } else {
                                 ty
@@ -661,17 +655,11 @@ pub fn run_calibration_roundtrip(
 
         let (gtx, gty) = match gt_c.sensor_tilt {
             SensorTilt::Identity => (0.0, 0.0),
-            SensorTilt::Scheimpflug {
-                tilt_x_rad,
-                tilt_y_rad,
-            } => (tilt_x_rad, tilt_y_rad),
+            SensorTilt::Scheimpflug { tilt_x, tilt_y } => (tilt_x, tilt_y),
         };
         let (ftx, fty) = match fit_c.sensor_tilt {
             SensorTilt::Identity => (0.0, 0.0),
-            SensorTilt::Scheimpflug {
-                tilt_x_rad,
-                tilt_y_rad,
-            } => (tilt_x_rad, tilt_y_rad),
+            SensorTilt::Scheimpflug { tilt_x, tilt_y } => (tilt_x, tilt_y),
         };
         let tilt_err = (ftx - gtx).hypot(fty - gty).to_degrees();
 

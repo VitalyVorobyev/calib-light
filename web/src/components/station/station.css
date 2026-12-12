@@ -1,0 +1,38 @@
+/*
+ * Station explorer tokens. Camera hues are validated (dataviz six checks, all-pairs) for both
+ * surfaces; see `model/palette.ts`. Cell fills say "emitting" vs "switched off" and are the only
+ * non-chrome tones of the top view besides the camera hues.
+ */
+:root {
+  --cam-1: #0f92c5;
+  --cam-2: #b57c38;
+  --cam-3: #7e5be6;
+  --cam-4: #e04b9b;
+
+  /* A lit Lambertian cell: a pale, warm white that reads as emitting against the cool chrome. */
+  --cell-on: #fbf3d2;
+  --cell-on-edge: #b9ab74;
+  --cell-off: #d5d9dc;
+  --cell-off-hatch: #9aa1a6;
+}
+
+.dark {
+  --cam-1: #11adbd;
+  --cam-2: #c27421;
+  --cam-3: #8f8cff;
+  --cam-4: #c8479c;
+
+  --cell-on: #b8af88;
+  --cell-on-edge: #6f6a4f;
+  --cell-off: #191c20;
+  --cell-off-hatch: #343a40;
+}
+
+/* Unseen target samples: a quiet hatch behind the transparent (NaN) heatmap pixels. */
+.station-unseen {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 5px,
+    color-mix(in oklab, var(--fg-subtle) 28%, transparent) 5px 6px
+  );
+}

@@ -84,6 +84,17 @@ pub fn ray_hits_baffle(
     p1_world: Point3<f64>,
     baffle: &ResolvedBaffle,
 ) -> bool {
+    ray_hits_baffle_with_eps(p0_world, p1_world, baffle, 1e-4)
+}
+
+/// Analytic segment occlusion test against an annular cylinder with configurable endpoint `t_eps`.
+#[inline]
+pub fn ray_hits_baffle_with_eps(
+    p0_world: Point3<f64>,
+    p1_world: Point3<f64>,
+    baffle: &ResolvedBaffle,
+    t_eps: f64,
+) -> bool {
     let a = baffle.world_to_local.transform_point(&p0_world);
     let b = baffle.world_to_local.transform_point(&p1_world);
     let d = b - a;
@@ -106,7 +117,7 @@ pub fn ray_hits_baffle(
         let sq = disc.sqrt();
         let inv2a = 0.5 / qa;
         for t in [(-qb - sq) * inv2a, (-qb + sq) * inv2a] {
-            if t > 1e-4 && t < 1.0 - 1e-4 {
+            if t > t_eps && t < 1.0 - t_eps {
                 let z = a.z + t * d.z;
                 if z >= z0 && z <= z1 {
                     return true;
@@ -125,7 +136,7 @@ pub fn ray_hits_baffle(
         let r_out2 = r_out * r_out;
         for z_cap in [z0, z1] {
             let t = (z_cap - a.z) / d.z;
-            if t > 1e-4 && t < 1.0 - 1e-4 {
+            if t > t_eps && t < 1.0 - t_eps {
                 let x = a.x + t * d.x;
                 let y = a.y + t * d.y;
                 let r2 = x * x + y * y;
@@ -158,16 +169,16 @@ pub fn source_irradiance_at(
     p_world: Point3<f64>,
     n_world: Vector3<f64>,
 ) -> f64 {
-    source_irradiance_at_with_occluder_fn(src, p_world, n_world, |_, _| false)
+    source_irradiance_at_with_occluder_fn(src, p_world, n_world, |_, _, _| false)
 }
 
-/// Evaluate direct irradiance (`W/m^2`) from one resolved source onto `p_world`, respecting a custom segment occlusion predicate `is_occluded(p_src, p_world)`.
+/// Evaluate direct irradiance (`W/m^2`) from one resolved source onto `p_world`, respecting a custom segment occlusion predicate `is_occluded(src, p_src, p_world)`.
 #[inline]
 pub fn source_irradiance_at_with_occluder_fn(
     src: &ResolvedSource,
     p_world: Point3<f64>,
     n_world: Vector3<f64>,
-    is_occluded: impl Fn(Point3<f64>, Point3<f64>) -> bool,
+    is_occluded: impl Fn(&ResolvedSource, Point3<f64>, Point3<f64>) -> bool,
 ) -> f64 {
     let p_src = Point3::from(src.position_world_m);
     let to_surf = p_world - p_src;
@@ -187,7 +198,7 @@ pub fn source_irradiance_at_with_occluder_fn(
     if cos_inc <= 0.0 {
         return 0.0;
     }
-    if is_occluded(p_src, p_world) {
+    if is_occluded(src, p_src, p_world) {
         return 0.0;
     }
     let i_norm = src.beam.normalized_intensity(cos_emit);
@@ -202,9 +213,70 @@ pub fn source_irradiance_at_with_baffles(
     n_world: Vector3<f64>,
     baffles: &[ResolvedBaffle],
 ) -> f64 {
-    source_irradiance_at_with_occluder_fn(src, p_world, n_world, |p0, p1| {
+    source_irradiance_at_with_occluder_fn(src, p_world, n_world, |_, p0, p1| {
         !baffles.is_empty() && is_occluded_by_baffles(p0, p1, baffles)
     })
+}
+
+/// Irradiance (`W/m^2`) at `receiver` with unit normal `receiver_normal` from a planar polygon of
+/// uniform Lambertian radiance `radiance_w_m2_sr` (`W/(m^2 sr)`), all in one common frame (m).
+///
+/// Uses Lambert's contour integral `E = L/2 * |sum_i gamma_i * n . (r_i x r_j) / |r_i x r_j||`
+/// over the edges `(r_i, r_j)` of the polygon as seen from the receiver, where `gamma_i` is the
+/// angle subtended by the edge. The emitting face is the side the right-hand-rule normal of
+/// `vertices` points to (counter-clockwise when viewed from the front); a receiver behind or in
+/// the polygon plane gets `0`. Before integration the polygon is clipped to the receiver's upper
+/// half-space `n . (x - receiver) >= 0`, so parts below the receiver's horizon do not contribute.
+/// `vertices` must describe a simple planar polygon.
+pub fn lambertian_polygon_irradiance(
+    radiance_w_m2_sr: f64,
+    vertices: &[Point3<f64>],
+    receiver: Point3<f64>,
+    receiver_normal: Vector3<f64>,
+) -> f64 {
+    let Some(&v0) = vertices.first() else {
+        return 0.0;
+    };
+    // Newell normal of the polygon (orientation of the emitting face).
+    let face_normal: Vector3<f64> = vertices
+        .iter()
+        .zip(vertices.iter().cycle().skip(1))
+        .map(|(a, b)| (a - v0).cross(&(b - v0)))
+        .sum();
+    if vertices.len() < 3 || face_normal.dot(&(receiver - v0)) <= 0.0 {
+        return 0.0;
+    }
+    let relative: Vec<Vector3<f64>> = vertices.iter().map(|v| v - receiver).collect();
+    let clipped = clip_to_half_space(&relative, &receiver_normal);
+    let contour_sum: f64 = clipped
+        .iter()
+        .zip(clipped.iter().cycle().skip(1))
+        .map(|(a, b)| {
+            let cross = a.cross(b);
+            let cross_norm = cross.norm();
+            if cross_norm <= f64::EPSILON * a.norm() * b.norm() {
+                return 0.0;
+            }
+            let gamma = cross_norm.atan2(a.dot(b));
+            gamma * receiver_normal.dot(&cross) / cross_norm
+        })
+        .sum();
+    0.5 * radiance_w_m2_sr * contour_sum.abs()
+}
+
+/// Sutherland–Hodgman clip of polygon `points` to the half-space `normal . x >= 0`.
+fn clip_to_half_space(points: &[Vector3<f64>], normal: &Vector3<f64>) -> Vec<Vector3<f64>> {
+    let mut out = Vec::with_capacity(points.len() + 2);
+    for (cur, next) in points.iter().zip(points.iter().cycle().skip(1)) {
+        let (d_cur, d_next) = (normal.dot(cur), normal.dot(next));
+        if d_cur >= 0.0 {
+            out.push(*cur);
+        }
+        if (d_cur >= 0.0) != (d_next >= 0.0) {
+            out.push(cur + (next - cur) * (d_cur / (d_cur - d_next)));
+        }
+    }
+    out
 }
 
 /// Spectral radiance contributions at one surface hit point toward a camera.
@@ -242,7 +314,7 @@ pub fn evaluate_surface_electrons(
         z_cam_m,
         white_fraction,
         sources,
-        |_, _| false,
+        |_, _, _| false,
         ambient_w_m2,
         ambient_wavelength_nm,
         material,
@@ -277,7 +349,7 @@ pub fn evaluate_surface_electrons_with_baffles(
         z_cam_m,
         white_fraction,
         sources,
-        |p0, p1| !baffles.is_empty() && is_occluded_by_baffles(p0, p1, baffles),
+        |_, p0, p1| !baffles.is_empty() && is_occluded_by_baffles(p0, p1, baffles),
         ambient_w_m2,
         ambient_wavelength_nm,
         material,
@@ -287,7 +359,7 @@ pub fn evaluate_surface_electrons_with_baffles(
 }
 
 /// Evaluate active diffuse/specular and ambient photo-electron signal at one target surface ray hit,
-/// applying a custom segment occlusion predicate `is_occluded(p_src, p_world)`.
+/// applying a custom segment occlusion predicate `is_occluded(src, p_src, p_world)`.
 #[allow(clippy::too_many_arguments)]
 pub fn evaluate_surface_electrons_with_occluder_fn(
     p_world: Point3<f64>,
@@ -297,7 +369,7 @@ pub fn evaluate_surface_electrons_with_occluder_fn(
     z_cam_m: f64,
     white_fraction: f64,
     sources: &[ResolvedSource],
-    is_occluded: impl Fn(Point3<f64>, Point3<f64>) -> bool,
+    is_occluded: impl Fn(&ResolvedSource, Point3<f64>, Point3<f64>) -> bool,
     ambient_w_m2: f64,
     ambient_wavelength_nm: f64,
     material: &TargetMaterial,
@@ -361,4 +433,61 @@ pub fn evaluate_surface_electrons_with_occluder_fn(
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Closed form for a receiver facing a centred square of half-side `a` at distance `h`:
+    /// `E = 4 L [a/sqrt(a^2+h^2) * atan(a/sqrt(a^2+h^2))]`.
+    #[test]
+    fn polygon_irradiance_matches_closed_form_square_on_axis() {
+        let (a, h, radiance): (f64, f64, f64) = (0.03, 0.05, 12.5);
+        // Emitting face points toward -Z (counter-clockwise seen from below).
+        let square = [
+            Point3::new(-a, -a, h),
+            Point3::new(-a, a, h),
+            Point3::new(a, a, h),
+            Point3::new(a, -a, h),
+        ];
+        let s = a / (a * a + h * h).sqrt();
+        let expected = 4.0 * radiance * s * s.atan();
+        let got = lambertian_polygon_irradiance(radiance, &square, Point3::origin(), Vector3::z());
+        assert!(
+            (got - expected).abs() < 1e-12 * expected,
+            "{got} vs {expected}"
+        );
+    }
+
+    #[test]
+    fn polygon_irradiance_is_zero_behind_or_in_plane_or_degenerate() {
+        let tri = [
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(0.1, 0.0, 0.0),
+            Point3::new(0.0, 0.1, 0.0),
+        ];
+        // Front face is +Z; a receiver below the triangle sees its back.
+        let below = Point3::new(0.02, 0.02, -0.05);
+        assert_eq!(
+            lambertian_polygon_irradiance(1.0, &tri, below, Vector3::z()),
+            0.0
+        );
+        let in_plane = Point3::new(0.5, 0.5, 0.0);
+        assert_eq!(
+            lambertian_polygon_irradiance(1.0, &tri, in_plane, -Vector3::x()),
+            0.0
+        );
+        let above = Point3::new(0.02, 0.02, 0.05);
+        assert_eq!(
+            lambertian_polygon_irradiance(1.0, &tri[..2], above, -Vector3::z()),
+            0.0
+        );
+        // Receiver facing away from the emitter (all of it below the horizon).
+        assert_eq!(
+            lambertian_polygon_irradiance(1.0, &tri, above, Vector3::z()),
+            0.0
+        );
+        assert!(lambertian_polygon_irradiance(1.0, &tri, above, -Vector3::z()) > 0.0);
+    }
 }

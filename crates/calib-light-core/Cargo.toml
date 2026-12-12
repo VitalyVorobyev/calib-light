@@ -13,6 +13,7 @@ description = "Radiometric illumination, camera rig, and calibration target simu
 calib-light-physics = { workspace = true }
 calib-targets = { workspace = true }
 image = { workspace = true }
+microlp = { workspace = true }
 nalgebra = { workspace = true }
 rand = { workspace = true }
 rayon = { workspace = true }

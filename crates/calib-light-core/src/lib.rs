@@ -1,27 +1,82 @@
 pub use calib_light_physics::{camera, error, geometry, material, sensor, source, units};
 
+pub mod annular_geom;
+pub mod control;
+pub mod exclusion;
+pub mod flat_table_search;
+pub mod illumination_map;
 pub mod importer;
+pub mod mask_pose_error;
 pub mod metrics;
 pub mod optimize;
+pub mod patch_quadrature;
 pub mod pattern;
+pub mod polarizer;
 pub mod presets;
 pub mod radiometry;
+pub mod recommended_station;
+pub mod replay;
 pub mod scene;
+pub mod sector_mask;
+pub mod station_optimize;
+pub mod station_study;
+pub mod study_camera_kpi;
+pub mod study_candidates;
+pub mod study_figures;
+pub mod study_interactive;
+pub mod study_kpi;
+pub mod study_sensor;
+pub mod study_volume;
 pub mod suite;
 pub mod synth;
+pub mod transport;
+pub mod visibility;
+pub mod volume_field;
+pub mod work_volume;
 
+pub use annular_geom::{
+    AnnularLedArray, AnnularSectorExtent, AnnularStationDesign, BaffleLipSpec, FeasibilityReport,
+    FillRing, FillRingSpec, FlatTableLayout, GeometryViolation, LAMBERTIAN_FWHM_DEG, LedBankSpec,
+    LedChannel, NearFieldRefinement, OccluderTriangle, QuadratureSpec, ReflectorMaterial,
+    ResolvedRefinement, ResolvedStationGeometry, RimBand, SpecularRefinement,
+    StationCandidateFamily, StationOccluder, SurfacePatch, TransportMode, build_led_channels,
+    build_station_patches, camera_housing_occluders, check_station_feasibility,
+    flat_table_channel_id, flat_table_channel_index, ring_boundaries_m, target_and_tool_occluders,
+};
 pub use camera::{
     CameraRig, CameraSpec, DistortionModel, DofModelConfig, OpticalFilter, PsfKernelKind,
     SensorTilt,
 };
+pub use control::{
+    ControlConstraints, ControlPolicy, ControlSolution, ControlValidationSummary, PoseControlEntry,
+    RowConstraintViolation, ShotCommand, quantize_drives, solve_station_control,
+    validate_rows_against_constraints,
+};
 pub use error::CoreError;
+pub use exclusion::{
+    CameraPoseExclusionSummary, ExclusionReport, PatchExclusionSummary, WorstGlareAttribution,
+    evaluate_exclusion_analysis, reverse_mirror_direction,
+};
+pub use flat_table_search::{
+    FlatTableEval, FlatTableJobSummary, FlatTableParams, FlatTableSearchResult,
+    FlatTableSearchSpec, LevelPowerAtZ, SIMPLEST_DEGRADED_TOL, SIMPLEST_SEVERE_TOL,
+    optimize_flat_table, optimize_flat_table_with_progress, sample_grid_for, search_policies,
+    with_sample_grid,
+};
 pub use geometry::{NamedPose, Pose3, PoseSweepConfig, SweepAxis};
-pub use importer::{ImportedCalibration, SensorTemplate, import_vision_calibration_json};
+pub use illumination_map::{ChannelIlluminationMap, IlluminationLayer, TargetIlluminationMap};
+pub use importer::{
+    CanonicalizedRig, CanonicalizedRigSummary, ImportOptions, ImportedCalibration, SensorTemplate,
+    canonicalize_rig_to_station_frame, import_vision_calibration_json,
+    import_vision_calibration_path, import_vision_calibration_with_options, offset_target_poses,
+};
+pub use mask_pose_error::{MaskPoseErrorRow, MaskPoseOffset, mask_pose_error_study};
 pub use material::{
     BrdfAngleSample, BrdfComponents, BrdfEvalReport, BrdfEvalRequest, BrdfPolarGrid,
     BrdfSpectralSample, DiffuseCoupling, DirectionalAlbedo, MaterialPreset,
     PolarizationComparisonRow, SurfaceModel, TargetMaterial, fresnel_conductor_sp,
-    fresnel_dielectric_sp, get_material_preset, list_material_presets,
+    fresnel_dielectric_sp, get_material_preset, ggx_roughness_for_lobe_fwhm_deg,
+    list_material_presets,
 };
 pub use metrics::{
     ComparisonDeltas, LayoutComparison, PoseEvalResult, PoseSweepResult, SweepAggregateSummary,
@@ -37,21 +92,76 @@ pub use optimize::{
 pub use pattern::{
     CompiledPattern, RingGridCoding, RingGridLattice, TargetFeatureGt, TargetPattern,
 };
+pub use polarizer::{CrossPolarizerSpec, PolarizerFilm};
 pub use presets::{
     PresetSummary, RigGeneratorParams, RigTopology, generate_camera_rig, get_preset, list_presets,
     summarize_scene_preset,
 };
 pub use radiometry::{
     IrradianceGrid, IrradianceSummary, SurfaceRadianceSample, compute_target_irradiance,
-    evaluate_surface_electrons, evaluate_surface_electrons_with_baffles, is_occluded_by_baffles,
-    ray_hits_baffle, source_irradiance_at, source_irradiance_at_with_baffles,
+    evaluate_surface_electrons, evaluate_surface_electrons_with_baffles,
+    evaluate_surface_electrons_with_occluders, is_occluded_by_baffles,
+    lambertian_polygon_irradiance, ray_hits_baffle, ray_hits_baffle_with_eps, source_irradiance_at,
+    source_irradiance_at_with_baffles, source_irradiance_at_with_occluders,
 };
+pub use recommended_station::{
+    RECOMMENDED_CANDIDATE_ID, RECOMMENDED_OUTER_RADIUS_M, RECOMMENDED_RING_SPLITS_M,
+    RecommendedStation, StationSizedFor, recommended_flat_table, recommended_station,
+    recommended_table_params,
+};
+pub use replay::{HardwareReplayRecord, HardwareReplayTable, build_hardware_replay_table};
 pub use scene::{SCENE_SCHEMA_VERSION, SceneConfig, TargetSpec};
+pub use sector_mask::{
+    MaskCamera, MaskFov, MaskTarget, SectorMask, SectorMaskParams, SectorTableLayout,
+    SpecularFootprint, compute_sector_mask, min_angle_to_cells_deg,
+};
 pub use source::{
     AimMode, AmbientConfig, BeamProfile, DiffuserKind, LayoutGeneratorParams, LayoutKind,
     LightSource, LightingLayout, MountFrame, OpticalModifier, PolarizationState, ReflectorShape,
     ResolvedBaffle, ResolvedLighting, ResolvedModifier3d, ResolvedSource, generate_layout,
     resolve_world_lighting, resolve_world_sources,
+};
+pub use station_optimize::{
+    CandidateFamilyKind, SecondaryRigEvalSummary, StationOptimizationRequest,
+    StationOptimizationResult, StationParetoPoint, ToleranceRobustnessReport,
+    VerifiedStationFinalist, compare_policies_on_design, new_cancel_token,
+    optimize_annular_station,
+};
+pub use station_study::{
+    CandidateRanking, ED103TC2_ACTIVE_M, ED103TC2_HOUSING_M, KpiSummary, PolicyEvaluation, PoseMap,
+    PreparedStudyJob, SeveritySummary, StationStudyReport, StationStudySpec, StratumSeverity,
+    StudyAggregate, StudyJobResult, StudyProgress, StudyTargetVariant, StudyVolumeField,
+    TargetPoses, WorstPose, ZBreakdown, design_at_wavelength, evaluate_pose_maps, nominal_targets,
+    rank_candidates, run_station_study, sensitivity_targets, severity_cmp, simplest_equivalent,
+    study_volume_field,
+};
+pub use study_camera_kpi::{
+    CameraKpi, ExposureMode, MARGIN_CAP, PROXY_NAMES, PoseRows, PoseSeverity, ProxyLimits,
+    Severity, SeverityThresholds, camera_kpis, camera_kpis_limited, exposure_factors,
+    proxy_higher_is_better, set_proxy_limit,
+};
+pub use study_candidates::{
+    CandidateSet, GateContext, MASK_MARGINS_DEG, StudyCandidate, TABLE_INNER_RADIUS_M,
+    build_candidates, flat_table_candidate, study_fill_ring,
+};
+pub use study_figures::{render_pose_map_png, render_pose_map_svg};
+pub use study_interactive::{
+    CameraGeometry, CameraMask, CameraSignalMap, ChannelGeometry, ChannelShape, FootprintSelection,
+    GeometricMaskView, MaskDisplay, PatchQuad, PoseEvalMaps, PoseEvalOptions, PoseEvalSetup,
+    PoseEvaluation, PoseMaskView, PoseTransport, ResolvedStudyPose, SensorVolumeFieldInputs,
+    StationDrawing, StudyPoseSpec, StudySensorSelection, resolve_study_pose, sensor_volume_field,
+    validate_interactive_design, validate_interactive_target,
+};
+pub use study_kpi::{
+    ChannelEmitters, ContrastRequirement, DEFAULT_RATED_CELL_LOAD_W_M2, KpiContext, OnFloor,
+    OperatingPoint, PoseKpi, StudyPolicy, StudyPowerModel, StudyThresholds, balanced_mask,
+    evaluate_pose_kpi, geometric_channel_mask, merge_camera_shots, oracle_mask,
+};
+pub use study_sensor::{GenericSensorSpec, StudyRig, tune_bandpass};
+pub use study_volume::{
+    GateIntrusion, MechanicalGateReport, MechanicalStatus, PoseReject, PoseRejectReason,
+    PoseSampleSet, PoseSamplerSpec, PoseSplit, PoseStratum, StationHeightProfile, StructureSegment,
+    StudyPose, WorkVolumeShape, mechanical_gate, sample_study_poses,
 };
 pub use suite::{
     CalibrationSetupItem, FastSceneProxyResult, SetupEvalSummary, SuiteEvalRequest,
@@ -59,8 +169,31 @@ pub use suite::{
 };
 pub use synth::{
     CameraImageMetrics, ProjectedFeatureGt, RenderOptions, SyntheticImage, render_camera_image,
+    render_camera_image_with_illumination, render_camera_image_with_resolved,
+};
+pub use transport::{
+    ChannelSpillSummary, ConvergenceLevelReport, LinearResponseModel, PoseFrame,
+    PoseIrradianceRows, QuadratureConvergenceReport, RadiosityConfig, RadiosityStats,
+    ResponseRowId, StationTransport, TransportBuildConfig, build_station_transport,
+    evaluate_channel_illumination_map, evaluate_quadrature_convergence,
+    evaluate_station_target_irradiance, evaluate_unit_irradiance_rows,
 };
 pub use units::{HC_J_NM, PLANCK_H, Provenance, SPEED_OF_LIGHT_C, SpectralCurve, Tagged};
+pub use visibility::{
+    CameraVisibilityDiagnostic, PreparedOccluder, SegmentClass, StationVisibilityDiagnostics,
+    VisibilityQueryResult, build_pose_occluders, evaluate_station_visibility_diagnostics,
+    query_disk_sampled_visibility, query_segment_visibility, segment_hits_prepared_occluder,
+};
+pub use volume_field::{
+    AxialSliceField, VolumeFieldSpec, VolumeIlluminationField, VolumeZSliceSummary,
+    evaluate_volume_illumination_field, render_volume_illustration_png,
+    render_volume_illustration_svg,
+};
+pub use work_volume::{
+    DerivedRigWorkVolume, PoseDistributionStats, RadialEnvelopeSample, RigPriority,
+    RigStationInput, StationEnvelopeConstraints, StratifiedPoseSplit, ToolEnvelopeSpec,
+    combine_station_envelopes, derive_rig_work_volume, stratify_calibration_poses,
+};
 
 #[cfg(test)]
 mod tests {

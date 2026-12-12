@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Tabs, Toaster, TooltipProvider, initTheme } from "@vitavision/ui";
 import { AppShell, NavRail, NavRailItem, StatusBar } from "@vitavision/workbench";
-import { Activity, GitCompare, Grid2x2, Layers, Sliders, Sun } from "lucide-react";
+import { Activity, Aperture, GitCompare, Grid2x2, Layers, Sliders, Sun } from "lucide-react";
 import { CameraSynthPanel } from "./components/CameraSynthPanel";
 import { ComparePanel } from "./components/ComparePanel";
 import { FleetPanel } from "./components/FleetPanel";
@@ -11,6 +11,10 @@ import { SceneControls } from "./components/SceneControls";
 import { SurfaceChartsPanel } from "./components/SurfaceChartsPanel";
 import { SurfaceControls } from "./components/SurfaceControls";
 import { SurfaceGoniometer3D } from "./components/SurfaceGoniometer3D";
+import { StationMain } from "./components/station/main/StationMain";
+import { StationPanel } from "./components/station/panel/StationPanel";
+import { StationRail } from "./components/station/rail/StationRail";
+import { useStationInit, useStationStatus } from "./components/station/useStationStatus";
 import { SweepPanel } from "./components/SweepPanel";
 import { Toolbar } from "./components/Toolbar";
 import { Viewport3D } from "./components/Viewport3D";
@@ -33,8 +37,13 @@ export function App() {
   }, [init]);
 
   const isSurfaceTab = workspaceTab === "surface";
+  const isStationTab = workspaceTab === "station";
+  useStationInit(isStationTab);
+  const stationStatus = useStationStatus();
 
-  const rightPanel = isSurfaceTab ? (
+  const rightPanel = isStationTab ? (
+    <StationPanel />
+  ) : isSurfaceTab ? (
     <SurfaceChartsPanel />
   ) : (
     <div className="flex h-full flex-col overflow-hidden">
@@ -58,6 +67,8 @@ export function App() {
   const mainSurface =
     workspaceTab === "studio" ? (
       <Viewport3D />
+    ) : isStationTab ? (
+      <StationMain />
     ) : workspaceTab === "surface" ? (
       <SurfaceGoniometer3D />
     ) : workspaceTab === "sweep" ? (
@@ -70,7 +81,9 @@ export function App() {
       <ComparePanel />
     );
 
-  const statusStart = isSurfaceTab
+  const statusStart = isStationTab
+    ? stationStatus.start
+    : isSurfaceTab
     ? [
         {
           label: "Material",
@@ -98,7 +111,9 @@ export function App() {
         },
       ];
 
-  const statusEnd = isSurfaceTab
+  const statusEnd = isStationTab
+    ? stationStatus.end
+    : isSurfaceTab
     ? [
         {
           label: "Contrast",
@@ -149,6 +164,7 @@ export function App() {
             onValueChange={(v) => setWorkspaceTab(v as WorkspaceTab)}
           >
             <NavRailItem value="studio" label="Studio" icon={<Sun className="size-4" />} />
+            <NavRailItem value="station" label="Station" icon={<Aperture className="size-4" />} />
             <NavRailItem value="surface" label="Surface" icon={<Layers className="size-4" />} />
             <NavRailItem value="sweep" label="Sweep" icon={<Activity className="size-4" />} />
             <NavRailItem value="fleet" label="Fleet" icon={<Grid2x2 className="size-4" />} />
@@ -158,7 +174,7 @@ export function App() {
         }
         left={
           <div className="h-full overflow-hidden">
-            {isSurfaceTab ? <SurfaceControls /> : <SceneControls />}
+            {isStationTab ? <StationRail /> : isSurfaceTab ? <SurfaceControls /> : <SceneControls />}
           </div>
         }
         main={mainSurface}

@@ -5,3 +5,4 @@
 @import "@vitavision/overlays/styles.css";
 @import "@vitavision/charts/styles.css";
 @import "@vitavision/workbench/styles.css";
+@import "./components/station/station.css";

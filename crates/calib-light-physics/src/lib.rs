@@ -17,13 +17,15 @@ pub use material::{
     BrdfAngleSample, BrdfComponents, BrdfEvalReport, BrdfEvalRequest, BrdfPolarGrid,
     BrdfSpectralSample, DiffuseCoupling, DirectionalAlbedo, MaterialPreset,
     PolarizationComparisonRow, SurfaceModel, TargetMaterial, fresnel_conductor_sp,
-    fresnel_dielectric_sp, get_material_preset, list_material_presets,
+    fresnel_dielectric_sp, get_material_preset, ggx_roughness_for_lobe_fwhm_deg,
+    list_material_presets,
 };
 pub use radiometry::{
     IrradianceGrid, IrradianceSummary, SurfaceRadianceSample, evaluate_surface_electrons,
     evaluate_surface_electrons_with_baffles, evaluate_surface_electrons_with_occluder_fn,
-    is_occluded_by_baffles, ray_hits_baffle, source_irradiance_at,
-    source_irradiance_at_with_baffles, source_irradiance_at_with_occluder_fn,
+    is_occluded_by_baffles, lambertian_polygon_irradiance, ray_hits_baffle,
+    ray_hits_baffle_with_eps, source_irradiance_at, source_irradiance_at_with_baffles,
+    source_irradiance_at_with_occluder_fn,
 };
 pub use sensor::{
     SensorReadoutSample, build_1d_psf_kernel, convolve_separable_aniso_banded,
@@ -99,8 +101,8 @@ mod tests {
         };
         let p = Point3::new(0.0, 0.0, 0.0);
         let n = Vector3::new(0.0, 0.0, 1.0);
-        let clear = source_irradiance_at_with_occluder_fn(&src, p, n, |_, _| false);
-        let blocked = source_irradiance_at_with_occluder_fn(&src, p, n, |_, _| true);
+        let clear = source_irradiance_at_with_occluder_fn(&src, p, n, |_, _, _| false);
+        let blocked = source_irradiance_at_with_occluder_fn(&src, p, n, |_, _, _| true);
         assert!(clear > 1.0);
         assert_eq!(blocked, 0.0);
     }

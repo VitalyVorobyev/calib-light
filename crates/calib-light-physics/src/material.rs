@@ -264,6 +264,40 @@ fn ggx_ndf(ndoth: f64, alpha: f64) -> f64 {
     a2 / (PI * denom * denom).max(1e-18)
 }
 
+/// Smallest view cosine used by [`TargetMaterial::specular_lobe_width_rad`]; keeps the lobe width
+/// (and the refinement it drives) bounded at grazing view.
+const MIN_LOBE_VIEW_COS: f64 = 0.2;
+
+/// Crate GGX roughness (`ggx_roughness`, with `alpha = roughness²`) whose specular lobe has full
+/// width at half maximum `fwhm_deg` (deg) in reflected-direction space at normal incidence.
+///
+/// Definition of the width: at normal view the reflected direction deviates from the mirror
+/// direction by `2 θ_h` when the half vector is tilted by `θ_h`; the GGX distribution falls to
+/// half its peak at `sin θ_h = α √((√2 − 1)/(1 − α²))`. The lobe FWHM is therefore
+/// `4 θ_h,½`, i.e. `sin(fwhm/4)² = α² (√2 − 1)/(1 − α²)`, which inverts to
+/// `α² = s² / (√2 − 1 + s²)` with `s = sin(fwhm/4)` and `roughness = √α`. Only the `D` term
+/// defines the width (Fresnel and shadowing vary slowly across the lobe).
+///
+/// `fwhm_deg` is clamped to `[0, 179]` (a non-finite input yields `0`).
+pub fn ggx_roughness_for_lobe_fwhm_deg(fwhm_deg: f64) -> f64 {
+    let fwhm = if fwhm_deg.is_finite() {
+        fwhm_deg.clamp(0.0, 179.0)
+    } else {
+        0.0
+    };
+    let s2 = (0.25 * fwhm.to_radians()).sin().powi(2);
+    let alpha2 = s2 / (std::f64::consts::SQRT_2 - 1.0 + s2);
+    alpha2.powf(0.25)
+}
+
+/// Normal-incidence Fresnel reflectance `F0 = ((n − 1)/(n + 1))²` of an air/dielectric interface.
+fn normal_incidence_fresnel(ior: f64) -> f64 {
+    ((ior - 1.0) / (ior + 1.0)).powi(2)
+}
+
+/// Refractive index of the ED103TC2 PET anti-glare front film (handoff §3.1).
+const ED103TC2_PET_IOR: f64 = 1.57;
+
 fn dir_from_zenith_azimuth_deg(zenith_deg: f64, azimuth_deg: f64) -> Vector3<f64> {
     let th = zenith_deg.to_radians();
     let ph = azimuth_deg.to_radians();
@@ -276,6 +310,21 @@ fn dir_in_plane_deg(signed_theta_deg: f64) -> Vector3<f64> {
 }
 
 impl TargetMaterial {
+    /// Characteristic angular half-width (rad) of the specular lobe in incident-direction space
+    /// for a viewer at cosine `cos_view = n·wo`.
+    ///
+    /// A half-vector tilt `δ` moves the mirrored incident direction by `2δ` in the plane of
+    /// incidence and by `2δ·cos θ_v` across it, so the narrow axis of the lobe is
+    /// `2 α cos θ_v`. `cos θ_v` is floored at [`MIN_LOBE_VIEW_COS`] so the width (and the
+    /// quadrature refinement it drives) stays bounded at grazing view. Returns `0` when the
+    /// specular lobe is disabled (`specular_scale <= 0`).
+    pub fn specular_lobe_width_rad(&self, cos_view: f64) -> f64 {
+        if self.specular_scale.value <= 0.0 {
+            return 0.0;
+        }
+        2.0 * self.ggx_alpha(0.0) * cos_view.clamp(MIN_LOBE_VIEW_COS, 1.0)
+    }
+
     /// Short identifier of the underlying surface model.
     pub fn model_kind_str(&self) -> &'static str {
         match self.surface_model {
@@ -912,6 +961,93 @@ impl TargetMaterial {
         mat
     }
 
+    /// E Ink ED103TC2 panel prior following handoff §3.1: `f = ρ_d/π + F(θ_h; n = 1.57) ·
+    /// f_spec(σ_AG)` with an anti-glare PET front film.
+    ///
+    /// * `sigma_ag_deg` — full width at half maximum (deg) of the anti-glare specular lobe at
+    ///   normal incidence, mapped to GGX roughness by [`ggx_roughness_for_lobe_fwhm_deg`]
+    ///   (5° → 0.184, 15° → 0.318, 25° → 0.408). Clamped to `[1, 60]`.
+    /// * `rho_white_405` — white-state diffuse reflectance at 405 nm (handoff range 0.15–0.25).
+    ///   Clamped to `[0, 1]`.
+    ///
+    /// White state 0.42 at 525 nm, black state 0.025 (405 nm) / 0.028 (525 nm), Schlick Fresnel
+    /// with `F0 = ((1.57 − 1)/(1.57 + 1))² ≈ 0.049`. The diffuse term is exactly `ρ/π`
+    /// (`EmpiricalDielectric`, no cover double-pass), matching the handoff BRDF. Every value is
+    /// tagged `Assumed`.
+    pub fn eink_ed103tc2(sigma_ag_deg: f64, rho_white_405: f64) -> Self {
+        let sigma = if sigma_ag_deg.is_finite() {
+            sigma_ag_deg.clamp(1.0, 60.0)
+        } else {
+            15.0
+        };
+        let rho_w_405 = if rho_white_405.is_finite() {
+            rho_white_405.clamp(0.0, 1.0)
+        } else {
+            0.20
+        };
+        let note = |s: &str| Some(format!("ED103TC2 handoff §3.1 prior: {s}"));
+        Self {
+            name: format!("E Ink ED103TC2 (σ_AG {sigma:.0}°, ρw405 {rho_w_405:.2})"),
+            surface_model: SurfaceModel::EmpiricalDielectric,
+            white_diffuse: Tagged::assumed(
+                SpectralCurve::from_points(vec![[405.0, rho_w_405], [525.0, 0.42]]),
+                note("white-state diffuse reflectance"),
+            ),
+            black_diffuse: Tagged::assumed(
+                SpectralCurve::from_points(vec![[405.0, 0.025], [525.0, 0.028]]),
+                note("black-state diffuse reflectance"),
+            ),
+            specular_f0: Tagged::assumed(
+                SpectralCurve::constant(normal_incidence_fresnel(ED103TC2_PET_IOR)),
+                note("PET front film n = 1.57"),
+            ),
+            ggx_roughness: Tagged::assumed(
+                ggx_roughness_for_lobe_fwhm_deg(sigma),
+                note(&format!("anti-glare lobe FWHM σ_AG = {sigma}°")),
+            ),
+            specular_scale: Tagged::assumed(1.0, None),
+            cross_pol_diffuse_factor: Tagged::assumed(0.45, None),
+            cross_pol_specular_factor: Tagged::assumed(0.04, None),
+            parallel_pol_specular_factor: Tagged::assumed(0.95, None),
+            diffuse_coupling: DiffuseCoupling::Independent,
+        }
+    }
+
+    /// Printed RingGrid board prior: matte-laminated paper print.
+    ///
+    /// No printed-paper material was used by earlier studies (the importer and the tricam preset
+    /// assign the E Ink prior to RingGrid boards), so this is a dedicated, wholly `Assumed`
+    /// prior: white 0.72 (405 nm) / 0.80 (525 nm), black ink 0.05, matte laminate with
+    /// `n = 1.50` (`F0 ≈ 0.04`) and a 30° FWHM lobe through
+    /// [`ggx_roughness_for_lobe_fwhm_deg`].
+    pub fn ringgrid_matte_laminated_print() -> Self {
+        const LAMINATE_IOR: f64 = 1.50;
+        const LOBE_FWHM_DEG: f64 = 30.0;
+        let note = |s: &str| Some(format!("Matte-laminated print prior (unmeasured): {s}"));
+        Self {
+            name: "RingGrid matte-laminated print".into(),
+            surface_model: SurfaceModel::EmpiricalDielectric,
+            white_diffuse: Tagged::assumed(
+                SpectralCurve::from_points(vec![[405.0, 0.72], [525.0, 0.80]]),
+                note("paper white under laminate"),
+            ),
+            black_diffuse: Tagged::assumed(SpectralCurve::constant(0.05), note("black ink")),
+            specular_f0: Tagged::assumed(
+                SpectralCurve::constant(normal_incidence_fresnel(LAMINATE_IOR)),
+                note("laminate n = 1.50"),
+            ),
+            ggx_roughness: Tagged::assumed(
+                ggx_roughness_for_lobe_fwhm_deg(LOBE_FWHM_DEG),
+                note("matte laminate lobe FWHM 30°"),
+            ),
+            specular_scale: Tagged::assumed(1.0, None),
+            cross_pol_diffuse_factor: Tagged::assumed(0.47, None),
+            cross_pol_specular_factor: Tagged::assumed(0.05, None),
+            parallel_pol_specular_factor: Tagged::assumed(0.95, None),
+            diffuse_coupling: DiffuseCoupling::Independent,
+        }
+    }
+
     /// Diffuse ceramic calibration plate prior.
     pub fn ceramic_matte_default() -> Self {
         Self {
@@ -1118,6 +1254,82 @@ pub fn get_material_preset(id: &str) -> Option<TargetMaterial> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reflected-direction angle (deg) at which the normal-view specular lobe falls to half its
+    /// peak, found by bisection on the evaluated BRDF.
+    fn numerical_half_width_deg(mat: &TargetMaterial) -> f64 {
+        let n = Vector3::z();
+        let wo = n;
+        let spec = |deg: f64| {
+            mat.evaluate_brdf(
+                1.0,
+                n,
+                dir_in_plane_deg(deg),
+                wo,
+                525.0,
+                PolarizationState::Unpolarized,
+                PolarizationState::Unpolarized,
+            )
+            .specular_sr_inv
+        };
+        let half = 0.5 * spec(0.0);
+        let (mut lo, mut hi) = (0.0, 80.0);
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            if spec(mid) > half { lo = mid } else { hi = mid }
+        }
+        0.5 * (lo + hi)
+    }
+
+    #[test]
+    fn lobe_fwhm_mapping_matches_documented_values_and_numerical_width() {
+        for (sigma, rough) in [(5.0, 0.18405), (15.0, 0.31797), (25.0, 0.40839)] {
+            let r = ggx_roughness_for_lobe_fwhm_deg(sigma);
+            assert!((r - rough).abs() < 1e-3, "σ {sigma}: roughness {r}");
+            let mat = TargetMaterial::eink_ed103tc2(sigma, 0.20);
+            // D-only definition: F and G vary by < 2 % across the lobe at normal view.
+            let fwhm = 2.0 * numerical_half_width_deg(&mat);
+            assert!(
+                (fwhm - sigma).abs() < 0.05 * sigma,
+                "σ {sigma}: numerical FWHM {fwhm}"
+            );
+        }
+        assert_eq!(ggx_roughness_for_lobe_fwhm_deg(f64::NAN), 0.0);
+    }
+
+    #[test]
+    fn eink_prior_is_assumed_and_follows_handoff_values() {
+        let mat = TargetMaterial::eink_ed103tc2(15.0, 0.20);
+        assert_eq!(
+            mat.white_diffuse.provenance,
+            crate::units::Provenance::Assumed
+        );
+        assert_eq!(
+            mat.ggx_roughness.provenance,
+            crate::units::Provenance::Assumed
+        );
+        assert!((mat.white_diffuse.value.sample(525.0) - 0.42).abs() < 1e-12);
+        assert!((mat.white_diffuse.value.sample(405.0) - 0.20).abs() < 1e-12);
+        assert!((mat.black_diffuse.value.sample(525.0) - 0.028).abs() < 1e-12);
+        assert!((mat.specular_f0.value.sample(525.0) - 0.0492).abs() < 1e-4);
+    }
+
+    #[test]
+    fn specular_albedo_is_fresnel_bounded() {
+        for mat in [
+            TargetMaterial::eink_ed103tc2(15.0, 0.20),
+            TargetMaterial::glossy_glass_display_default(),
+        ] {
+            let b = mat.directional_albedo(1.0, 0.3, 525.0, 0.0).specular;
+            // Small-roughness microfacet albedo stays close to (and below) the mirror Fresnel
+            // reflectance scaled by `specular_scale`.
+            assert!(
+                b > 0.0 && b < 0.08 * mat.specular_scale.value,
+                "{}: {b}",
+                mat.name
+            );
+        }
+    }
 
     /// Numerical tolerance on `A <= 1`: the quadrature error of `directional_albedo` (below
     /// `1e-3` for the sharpest lobes at 85 deg, see `albedo_quadrature_converges`) with margin.

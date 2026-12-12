@@ -1,29 +1,52 @@
 import type {
+  AnnularStationDesign,
   AutoExposeResult,
   BrdfEvalReport,
   BrdfEvalRequest,
   CameraRig,
   CompareResponse,
+  ControlConstraints,
+  ControlPolicy,
+  ControlSolution,
+  ExclusionReport,
+  FlatTableSearchStartRequest,
+  FlatTableSearchStatusResponse,
   GroupOptimizationResult,
   ImportedCalibration,
   IrradianceResponse,
+  JobStatus,
   LayoutGeneratorParams,
   LightSource,
   LightingLayout,
   MaterialPreset,
   OptimizeVerifyDetectorResponse,
   Pose3,
+  PoseEvalRequest,
+  PoseEvalResponse,
   PoseSweepResult,
   PresetSummary,
   RenderOptions,
   RenderResponse,
   RigGeneratorParams,
+  RigStationInput,
   SceneConfig,
+  SensorVolumeFieldRequest,
+  StationEnvelopeConstraints,
+  StationVolumeFieldOptions,
+  StationOptStatusResponse,
+  StationOptimizationRequest,
+  StationVerifyResponse,
+  StudyDefaultsResponse,
+  StudyPoseRowsResponse,
+  StudyPosesQuery,
+  StudyStartRequest,
+  StudyStatusResponse,
   SuiteEvalRequest,
   SuiteIntegralMetrics,
   SweepResponse,
   SystemOptimizationRequest,
   SystemOptimizationResult,
+  VolumeIlluminationField,
 } from "../types/api";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -154,4 +177,128 @@ export const api = {
     if (!res.ok) throw new Error(`CSV export failed: HTTP ${res.status}`);
     return res.text();
   },
+  deriveWorkVolume: (rigs: RigStationInput[], mechanicalClearanceM = 0.006, fovMarginDeg = 2.0) =>
+    requestJson<StationEnvelopeConstraints>("/api/work-volume/derive", {
+      method: "POST",
+      body: JSON.stringify({
+        rigs,
+        mechanical_clearance_m: mechanicalClearanceM,
+        fov_margin_deg: fovMarginDeg,
+      }),
+    }),
+  evalStationExclusion: (scene: SceneConfig, design: AnnularStationDesign, drives?: number[]) =>
+    requestJson<ExclusionReport>("/api/station/exclusion", {
+      method: "POST",
+      body: JSON.stringify({ scene, design, drives }),
+    }),
+  evalStationVolumeField: (
+    envelope: StationEnvelopeConstraints,
+    design: AnnularStationDesign,
+    drives: number[],
+    options: StationVolumeFieldOptions = {},
+  ) =>
+    requestJson<VolumeIlluminationField>("/api/station/volume-field", {
+      method: "POST",
+      body: JSON.stringify({ envelope, design, drives, ...options }),
+    }),
+  evalSensorVolumeField: (req: SensorVolumeFieldRequest) =>
+    requestJson<VolumeIlluminationField>("/api/station/volume-field", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+  solveStationControl: (
+    design: AnnularStationDesign,
+    rigInputs: RigStationInput[],
+    policy: ControlPolicy,
+    constraints: ControlConstraints,
+  ) =>
+    requestJson<ControlSolution>("/api/station/control", {
+      method: "POST",
+      body: JSON.stringify({ design, rig_inputs: rigInputs, policy, constraints }),
+    }),
+  startStationOptimize: (req: StationOptimizationRequest) =>
+    requestJson<{ job_id: string; status: string }>("/api/station/optimize/start", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+  getStationOptimizeStatus: (jobId: string) =>
+    requestJson<StationOptStatusResponse>(
+      `/api/station/optimize/${encodeURIComponent(jobId)}`,
+    ),
+  cancelStationOptimize: (jobId: string) =>
+    requestJson<{ job_id: string; status: string }>(
+      `/api/station/optimize/${encodeURIComponent(jobId)}/cancel`,
+      { method: "POST" },
+    ),
+  verifyStation: (
+    rigInput: RigStationInput,
+    design: AnnularStationDesign,
+    controlSolution: ControlSolution,
+    poseIndices: number[],
+    runCalibrationRoundtrip = true,
+  ) =>
+    requestJson<StationVerifyResponse>("/api/station/verify", {
+      method: "POST",
+      body: JSON.stringify({
+        rig_input: rigInput,
+        design,
+        control_solution: controlSolution,
+        pose_indices: poseIndices,
+        run_calibration_roundtrip: runCalibrationRoundtrip,
+      }),
+    }),
+  getStudyDefaults: () => requestJson<StudyDefaultsResponse>("/api/station/study/defaults"),
+  evalStationPose: (req: PoseEvalRequest, signal: AbortSignal | null = null) =>
+    requestJson<PoseEvalResponse>("/api/station/pose-eval", {
+      method: "POST",
+      body: JSON.stringify(req),
+      signal,
+    }),
+  startStationStudy: (req: StudyStartRequest) =>
+    requestJson<JobStatus>("/api/station/study/start", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+  getStationStudyStatus: (jobId: string) =>
+    requestJson<StudyStatusResponse>(`/api/station/study/${encodeURIComponent(jobId)}`),
+  getStationStudyPoses: (jobId: string, query: StudyPosesQuery) =>
+    requestJson<StudyPoseRowsResponse>(
+      `/api/station/study/${encodeURIComponent(jobId)}/poses?${new URLSearchParams({
+        candidate: query.candidate,
+        policy: query.policy,
+        target: query.target,
+        rig: query.rig,
+      }).toString()}`,
+    ),
+  cancelStationStudy: (jobId: string) =>
+    requestJson<JobStatus>(`/api/station/study/${encodeURIComponent(jobId)}/cancel`, {
+      method: "POST",
+    }),
+  startFlatTableSearch: (req: FlatTableSearchStartRequest) =>
+    requestJson<JobStatus>("/api/station/flat-table-search/start", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+  getFlatTableSearchStatus: (jobId: string) =>
+    requestJson<FlatTableSearchStatusResponse>(
+      `/api/station/flat-table-search/${encodeURIComponent(jobId)}`,
+    ),
+  cancelFlatTableSearch: (jobId: string) =>
+    requestJson<JobStatus>(
+      `/api/station/flat-table-search/${encodeURIComponent(jobId)}/cancel`,
+      { method: "POST" },
+    ),
+  exportStationReplay: (
+    design: AnnularStationDesign,
+    controlSolution: ControlSolution,
+    constraints: ControlConstraints,
+  ) =>
+    requestJson<Record<string, unknown>>("/api/station/replay/export", {
+      method: "POST",
+      body: JSON.stringify({
+        design,
+        control_solution: controlSolution,
+        constraints,
+      }),
+    }),
 };

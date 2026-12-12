@@ -308,6 +308,7 @@ pub fn list_presets() -> Vec<PresetSummary> {
         "stereo_highres_cmount",
         "tricam_compact_rig",
         "scheimpflug_hex_rig",
+        "annular_station_study",
     ]
     .into_iter()
     .filter_map(|id| {
@@ -324,6 +325,7 @@ pub fn get_preset(id: &str) -> Option<SceneConfig> {
         "stereo_highres_cmount" => Some(stereo_highres_cmount()),
         "tricam_compact_rig" => Some(tricam_compact_rig()),
         "scheimpflug_hex_rig" => Some(scheimpflug_hex_rig()),
+        "annular_station_study" => Some(annular_station_study()),
         _ => None,
     }
 }
@@ -718,4 +720,66 @@ pub fn scheimpflug_hex_rig() -> SceneConfig {
             rz_deg: SweepAxis::fixed(0.0),
         },
     }
+}
+
+/// 5. Indirect annular 405 nm station study preset (public assumed fixture, outward LEDs + bowl + baffle).
+pub fn annular_station_study() -> SceneConfig {
+    let mut base = tricam_compact_rig();
+    base.name = "Annular Station 405nm Study".into();
+    base.description = "Public assumed annular indirect station fixture: 3-cam 405 nm rig inside central aperture with outward 8-sector x 2-bank LEDs, concave bowl reflector, and matte black baffle lip.".into();
+
+    let design = crate::annular_geom::AnnularStationDesign::default();
+    let geom = design.resolve_geometry(None);
+    base.lighting.sources = geom
+        .channels
+        .iter()
+        .map(|ch| ch.to_light_source(MountFrame::Rig, 0.75))
+        .collect();
+    base.lighting.layout_params = None;
+    base.lighting.modifiers = vec![
+        crate::source::OpticalModifier::Baffle {
+            id: "annular_lip".into(),
+            enabled: design.baffle.enabled,
+            mount: MountFrame::Rig,
+            z_min_m: design.baffle.z_bottom_m,
+            z_max_m: design.baffle.z_top_m,
+            inner_radius_m: design.baffle.inner_radius_m,
+            outer_radius_m: design.baffle.outer_radius_m,
+        },
+        crate::source::OpticalModifier::Reflector {
+            id: "annular_bowl".into(),
+            enabled: true,
+            mount: MountFrame::Rig,
+            shape: crate::source::ReflectorShape::DomeCanopy,
+            radius_m: design.family.outer_radius_m(),
+            z_m: 0.088,
+            height_m: 0.080,
+            reflectance: design.material.reflectance_at(405.0),
+            fwhm_deg: design.material.scatter_fwhm_deg,
+            block_direct_light: true,
+            patch_count: 64,
+        },
+    ];
+    base.pose_sweep = PoseSweepConfig::Grid {
+        x_m: SweepAxis {
+            min: -0.025,
+            max: 0.025,
+            steps: 2,
+        },
+        y_m: SweepAxis::fixed(0.0),
+        z_m: SweepAxis {
+            min: 0.16,
+            max: 0.28,
+            steps: 3,
+        },
+        rx_deg: SweepAxis {
+            min: -15.0,
+            max: 15.0,
+            steps: 3,
+        },
+        ry_deg: SweepAxis::fixed(0.0),
+        rz_deg: SweepAxis::fixed(0.0),
+    };
+    base.active_pose = Pose3::from_xyz_deg_translation(0.0, 0.0, 0.0, [0.0, 0.0, 0.22]);
+    base
 }

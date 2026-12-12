@@ -10,8 +10,13 @@ import {
   SceneColorsProvider,
   TargetBoard,
 } from "@vitavision/three-react";
-import { useCalibLightStore } from "../store/useCalibLightStore";
+import {
+  useCalibLightStore,
+  type StationOverlayMode,
+} from "../store/useCalibLightStore";
 import { quaternionFromAimZ, wavelengthToHex } from "../utils/math";
+import { StationPatchExclusionOverlay3D } from "./shared3d/StationPatchExclusionOverlay3D";
+import { StationVolumeSlices3D } from "./shared3d/StationVolumeSlices3D";
 
 function IrradianceTargetOverlay() {
   const scene = useCalibLightStore((s) => s.scene);
@@ -61,6 +66,11 @@ export function Viewport3D() {
   const setActiveCameraId = useCalibLightStore((s) => s.setActiveCameraId);
   const showSweepEnvelope = useCalibLightStore((s) => s.showSweepEnvelope);
   const showFocusPlane = useCalibLightStore((s) => s.showFocusPlane);
+  const stationEnvelope = useCalibLightStore((s) => s.stationEnvelope);
+  const stationOverlayMode = useCalibLightStore((s) => s.stationOverlayMode);
+  const setStationOverlayMode = useCalibLightStore((s) => s.setStationOverlayMode);
+  const stationVolumeField = useCalibLightStore((s) => s.stationVolumeField);
+  const stationExclusion = useCalibLightStore((s) => s.stationExclusion);
 
   if (!scene) {
     return (
@@ -325,6 +335,43 @@ export function Viewport3D() {
                 </mesh>
               </group>
             ))}
+
+          {/* Derived Multi-Rig 3D Work-Volume Envelopes & Volumetric Slices */}
+          {stationEnvelope &&
+            stationOverlayMode !== "none" &&
+            stationEnvelope.rigs.map((rv, idx) => {
+              const bx = rv.pose_stats.x_bounds_m;
+              const by = rv.pose_stats.y_bounds_m;
+              const z0 = rv.pose_stats.corner_z_min_m;
+              const z1 = rv.pose_stats.corner_z_max_m;
+              const wBox = Math.max(0.02, bx[1] - bx[0]);
+              const hBox = Math.max(0.02, by[1] - by[0]);
+              const dBox = Math.max(0.02, z1 - z0);
+              const cols = ["#22d3ee", "#4ade80", "#facc15"];
+              return (
+                <mesh
+                  key={rv.rig_id}
+                  position={[0.5 * (bx[0] + bx[1]), 0.5 * (by[0] + by[1]), 0.5 * (z0 + z1)]}
+                >
+                  <boxGeometry args={[wBox, hBox, dBox]} />
+                  <meshBasicMaterial
+                    color={cols[idx % cols.length] ?? "#22d3ee"}
+                    wireframe
+                    transparent
+                    opacity={rv.priority === "primary_hard" ? 0.55 : 0.25}
+                  />
+                </mesh>
+              );
+            })}
+          {stationOverlayMode === "volume_slices" && stationVolumeField && (
+            <StationVolumeSlices3D field={stationVolumeField} />
+          )}
+          {stationExclusion &&
+            (stationOverlayMode === "exclusion_margin" ||
+              stationOverlayMode === "glare_sensitivity" ||
+              stationOverlayMode === "drive_glare") && (
+              <StationPatchExclusionOverlay3D exclusion={stationExclusion} mode={stationOverlayMode} />
+            )}
         </SceneCanvas>
 
         {/* Quiet overlay badge in viewport corner */}
@@ -335,6 +382,51 @@ export function Viewport3D() {
           <span>·</span>
           <span>{sources.length} LEDs</span>
         </div>
+
+        {/* 3D Volumetric Illumination & Exclusion Overlay Mode Switcher */}
+        <div className="absolute top-2 right-2 flex items-center gap-1 rounded-control border border-line bg-surface/90 p-0.5 font-mono text-[10px] backdrop-blur-xs">
+          {(
+            [
+              ["none", "3D Off"],
+              ["volume_slices", "Vol Slices"],
+              ["exclusion_margin", "Margin"],
+              ["glare_sensitivity", "Sens"],
+              ["drive_glare", "Glare"],
+            ] as [StationOverlayMode, string][]
+          ).map(([m, lbl]) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setStationOverlayMode(m)}
+              className={`rounded px-1.5 py-0.5 transition-colors ${
+                stationOverlayMode === m
+                  ? "bg-signal text-white"
+                  : "text-fg-muted hover:text-fg"
+              }`}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+
+        {stationOverlayMode === "volume_slices" && stationVolumeField && (
+          <div className="pointer-events-none absolute right-2 bottom-2 rounded-control border border-line bg-surface/90 px-2 py-1 font-mono text-[10px] text-fg-muted backdrop-blur-xs">
+            Vol Mean {stationVolumeField.volume_mean_w_m2.toFixed(1)} W/m² · Unif{" "}
+            {(stationVolumeField.volume_uniformity_min_over_max * 100).toFixed(0)}% · Max Glare{" "}
+            {(stationVolumeField.volume_worst_glare_ratio * 100).toFixed(1)}%
+          </div>
+        )}
+        {(stationOverlayMode === "exclusion_margin" ||
+          stationOverlayMode === "glare_sensitivity" ||
+          stationOverlayMode === "drive_glare") &&
+          stationExclusion && (
+            <div className="pointer-events-none absolute right-2 bottom-2 rounded-control border border-line bg-surface/90 px-2 py-1 font-mono text-[10px] text-fg-muted backdrop-blur-xs">
+              Min Margin {stationExclusion.global_min_angular_margin_deg.toFixed(1)}°
+              {stationExclusion.worst_reflector_glare
+                ? ` · Worst ${stationExclusion.worst_reflector_glare.source_id} (${stationExclusion.worst_reflector_glare.predicted_glare_e_ms.toFixed(1)} e-/ms)`
+                : ""}
+            </div>
+          )}
       </div>
     </SceneColorsProvider>
   );

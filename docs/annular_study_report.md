@@ -44,7 +44,7 @@ Using `canonicalize_rig_to_station_frame` (symmetric ring frame with $+Z$ optica
 
 ### 3A. Indirect Annular Bowl + Side Wall (`bowl_with_side_wall #19`, 405 nm)
 
-![Volumetric 3D Field — Bowl With Side Wall](/Users/vitalyvorobyev/.gemini/antigravity/brain/36d39fe1-a200-431e-847e-5bcbb4486c03/study_real_405_static/volume_finalist.png)
+*Figure (not committed): `out/study_real_405_static/volume_finalist.png`, written by the 405 nm static command of §5.*
 
 - **Axial $XZ$ Cross-Sections (Top Left & Right)**: Smooth off-axis lobe glow above the `154–330 mm` bowl + `127 mm` side wall (`VOL MEAN = 3.11 W/m²`), with **100× lower peak glare** (`MAX GLARE (S/D) = 1.445`) vs the direct LED ring. Notice the `RIG_3CAM` (cyan) and `RIG_6CAM` (green) work boxes remain in the cool green (`S/D < 0.5`) interior zone above `Z ≈ 160 mm`.
 - **Stacked Horizontal $XY$ Slices Across $Z = 106 \to 381\text{ mm}$ (Bottom Row)**:
@@ -56,7 +56,7 @@ Using `canonicalize_rig_to_station_frame` (symmetric ring frame with $+Z$ optica
 
 ### 3B. Direct LED Ring Reference (`direct_ring_reference #13`, 405 nm)
 
-![Volumetric 3D Field — Direct Ring Reference](/Users/vitalyvorobyev/.gemini/antigravity/brain/36d39fe1-a200-431e-847e-5bcbb4486c03/study_real_405_multishot/volume_direct_ref.png)
+*Figure (not committed): `out/study_real_405_multishot/volume_direct_ref.png`, written by the 405 nm multi-shot command of §5.*
 
 - **Volumetric Collapse**: `UNIF (MIN/MAX) = 0.005`, `CV = 0.853`, `MAX GLARE (S/D) = 143.840`. Solid crimson mirror-glare plumes punch vertically straight through both `RIG_3CAM` and `RIG_6CAM` volumes, while discrete point LED hot spots scar the `Z = 106 mm` slice (`GLARE95 = 14.262`, `UNIF = 0.00`).
 
@@ -104,24 +104,26 @@ Using `canonicalize_rig_to_station_frame` (symmetric ring frame with $+Z$ optica
 ```bash
 cargo build --release -p calib-light-cli
 
+# <rig_3cam_export.json>, <rig_6cam_export.json>: the two private vision-calibration rig exports (not in the repository)
+
 # 405 nm Static study
 ./target/release/calib-light annular-study \
-  --rigs /Users/vitalyvorobyev/vision/calibration-rs/privatedata/datasets/8c-1f-64-50-1a-64__2026-11-18T15-34-16Z/runs/run-002/export.json,/Users/vitalyvorobyev/vision/calibration-rs/privatedata/rtv3d_ringgrid/projects/rig_handeye/runs/run-002/export.json \
+  --rigs <rig_3cam_export.json>,<rig_6cam_export.json> \
   --secondary stereo_highres_cmount \
   --wavelength-nm 405 --policy static --max-evals-per-family 12 --radiosity \
-  --out-dir /Users/vitalyvorobyev/.gemini/antigravity/brain/36d39fe1-a200-431e-847e-5bcbb4486c03/study_real_405_static
+  --out-dir out/study_real_405_static
 
 # 405 nm 2-Shot Multi-Shot study
 ./target/release/calib-light annular-study \
-  --rigs /Users/vitalyvorobyev/vision/calibration-rs/privatedata/datasets/8c-1f-64-50-1a-64__2026-11-18T15-34-16Z/runs/run-002/export.json,/Users/vitalyvorobyev/vision/calibration-rs/privatedata/rtv3d_ringgrid/projects/rig_handeye/runs/run-002/export.json \
+  --rigs <rig_3cam_export.json>,<rig_6cam_export.json> \
   --secondary stereo_highres_cmount \
   --wavelength-nm 405 --policy multi-shot --max-evals-per-family 12 --radiosity \
-  --out-dir /Users/vitalyvorobyev/.gemini/antigravity/brain/36d39fe1-a200-431e-847e-5bcbb4486c03/study_real_405_multishot
+  --out-dir out/study_real_405_multishot
 
 # Dual-bank 405 nm + 525 nm 2-Shot study
 ./target/release/calib-light annular-study \
-  --rigs /Users/vitalyvorobyev/vision/calibration-rs/privatedata/datasets/8c-1f-64-50-1a-64__2026-11-18T15-34-16Z/runs/run-002/export.json,/Users/vitalyvorobyev/vision/calibration-rs/privatedata/rtv3d_ringgrid/projects/rig_handeye/runs/run-002/export.json \
+  --rigs <rig_3cam_export.json>,<rig_6cam_export.json> \
   --secondary stereo_highres_cmount \
   --wavelength-nm 405 --secondary-wavelength-nm 525 --policy multi-shot --max-evals-per-family 12 --radiosity \
-  --out-dir /Users/vitalyvorobyev/.gemini/antigravity/brain/36d39fe1-a200-431e-847e-5bcbb4486c03/study_real_405_525_multishot
+  --out-dir out/study_real_405_525_multishot
 ```

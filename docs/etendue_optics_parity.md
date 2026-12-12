@@ -83,6 +83,37 @@ scene files:
 | `derive-volume` scheimpflug_hex_rig | mean in-focus fraction 0.2444 | 0.2519; focus-mask voxels 52 → 54 of 1,728 | exact CoC on the tilted sensor is smaller |
 | `derive-volume` untilted rigs | — | identical | CoC parity |
 
+### The detector experiment of `volume-study`
+
+`volume-study --rigs tricam_compact_rig,scheimpflug_hex_rig --sample-grid 9 --verify-detectors`,
+old and new binary. Its proxies do not use the blur, so `ranking.csv`, `poses.csv`,
+`pose_cameras.csv` and every proxy table are byte-identical. The detector experiment renders
+with the blur, in the tested view and in its clean reference alike, so its outcomes move:
+
+| quantity | before | after |
+|---|---|---|
+| informative views (of 11,520) | 7,940 | 7,920 |
+| ok / degraded / severe | 5,861 / 1,268 / 811 | 6,423 / 985 / 512 |
+| refitted severe limits: CNR, glare gradient, GDR, Michelson, camera U | 81.4, 0.956, 2.104, 0.164, 0.152 | 65.9, 0.808, 1.845, 0.182, 0.143 |
+| refitted degraded limits: same order | 81.3, 0.414, 1.002, 0.281, 0.176 | 67.3, 0.424, 1.017, 0.281, 0.172 |
+| proxy rank correlations vs excess RMS: same order | −0.22, +0.22, +0.19, −0.24, −0.13 | −0.25, +0.32, +0.27, −0.35, −0.09 |
+| agreement of the committed (spec) limits / of the refit | 0.72 / 0.42 | 0.78 / 0.58 |
+| severe views the spec limits miss | 515 of 811 | 236 of 512 |
+| `all_on` ok % at z = 50 / 100 / 175 / 300 mm | 85.5 / 89.7 / 87.3 / 81.2 | 88.7 / 85.3 / 94.7 / 96.2 |
+| `oracle_g0.05` ok % at the same heights | 69.2 / 83.1 / 81.5 / 76.0 | 70.8 / 78.7 / 89.4 / 89.9 |
+| `geo_m5` … `geo_m20` ok % at z = 300 mm | 73.6–74.1 | 84.5–86.6 |
+
+- **Why.** The rendered defocus is about a third smaller (Section 3), so fewer views far from
+  focus fail; the detector is more often limited by the light than by the blur.
+- **What holds.** Every proxy is kept with its expected sign; at every height the policy order
+  is the same (`all_on` best, then `oracle_g0.05`, then `geo_m5` … `geo_m20`); the limits remain
+  a coarse screen.
+- **What this run cannot check.** The committed limits of `volume_study_report.md` §2.2 were
+  fitted on the report's own run (the private rig exports, 17 columns, extended candidates) under
+  the old blur. This run uses the presets and 9 columns, and its refit is far from those limits
+  both before and after. The committed limits agree better with the new outcomes than with the
+  old ones, but whether a refit of the report's run moves them needs that run repeated.
+
 The scene and rig JSONs gain `pupil_magnification` and `detector_ratio` (was `coc_blur_scale`).
 Unit and acceptance tests: one assertion changed, the tilted-sensor test in `calib-light-core`. It
 asserted the old fixed stretch along the tilt (`σ_u > σ_v`); it now asserts an anisotropic

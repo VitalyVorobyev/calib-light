@@ -15,6 +15,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use calib_light_core::camera::PlanePointNormal;
 use calib_light_core::{
     AnnularStationDesign, AutoExposeResult, BrdfEvalReport, BrdfEvalRequest, CameraImageMetrics,
     CameraRig, ControlConstraints, ControlPolicy, ControlSolution, CoreError, ExclusionReport,
@@ -366,19 +367,21 @@ async fn irradiance_eval(
                     (true, tilt_x.to_degrees(), tilt_y.to_degrees())
                 }
             };
-            let (_, posf_normal_cam, posf_tilt_deg) = cam.posf_plane_cam();
+            let blur = cam.blur_model()?;
+            let criterion = cam.dof_model.coc_criterion_px;
+            // Without a valid lens (DoF disabled) there is no focus geometry: the focus plane
+            // faces the camera at the focus distance and the depth of field is that plane.
+            let s0 = cam.focus_distance_m;
+            let flat: PlanePointNormal = ([0.0, 0.0, s0], [0.0, 0.0, 1.0]);
+            let (posf_normal_cam, posf_tilt_deg) = blur
+                .plane_of_best_focus_cam()
+                .map_or(([0.0, 0.0, 1.0], 0.0), |p| (p.normal, p.tilt_deg));
             let (
                 (dof_near_center_cam, dof_near_normal_cam),
                 (dof_far_center_cam, dof_far_normal_cam),
-            ) = cam.dof_wedge_planes_cam();
-            let (dof_near_m, dof_far_raw) =
-                cam.on_axis_dof_bounds_m(cam.dof_model.coc_criterion_px);
-            let dof_far_m = if dof_far_raw.is_finite() && dof_far_raw <= 100.0 {
-                Some(dof_far_raw)
-            } else {
-                None
-            };
-            Camera3dInfo {
+            ) = blur.dof_wedge_planes_cam(criterion).unwrap_or((flat, flat));
+            let (dof_near_m, dof_far_m) = blur.axial_dof_cam(criterion).unwrap_or((s0, Some(s0)));
+            Ok(Camera3dInfo {
                 id: cam.id.clone(),
                 name: cam.name.clone(),
                 world_se3_cam,
@@ -391,15 +394,15 @@ async fn irradiance_eval(
                 posf_tilt_deg,
                 dof_near_m,
                 dof_far_m,
-                diffraction_sigma_px: cam.diffraction_sigma_px(dom_wl_nm),
+                diffraction_sigma_px: blur.airy_sigma_px(dom_wl_nm),
                 dof_near_center_cam,
                 dof_near_normal_cam,
                 dof_far_center_cam,
                 dof_far_normal_cam,
-                coc_criterion_px: cam.dof_model.coc_criterion_px,
-            }
+                coc_criterion_px: criterion,
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, CoreError>>()?;
 
     let sweep_poses = req.scene.pose_sweep.expand();
 

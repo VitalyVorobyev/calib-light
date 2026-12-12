@@ -8,6 +8,7 @@ use crate::camera::CameraSpec;
 use crate::error::CoreError;
 use crate::geometry::NamedPose;
 use crate::metrics::evaluate_pose_sweep;
+use crate::optics::CameraBlur;
 use crate::optimize::{check_filter_led_mismatch, suggest_camera_exposure};
 use crate::radiometry::{
     IrradianceSummary, evaluate_surface_electrons_with_baffles, source_irradiance_at_with_baffles,
@@ -201,6 +202,7 @@ struct SamplePointCam {
 fn eval_camera_pose_samples(
     scene: &SceneConfig,
     cam: &CameraSpec,
+    blur: &CameraBlur,
     named_pose: &NamedPose,
     grid_dims: (usize, usize),
     resolved: &crate::source::ResolvedLighting,
@@ -292,7 +294,8 @@ fn eval_camera_pose_samples(
                 |c, z, wl| unit_cam.electrons_per_unit_radiance(c, z, wl),
             );
 
-            let (sx, sy, coc) = cam.effective_psf_aniso_px(dir_cam, p_cam_z, dom_wl_nm);
+            let point_blur =
+                blur.point_blur_or_unresolved(&Point3::from(dir_cam * dist), dom_wl_nm);
             samples.push(SamplePointCam {
                 white_act_diff_per_ms: rad_w.active_diffuse_e,
                 white_act_spec_per_ms: rad_w.active_specular_e,
@@ -300,8 +303,8 @@ fn eval_camera_pose_samples(
                 black_act_diff_per_ms: rad_b.active_diffuse_e,
                 black_act_spec_per_ms: rad_b.active_specular_e,
                 black_amb_per_ms: rad_b.ambient_e,
-                coc_px: coc,
-                psf_sigma_px: 0.5 * (sx + sy),
+                coc_px: point_blur.coc_px,
+                psf_sigma_px: point_blur.sigma_px(),
             });
         }
     }
@@ -347,6 +350,12 @@ pub fn evaluate_scene_fast_proxy(
 
     let mut irr_summaries = Vec::with_capacity(poses.len());
     // per_cam_pose_samples[cam_idx][pose_idx]
+    let blur_models = scene
+        .rig
+        .cameras
+        .iter()
+        .map(CameraSpec::blur_model)
+        .collect::<Result<Vec<_>, _>>()?;
     let mut per_cam_pose_samples: Vec<Vec<Vec<SamplePointCam>>> =
         vec![Vec::with_capacity(poses.len()); scene.rig.cameras.len()];
 
@@ -371,8 +380,15 @@ pub fn evaluate_scene_fast_proxy(
 
         let mut pose_irr = None;
         for (c_idx, cam) in scene.rig.cameras.iter().enumerate() {
-            let (irr_sum, samps) =
-                eval_camera_pose_samples(scene, cam, np, (nx, ny), &resolved, dom_wl_nm);
+            let (irr_sum, samps) = eval_camera_pose_samples(
+                scene,
+                cam,
+                &blur_models[c_idx],
+                np,
+                (nx, ny),
+                &resolved,
+                dom_wl_nm,
+            );
             if pose_irr.is_none() {
                 pose_irr = Some(irr_sum);
             }

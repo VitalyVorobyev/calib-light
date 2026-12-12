@@ -14,8 +14,11 @@ use crate::source::LightingLayout;
 ///   `MountFrame` tagged on `kind` (was `frame`). Version-1 files load unchanged: every old name
 ///   is still read (serde aliases and `calib_light_physics::serde_compat`), and a version-1 file
 ///   saved again is written in version-2 form. Nothing else differs.
+/// - `3`: optics come from etendue-optics (ADR 0006): `DofModelConfig::detector_ratio` (was
+///   `coc_blur_scale`; the detector constant `k_d`), and the optional
+///   `CameraSpec::pupil_magnification` (default 1). Older files load unchanged.
 /// - `1`: the first versioned scene.
-pub const SCENE_SCHEMA_VERSION: u32 = 2;
+pub const SCENE_SCHEMA_VERSION: u32 = 3;
 
 /// Planar target specification.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -77,7 +80,8 @@ mod tests {
     use super::*;
     use crate::presets::{get_preset, list_presets};
 
-    /// Rewrites a current scene in version-1 form: the old tag keys, field names and version.
+    /// Rewrites a current scene in version-1 form: the old tag keys, field names and version, and
+    /// without the fields added since.
     fn to_version_1(value: &mut Value) {
         match value {
             Value::Object(map) => {
@@ -92,6 +96,7 @@ mod tests {
                         match key.as_str() {
                             "mount" => rename(inner, "kind", "frame"),
                             "distortion" => rename(inner, "type", "kind"),
+                            "dof_model" => rename(inner, "detector_ratio", "coc_blur_scale"),
                             "sensor_tilt" => {
                                 rename(inner, "type", "kind");
                                 rename(inner, "tilt_x", "tilt_x_rad");
@@ -105,6 +110,7 @@ mod tests {
                 if let Some(v) = map.remove("world_se3_rig") {
                     map.insert("rig_se3_world".to_owned(), v);
                 }
+                map.remove("pupil_magnification");
                 if map.contains_key("schema_version") {
                     map.insert("schema_version".to_owned(), json!(1));
                 }

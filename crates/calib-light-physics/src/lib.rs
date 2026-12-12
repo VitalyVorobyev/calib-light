@@ -2,6 +2,7 @@ pub mod camera;
 pub mod error;
 pub mod geometry;
 pub mod material;
+pub mod optics;
 pub mod radiometry;
 pub mod sensor;
 pub mod serde_compat;
@@ -21,6 +22,7 @@ pub use material::{
     fresnel_dielectric_sp, get_material_preset, ggx_roughness_for_lobe_fwhm_deg,
     list_material_presets,
 };
+pub use optics::{CameraBlur, FocusPlaneCam, PointBlur};
 pub use radiometry::{
     IrradianceGrid, IrradianceSummary, SurfaceRadianceSample, evaluate_surface_electrons,
     evaluate_surface_electrons_with_baffles, evaluate_surface_electrons_with_occluder_fn,

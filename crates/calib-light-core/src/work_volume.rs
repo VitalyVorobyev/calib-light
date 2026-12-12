@@ -1,7 +1,7 @@
 use nalgebra::{Point3, Vector3};
 use serde::{Deserialize, Serialize};
 
-use crate::camera::CameraRig;
+use crate::camera::{CameraRig, CameraSpec};
 use crate::error::CoreError;
 use crate::geometry::{NamedPose, Pose3};
 use crate::importer::canonicalize_rig_to_station_frame;
@@ -450,6 +450,12 @@ pub fn derive_rig_work_volume(
         }
     }
 
+    let blur_models = canonical_rig
+        .cameras
+        .iter()
+        .map(CameraSpec::blur_model)
+        .collect::<Result<Vec<_>, _>>()?;
+
     let hw = 0.5 * input.target.width_m.max(0.01);
     let hh = 0.5 * input.target.height_m.max(0.01);
     let target_corners = [
@@ -533,7 +539,7 @@ pub fn derive_rig_work_volume(
         let mut cam_vis = 0_usize;
         let mut infocus_samples = 0_usize;
         let mut total_samples = 0_usize;
-        for cam in &canonical_rig.cameras {
+        for (cam, blur) in canonical_rig.cameras.iter().zip(&blur_models) {
             let mut pts_in = 0_usize;
             let w_c = cam.world_se3_cam(&rig_id_pose);
             let cam_o = Point3::from(w_c.translation.vector);
@@ -561,7 +567,7 @@ pub fn derive_rig_work_volume(
                     total_samples += 1;
                     let to_p = pw - cam_o;
                     let p_cam = cam_r_inv * to_p;
-                    let coc = cam.defocus_coc_px(p_cam.normalize(), p_cam.z.max(1e-3));
+                    let coc = blur.coc_px(&Point3::from(p_cam));
                     if coc <= cam.dof_model.coc_criterion_px {
                         infocus_samples += 1;
                     }
@@ -638,7 +644,7 @@ pub fn derive_rig_work_volume(
                 let x = -max_xy + (2.0 * max_xy) * ((ix as f64) + 0.5) / (nx as f64);
                 let mut vis = 0_u8;
                 let mut sharp = 0_usize;
-                for cam in &canonical_rig.cameras {
+                for (cam, blur) in canonical_rig.cameras.iter().zip(&blur_models) {
                     if let Some([u, v]) = cam.project_world([x, y, z], &rig_id_pose)
                         && u >= 0.0
                         && u < f64::from(cam.width_px)
@@ -648,7 +654,7 @@ pub fn derive_rig_work_volume(
                         vis += 1;
                         let w_c = cam.world_se3_cam(&rig_id_pose);
                         let p_cam = w_c.inverse().transform_point(&Point3::new(x, y, z));
-                        let coc = cam.defocus_coc_px(p_cam.coords.normalize(), p_cam.z.max(1e-3));
+                        let coc = blur.coc_px(&p_cam);
                         if coc <= cam.dof_model.coc_criterion_px * 1.5 {
                             sharp += 1;
                         }

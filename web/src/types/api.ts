@@ -119,11 +119,12 @@ export type ResolvedModifier3d =
       outer_radius_m: number;
     };
 
+/** Tagged on `kind` (documents written before scene version 2 used `frame`; see `api/legacy.ts`). */
 export type MountFrame =
-  | { frame: "world" }
-  | { frame: "rig" }
-  | { frame: "camera"; camera_id: string }
-  | { frame: "target" };
+  | { kind: "world" }
+  | { kind: "rig" }
+  | { kind: "camera"; camera_id: string }
+  | { kind: "target" };
 
 export type BeamProfile =
   | { kind: "cosine_power"; fwhm_deg: number }
@@ -307,10 +308,11 @@ export interface TargetSpec {
   pattern: TargetPattern;
 }
 
+/** calibration-rs `DistortionParams` form: tagged on `type` (was `kind` before scene version 2). */
 export type DistortionModel =
-  | { kind: "none" }
+  | { type: "none" }
   | {
-      kind: "brown_conrady5";
+      type: "brown_conrady5";
       k1: number;
       k2: number;
       k3: number;
@@ -319,9 +321,10 @@ export type DistortionModel =
       iters: number;
     };
 
+/** calibration-rs `SensorParams` form: tagged on `type`, tilts in radians (before scene version 2: `kind`, `tilt_x_rad`, `tilt_y_rad`). */
 export type SensorTilt =
-  | { kind: "identity" }
-  | { kind: "scheimpflug"; tilt_x_rad: number; tilt_y_rad: number };
+  | { type: "identity" }
+  | { type: "scheimpflug"; tilt_x: number; tilt_y: number };
 
 export type OpticalFilter =
   | { kind: "none" }

@@ -50,7 +50,7 @@ export function FleetPanel() {
       secondary_wavelength_nm: 405,
       secondary_power_fraction: 0.5,
       fwhm_deg: scene.lighting.layout_params?.fwhm_deg ?? 60,
-      mount: { frame: "rig" as const },
+      mount: { kind: "rig" as const },
       polarization: "unpolarized" as const,
       aim_mode: scene.lighting.layout_params?.aim_mode ?? ("target_point" as const),
       tilt_rx_deg: scene.lighting.layout_params?.tilt_rx_deg ?? 0,

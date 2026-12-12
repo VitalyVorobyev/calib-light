@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::camera::CameraSpec;
 use crate::geometry::Pose3;
+use crate::serde_compat::legacy_tag_serde;
 use crate::units::{Provenance, Tagged};
 
 /// Angular radiant intensity distribution of an LED source.
@@ -127,8 +128,11 @@ impl BeamProfile {
 }
 
 /// Mechanical mounting frame of a light source or optical modifier.
+///
+/// Tagged on `kind` like every document enum. Documents written before the change carry the tag
+/// as `frame`, which is still read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(tag = "frame", rename_all = "snake_case")]
+#[serde(remote = "Self", tag = "kind", rename_all = "snake_case")]
 pub enum MountFrame {
     /// Fixed in World coordinates (`world` frame).
     #[default]
@@ -140,6 +144,8 @@ pub enum MountFrame {
     /// Rigidly attached to the calibration target fixture (`target` frame).
     Target,
 }
+
+legacy_tag_serde!(MountFrame, "kind", ["frame"]);
 
 impl MountFrame {
     /// Resolve this mount frame to a World isometry `T_world_from_mount`.

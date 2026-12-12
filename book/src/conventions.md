@@ -29,7 +29,7 @@ The transforms that appear in documents and APIs:
 
 Short local names in the code (`iso_st_rig`, `w_c`) follow the same order: the first frame is the destination.
 
-> **Renamed field.** `CameraRig`'s rig pose used to be called `rig_se3_world`, although its value was always rig → world. Scene files that carry `rig_se3_world` are still read (the old name is a serde alias) and are written with `world_se3_rig`. The value and its meaning did not change.
+> **Renamed field.** `CameraRig`'s rig pose used to be called `rig_se3_world`, although its value was always rig → world. Scene files that carry `rig_se3_world` are still read and are written with `world_se3_rig` (see [Versions and renamed names](#versions-and-renamed-names)). The value and its meaning did not change.
 
 ## Wire format of a pose
 
@@ -104,4 +104,34 @@ Computation is in SI: metres, radians, seconds, watts, $\text{W/m}^2$ (irradianc
 
 ## Serialized documents
 
-`SceneConfig` (`*.scene.json`, versioned by `schema_version`), the station and study requests and the HTTP API use serde with `snake_case` field names. Internally tagged enums carry their variant in a `kind` field (a few use another key, such as `MountFrame`'s `frame`; calibration-rs and etendue use `type`). A new field always has a default, so older files keep loading, and a renamed field keeps its old name as a read alias (as `rig_se3_world` above). The web Studio's TypeScript types (`web/src/types/api.ts`) mirror the serde names exactly.
+`SceneConfig` (`*.scene.json`), the station and study requests and the HTTP API use serde with `snake_case` field and variant names. They follow calibration-rs's serde contract, which is the reference wherever the projects differ.
+
+### Enum tags
+
+An enum is internally tagged (`#[serde(tag = "…", rename_all = "snake_case")]`), and the tag key says what kind of enum it is, as in calibration-rs:
+
+| Tag key | Used for | calibration-rs | CalibLight |
+|---|---|---|---|
+| `type` | camera-model parameters | `ProjectionParams`, `DistortionParams`, `SensorParams` | `DistortionModel`, `SensorTilt` |
+| `kind` | document and API enums | `TargetSpec`, `UncertaintyUnavailable`, `Progress`, … | everything else: `TargetPattern`, `BeamProfile`, `MountFrame`, `OpticalModifier`, `PoseSweepConfig`, the station and study enums, … |
+| `mode`, `status` | a field that is a mode or a status | e.g. `HandeyeMountSpec` (`mode`), `Uncertainty` (`status`) | `NearFieldRefinement`, `SpecularRefinement` (`mode`) |
+
+etendue currently deviates: most of its document enums tag on `type`.
+
+The camera-model enums carry calibration-rs's names too: `DistortionModel` is `{"type": "none"}` or `{"type": "brown_conrady5", "k1", "k2", "k3", "p1", "p2", "iters"}`, `SensorTilt` is `{"type": "identity"}` or `{"type": "scheimpflug", "tilt_x", "tilt_y"}` (radians; OpenCV's `tau_x`/`tau_y` are read too). A calibration-rs camera's `distortion` and `sensor` blocks can be pasted into a `CameraSpec` (`sensor` is read as `sensor_tilt`). What remains different from a calibration-rs camera block: the intrinsics are flat fields `fx`, `fy`, `cx`, `cy` (calibration-rs nests them in `intrinsics` and has `skew`); there is no `projection` (always pinhole); only `none` and `brown_conrady5` distortions and `identity` and `scheimpflug` sensors exist; and `iters` is the iteration count of CalibLight's own damped Newton undistortion, clamped to 5–30 (calibration-rs reads `0` as 20).
+
+### Versions and renamed names
+
+`SceneConfig` carries `schema_version`. A new field always has a default and is skipped when empty, so older files keep loading. A renamed name is still read and only the new one is written; an older scene is upgraded as it loads, so saving it again writes the current form and version.
+
+| Scene version | Change | Old name, still read |
+|---|---|---|
+| 2 | `CameraRig::world_se3_rig` | `rig_se3_world` |
+| 2 | `DistortionModel` tag `type` | `kind` |
+| 2 | `SensorTilt` tag `type`; `tilt_x`, `tilt_y` | `kind`; `tilt_x_rad`, `tilt_y_rad` |
+| 2 | `MountFrame` tag `kind` | `frame` |
+| 1 | first versioned scene | |
+
+serde has no alias for an internal tag key, so a renamed tag is read through `calib_light_physics::serde_compat` (the enum declares `#[serde(remote = "Self")]`; the shared helper renames the legacy key before the derived deserializer runs). The Studio applies the same upgrade to scenes it reads from its stored presets and from files (`web/src/api/legacy.ts`). The web Studio's TypeScript types (`web/src/types/api.ts`) mirror the serde names exactly.
+
+Hand-written inputs are not `deny_unknown_fields` (calibration-rs makes its hand-written dataset specs strict): unknown keys are ignored, so a misspelled optional key silently takes its default.

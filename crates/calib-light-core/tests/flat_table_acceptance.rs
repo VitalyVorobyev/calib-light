@@ -746,9 +746,14 @@ fn legacy_design_json_deserializes_and_flat_table_round_trips() {
         legacy.quadrature.near_field,
         NearFieldRefinement::FamilyDefault
     );
+    // Written back unchanged but for `MountFrame`'s tag, which is `kind` since scene version 2.
     assert_eq!(
         serde_json::to_string(&legacy).expect("serialize"),
-        LEGACY_DEFAULT_DESIGN_JSON
+        LEGACY_DEFAULT_DESIGN_JSON.replacen(
+            r#""mount":{"frame":"rig"}"#,
+            r#""mount":{"kind":"rig"}"#,
+            1
+        )
     );
 
     let mut table = table_design(uniform_radiance_family());

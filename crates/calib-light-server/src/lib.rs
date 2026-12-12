@@ -362,10 +362,9 @@ async fn irradiance_eval(
                 Pose3::from_isometry(&cam.world_se3_cam(&req.scene.rig.world_se3_rig));
             let (has_scheimpflug, tilt_x_deg, tilt_y_deg) = match cam.sensor_tilt {
                 SensorTilt::Identity => (false, 0.0, 0.0),
-                SensorTilt::Scheimpflug {
-                    tilt_x_rad,
-                    tilt_y_rad,
-                } => (true, tilt_x_rad.to_degrees(), tilt_y_rad.to_degrees()),
+                SensorTilt::Scheimpflug { tilt_x, tilt_y } => {
+                    (true, tilt_x.to_degrees(), tilt_y.to_degrees())
+                }
             };
             let (_, posf_normal_cam, posf_tilt_deg) = cam.posf_plane_cam();
             let (

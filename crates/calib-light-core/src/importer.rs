@@ -253,10 +253,7 @@ fn convert_camera(
 
     cam.sensor_tilt = match vc.sensor {
         VcSensor::Identity => SensorTilt::Identity,
-        VcSensor::Scheimpflug { tilt_x, tilt_y } => SensorTilt::Scheimpflug {
-            tilt_x_rad: tilt_x,
-            tilt_y_rad: tilt_y,
-        },
+        VcSensor::Scheimpflug { tilt_x, tilt_y } => SensorTilt::Scheimpflug { tilt_x, tilt_y },
         VcSensor::Other => {
             warnings.push(format!(
                 "cam_{idx}: unsupported sensor homography model mapped to Identity"

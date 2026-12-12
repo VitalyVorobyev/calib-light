@@ -208,7 +208,7 @@ function shortPresetLabel(id: string, fallback: string): string {
 function inferLayoutKind(scene: SceneConfig): LayoutKind {
   const first = scene.lighting.sources[0];
   if (!first) return "ring";
-  if (first.mount.frame === "target") return "target_mounted_ring";
+  if (first.mount.kind === "target") return "target_mounted_ring";
   const groups = new Set(scene.lighting.sources.map((s) => s.group_id));
   if (groups.size >= 4) return "four_quadrant";
   if (groups.size === 2) return "dual_bars";
@@ -243,7 +243,7 @@ function defaultModifier(choice: Exclude<ModifierChoice, "none">, aimZ: number):
       kind: "diffuser",
       id: "diffuser_0",
       enabled: true,
-      mount: { frame: "rig" },
+      mount: { kind: "rig" },
       shape: "ring_plate",
       transmission: 0.78,
       haze_fraction: 0.85,
@@ -259,7 +259,7 @@ function defaultModifier(choice: Exclude<ModifierChoice, "none">, aimZ: number):
       kind: "reflector",
       id: "reflector_0",
       enabled: true,
-      mount: { frame: "rig" },
+      mount: { kind: "rig" },
       shape: "dome_canopy",
       radius_m: 0.165,
       z_m: 0.045,
@@ -274,7 +274,7 @@ function defaultModifier(choice: Exclude<ModifierChoice, "none">, aimZ: number):
     kind: "baffle",
     id: "baffle_0",
     enabled: true,
-    mount: { frame: "rig" },
+    mount: { kind: "rig" },
     z_min_m: 0.005,
     z_max_m: Math.min(0.08, Math.max(0.03, aimZ * 0.28)),
     inner_radius_m: 0.068,
@@ -391,7 +391,7 @@ export function SceneControls() {
     total_optical_power_w: Math.max(0.2, totalEffectivePowerW || 3.2),
     wavelength_nm: dominantWavelength,
     fwhm_deg: genFwhm,
-    mount: currentLayoutKind === "target_mounted_ring" ? { frame: "target" } : { frame: "rig" },
+    mount: currentLayoutKind === "target_mounted_ring" ? { kind: "target" } : { kind: "rig" },
     polarization: (dominantPol || "unpolarized") as PolarizationState,
     aim_mode: "target_point",
     tilt_rx_deg: 0,
@@ -408,7 +408,7 @@ export function SceneControls() {
     const reqId = ++orientReqRef.current;
     const nextKind = patch.kind ?? currentLp.kind;
     const mount: MountFrame =
-      patch.mount ?? (nextKind === "target_mounted_ring" ? { frame: "target" } : { frame: "rig" });
+      patch.mount ?? (nextKind === "target_mounted_ring" ? { kind: "target" } : { kind: "rig" });
     const params: LayoutGeneratorParams = {
       ...currentLp,
       ...patch,
@@ -543,12 +543,12 @@ export function SceneControls() {
     Math.abs(scene.active_pose.rotation[2]) > 1e-4;
 
   const tiltXDeg =
-    activeCam?.sensor_tilt.kind === "scheimpflug"
-      ? (activeCam.sensor_tilt.tilt_x_rad * 180) / Math.PI
+    activeCam?.sensor_tilt.type === "scheimpflug"
+      ? (activeCam.sensor_tilt.tilt_x * 180) / Math.PI
       : 0;
   const tiltYDeg =
-    activeCam?.sensor_tilt.kind === "scheimpflug"
-      ? (activeCam.sensor_tilt.tilt_y_rad * 180) / Math.PI
+    activeCam?.sensor_tilt.type === "scheimpflug"
+      ? (activeCam.sensor_tilt.tilt_y * 180) / Math.PI
       : 0;
 
   const scaleMaterialCurve = (
@@ -2626,9 +2626,9 @@ export function SceneControls() {
                                       ? {
                                           ...c,
                                           sensor_tilt: {
-                                            kind: "scheimpflug",
-                                            tilt_x_rad: (v * Math.PI) / 180,
-                                            tilt_y_rad: (tiltYDeg * Math.PI) / 180,
+                                            type: "scheimpflug",
+                                            tilt_x: (v * Math.PI) / 180,
+                                            tilt_y: (tiltYDeg * Math.PI) / 180,
                                           },
                                         }
                                       : c,
@@ -2658,9 +2658,9 @@ export function SceneControls() {
                                       ? {
                                           ...c,
                                           sensor_tilt: {
-                                            kind: "scheimpflug",
-                                            tilt_x_rad: (tiltXDeg * Math.PI) / 180,
-                                            tilt_y_rad: (v * Math.PI) / 180,
+                                            type: "scheimpflug",
+                                            tilt_x: (tiltXDeg * Math.PI) / 180,
+                                            tilt_y: (v * Math.PI) / 180,
                                           },
                                         }
                                       : c,

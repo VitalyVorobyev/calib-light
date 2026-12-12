@@ -1875,7 +1875,7 @@ export function SceneControls() {
 
             <Disclosure summary="Annular Station & 8×2 Channels" defaultOpen={false}>
               <div className="mt-2 flex flex-col gap-2">
-                <div className="text-[10px] leading-snug text-ink-3">
+                <div className="text-[10px] leading-snug text-fg-subtle">
                   {stationDesign.name} · {stationDesign.led_array.n_sectors} sectors ×{" "}
                   {stationDesign.led_array.banks.length} banks (
                   {stationDesign.led_array.banks[0]?.wavelength_nm ?? 405} nm)
@@ -1917,7 +1917,7 @@ export function SceneControls() {
                   {stationDrives.slice(0, 16).map((drv, idx) => (
                     <div
                       key={idx}
-                      className="rounded border border-edge bg-panel px-1.5 py-1 text-center font-mono text-[9px] text-ink-2"
+                      className="rounded border border-line bg-raised px-1.5 py-1 text-center font-mono text-[9px] text-fg-muted"
                     >
                       Ch{idx}: {(drv * 100).toFixed(0)}%
                     </div>

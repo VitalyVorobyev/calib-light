@@ -15,102 +15,8 @@ import {
   type StationOverlayMode,
 } from "../store/useCalibLightStore";
 import { quaternionFromAimZ, wavelengthToHex } from "../utils/math";
-
-function StationVolumeSlices3D() {
-  const field = useCalibLightStore((s) => s.stationVolumeField);
-  const mode = useCalibLightStore((s) => s.stationOverlayMode);
-
-  const sliceTextures = useMemo(() => {
-    if (!field || mode !== "volume_slices") return [];
-    const maxV = Math.max(field.volume_max_w_m2, 1e-4);
-    const w = field.voxel_bounds_m[0][1] - field.voxel_bounds_m[0][0];
-    const h = field.voxel_bounds_m[1][1] - field.voxel_bounds_m[1][0];
-    const cx = 0.5 * (field.voxel_bounds_m[0][0] + field.voxel_bounds_m[0][1]);
-    const cy = 0.5 * (field.voxel_bounds_m[1][0] + field.voxel_bounds_m[1][1]);
-    return field.xy_slices.map((sl) => {
-      const data = new Uint8Array(sl.nx * sl.ny * 4);
-      for (let y = 0; y < sl.ny; y++) {
-        for (let x = 0; x < sl.nx; x++) {
-          const val = sl.irradiance_w_m2[y * sl.nx + x] ?? 0;
-          const t = Math.min(1, Math.max(0, val / maxV));
-          const [r, g, b] = colormapRgb("inferno", t);
-          const dst = (y * sl.nx + x) * 4;
-          data[dst] = r;
-          data[dst + 1] = g;
-          data[dst + 2] = b;
-          data[dst + 3] = 135;
-        }
-      }
-      const tex = new THREE.DataTexture(data, sl.nx, sl.ny, THREE.RGBAFormat);
-      tex.flipY = false;
-      tex.magFilter = THREE.LinearFilter;
-      tex.minFilter = THREE.LinearFilter;
-      tex.needsUpdate = true;
-      return { z: sl.z_m, w, h, cx, cy, tex };
-    });
-  }, [field, mode]);
-
-  if (mode !== "volume_slices" || sliceTextures.length === 0) return null;
-
-  return (
-    <>
-      {sliceTextures.map((sl, idx) => (
-        <mesh key={idx} position={[sl.cx, sl.cy, sl.z]}>
-          <planeGeometry args={[sl.w, sl.h]} />
-          <meshBasicMaterial map={sl.tex} transparent side={THREE.DoubleSide} depthWrite={false} />
-        </mesh>
-      ))}
-    </>
-  );
-}
-
-function StationPatchExclusionOverlay3D() {
-  const exclusion = useCalibLightStore((s) => s.stationExclusion);
-  const mode = useCalibLightStore((s) => s.stationOverlayMode);
-
-  if (
-    !exclusion ||
-    (mode !== "exclusion_margin" &&
-      mode !== "glare_sensitivity" &&
-      mode !== "drive_glare")
-  ) {
-    return null;
-  }
-
-  const patches = exclusion.patch_summaries;
-  const maxSens = Math.max(
-    1e-6,
-    ...patches.map((p) => p.max_glare_sensitivity),
-  );
-  const maxDrive = Math.max(
-    1e-6,
-    ...patches.map((p) => p.max_drive_weighted_glare_e_ms),
-  );
-
-  return (
-    <>
-      {patches.map((p) => {
-        let t = 0;
-        if (mode === "exclusion_margin") {
-          // 0° -> red (1.0), >= 25° -> safe green/blue (0.0)
-          t = 1 - Math.min(1, Math.max(0, p.min_angular_margin_deg / 25));
-        } else if (mode === "glare_sensitivity") {
-          t = Math.min(1, Math.max(0, p.max_glare_sensitivity / maxSens));
-        } else {
-          t = Math.min(1, Math.max(0, p.max_drive_weighted_glare_e_ms / maxDrive));
-        }
-        const [r, g, b] = colormapRgb("inferno", t);
-        const col = `rgb(${r},${g},${b})`;
-        return (
-          <mesh key={p.patch_id} position={p.position_local}>
-            <sphereGeometry args={[0.0055, 8, 8]} />
-            <meshBasicMaterial color={col} />
-          </mesh>
-        );
-      })}
-    </>
-  );
-}
+import { StationPatchExclusionOverlay3D } from "./shared3d/StationPatchExclusionOverlay3D";
+import { StationVolumeSlices3D } from "./shared3d/StationVolumeSlices3D";
 
 function IrradianceTargetOverlay() {
   const scene = useCalibLightStore((s) => s.scene);
@@ -457,8 +363,15 @@ export function Viewport3D() {
                 </mesh>
               );
             })}
-          <StationVolumeSlices3D />
-          <StationPatchExclusionOverlay3D />
+          {stationOverlayMode === "volume_slices" && stationVolumeField && (
+            <StationVolumeSlices3D field={stationVolumeField} />
+          )}
+          {stationExclusion &&
+            (stationOverlayMode === "exclusion_margin" ||
+              stationOverlayMode === "glare_sensitivity" ||
+              stationOverlayMode === "drive_glare") && (
+              <StationPatchExclusionOverlay3D exclusion={stationExclusion} mode={stationOverlayMode} />
+            )}
         </SceneCanvas>
 
         {/* Quiet overlay badge in viewport corner */}

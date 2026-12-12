@@ -3,8 +3,10 @@ use std::collections::BTreeMap;
 use microlp::{ComparisonOp, OptimizationDirection, Problem, SolveOutcome};
 use serde::{Deserialize, Serialize};
 
-use crate::annular_geom::AnnularStationDesign;
+use crate::annular_geom::{AnnularStationDesign, build_led_channels};
 use crate::error::CoreError;
+use crate::sector_mask::{MaskTarget, SectorMaskParams};
+use crate::study_kpi::geometric_channel_mask;
 use crate::transport::LinearResponseModel;
 use crate::work_volume::RigPriority;
 
@@ -33,6 +35,39 @@ pub enum ControlPolicy {
         #[serde(default = "default_settle_ms")]
         settle_time_ms: f64,
     },
+    /// Flat sector tables only: per pose, the binary geometric sector mask
+    /// ([`crate::geometric_channel_mask`], the same code path as the volume study) at one global
+    /// level — every ON cell at full drive with the exposure fitted to the well limits, dimmed only
+    /// if even the shortest exposure would saturate.
+    SectorMask {
+        /// Specular exclusion half-angle (deg).
+        #[serde(default = "default_mask_margin_deg")]
+        margin_deg: f64,
+        /// Minimum ON fraction of the table area.
+        #[serde(default = "default_mask_min_on_fraction")]
+        min_on_fraction: f64,
+    },
+}
+
+impl ControlPolicy {
+    /// Short stable label (`uniform`, `static`, `adaptive`, `multi_shot_{k}`,
+    /// `sector_mask_m{margin}`).
+    pub fn label(&self) -> String {
+        match self {
+            ControlPolicy::Uniform => "uniform".into(),
+            ControlPolicy::Static => "static".into(),
+            ControlPolicy::Adaptive => "adaptive".into(),
+            ControlPolicy::MultiShot { max_shots, .. } => format!("multi_shot_{max_shots}"),
+            ControlPolicy::SectorMask { margin_deg, .. } => format!("sector_mask_m{margin_deg}"),
+        }
+    }
+}
+
+fn default_mask_margin_deg() -> f64 {
+    SectorMaskParams::default().margin_deg
+}
+fn default_mask_min_on_fraction() -> f64 {
+    SectorMaskParams::default().min_on_fraction
 }
 
 fn default_max_shots() -> usize {
@@ -194,6 +229,9 @@ pub struct ControlSolution {
 }
 
 /// Quantize continuous normalized drives `[0, 1]` to hardware PWM counts and apply bank LUTs.
+///
+/// The LUT of drive `j` is that of the LED bank feeding the design channel whose id equals
+/// `model.channel_ids[j]` (bank 0 if the id is unknown).
 pub fn quantize_drives(
     design: &AnnularStationDesign,
     model: &LinearResponseModel,
@@ -205,6 +243,14 @@ pub fn quantize_drives(
     let mut counts = Vec::with_capacity(continuous.len());
     let banks = &design.led_array.banks;
     let n_banks = banks.len().max(1);
+    let channels = build_led_channels(&design.family, &design.led_array);
+    let bank_of = |j: usize| {
+        model
+            .channel_ids
+            .get(j)
+            .and_then(|id| channels.iter().find(|ch| &ch.channel_id == id))
+            .map_or(0, |ch| ch.bank_idx)
+    };
 
     for (j, &w) in continuous.iter().enumerate() {
         let clamped = w.clamp(0.0, 1.0);
@@ -214,17 +260,46 @@ pub fn quantize_drives(
         } else {
             (clamped, (clamped * 1000.0).round() as u32)
         };
-        let b_idx = if model.channel_ids.get(j).is_some() {
-            j / design.led_array.n_sectors.max(1)
-        } else {
-            0
-        }
-        .min(n_banks - 1);
+        let b_idx = bank_of(j).min(n_banks - 1);
         let flux_q = banks.get(b_idx).map_or(cmd_q, |b| b.driver_to_flux(cmd_q));
         q_drives.push(flux_q);
         counts.push(cnt);
     }
     (q_drives, counts)
+}
+
+/// Drives and exposure of a binary `mask` on `rows` at one global level: ON channels at drive
+/// `1`, exposure the longest within `exposure_bounds_ms` keeping every row's total signal (white
+/// diffuse + specular + ambient + dark) at or below `max_well_fraction · FW`; if even the
+/// shortest exposure saturates, the ON channels are dimmed to the common level that fits.
+fn binary_mask_shot(
+    model: &LinearResponseModel,
+    rows: &[usize],
+    mask: &[bool],
+    constraints: &ControlConstraints,
+) -> (Vec<f64>, f64) {
+    let [t_min, t_max] = constraints.exposure_bounds_ms;
+    let drives: Vec<f64> = mask.iter().map(|&on| if on { 1.0 } else { 0.0 }).collect();
+    let mut t = t_max;
+    for &r in rows {
+        let (dw, _, s, amb, dark) = model.eval_row_electrons(r, &drives, 1.0);
+        let rate = dw + s + amb + dark;
+        if rate > 0.0 {
+            t = t.min(constraints.max_well_fraction * model.camera_full_well_e[r] / rate);
+        }
+    }
+    if t >= t_min {
+        return (drives, t);
+    }
+    let mut level = 1.0_f64;
+    for &r in rows {
+        let (dw, _, s, amb, dark) = model.eval_row_electrons(r, &drives, t_min);
+        let budget = constraints.max_well_fraction * model.camera_full_well_e[r] - amb - dark;
+        if dw + s > 0.0 {
+            level = level.min((budget / (dw + s)).max(0.0));
+        }
+    }
+    (drives.iter().map(|d| d * level).collect(), t_min)
 }
 
 /// Validate a single `(drives, exposure_ms)` command on `row_indices` (or per-row assigned shots).
@@ -1096,6 +1171,94 @@ pub fn solve_station_control(
             hv.total_capture_time_ms = mean_exp;
             hv.total_energy_j = max_elec * mean_exp * 1e-3;
             (tv, hv, hard_ok_all)
+        }
+        ControlPolicy::SectorMask {
+            margin_deg,
+            min_on_fraction,
+        } => {
+            if design.family.sector_table_layout().is_none() {
+                return Err(CoreError::InvalidConfig(format!(
+                    "sector-mask control needs a flat sector table, design `{}` is `{}`",
+                    design.id,
+                    design.family.family_label()
+                )));
+            }
+            let params = SectorMaskParams {
+                margin_deg: *margin_deg,
+                min_on_fraction: *min_on_fraction,
+                outline_samples: 0,
+            };
+            let mut by_pose: BTreeMap<usize, (String, String, Vec<usize>)> = BTreeMap::new();
+            for &r in train_rows.iter().chain(val_rows.iter()) {
+                let row = &model.rows[r];
+                let entry = by_pose
+                    .entry(row.pose_index)
+                    .or_insert_with(|| (row.rig_id.clone(), row.pose_id.clone(), Vec::new()));
+                if !entry.2.contains(&r) {
+                    entry.2.push(r);
+                }
+            }
+            let mut all_row_cmds: BTreeMap<usize, ShotCommand> = BTreeMap::new();
+            for (p_idx, (rig_id, p_id, rows)) in &by_pose {
+                let frame = model.pose_frame(rig_id, *p_idx).ok_or_else(|| {
+                    CoreError::NotFound(format!(
+                        "pose geometry of {rig_id}/{p_idx}: rebuild the transport"
+                    ))
+                })?;
+                let mask =
+                    geometric_channel_mask(design, frame, MaskTarget::default().grid, &params)?;
+                let (drives, t) = binary_mask_shot(model, rows, &mask, constraints);
+                let cmd = build_shot_command(design, model, 0, t, drives, constraints.pwm_bits);
+                for &r in rows {
+                    all_row_cmds.insert(r, cmd.clone());
+                }
+                per_pose_commands.push(PoseControlEntry {
+                    pose_id: p_id.clone(),
+                    pose_index: *p_idx,
+                    shots: vec![cmd],
+                    row_shot_assignments: BTreeMap::new(),
+                });
+            }
+            let cmd_map = |rows: &[usize]| -> BTreeMap<usize, (&[f64], f64)> {
+                rows.iter()
+                    .map(|&r| {
+                        let c = &all_row_cmds[&r];
+                        (r, (c.quantized_drives.as_slice(), c.exposure_ms))
+                    })
+                    .collect()
+            };
+            let fallback = &per_pose_commands[0].shots[0];
+            let fallback_cmd = (fallback.quantized_drives.as_slice(), fallback.exposure_ms);
+            let mut tv = validate_rows_against_constraints(
+                model,
+                &train_rows,
+                &cmd_map(&train_rows),
+                fallback_cmd,
+                constraints,
+            );
+            let mut hv = validate_rows_against_constraints(
+                model,
+                &val_rows,
+                &cmd_map(&val_rows),
+                fallback_cmd,
+                constraints,
+            );
+            let shots = per_pose_commands.iter().map(|p| &p.shots[0]);
+            let max_opt = shots.clone().map(|s| s.optical_power_w).fold(0.0, f64::max);
+            let max_elec = shots
+                .clone()
+                .map(|s| s.electrical_power_w)
+                .fold(0.0, f64::max);
+            let mean_exp =
+                shots.map(|s| s.exposure_ms).sum::<f64>() / per_pose_commands.len() as f64;
+            for summary in [&mut tv, &mut hv] {
+                summary.total_optical_power_w = max_opt;
+                summary.total_electrical_power_w = max_elec;
+                summary.total_capture_time_ms = mean_exp;
+                summary.total_energy_j = max_elec * mean_exp * 1e-3;
+            }
+            let feasible = tv.feasible;
+            (tv, hv, feasible)
         }
         ControlPolicy::MultiShot {
             max_shots,

@@ -1,3 +1,7 @@
+mod jobs;
+mod lru;
+mod station_study_api;
+
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -18,16 +22,18 @@ use calib_light_core::{
     LayoutComparison, LayoutGeneratorParams, LightSource, LightingLayout, MaterialPreset,
     NamedPose, Pose3, PoseSweepResult, PresetSummary, ProjectedFeatureGt, QuadratureSpec,
     RadiosityConfig, RenderOptions, ResolvedModifier3d, ResolvedSource, RigGeneratorParams,
-    RigPriority, RigStationInput, SceneConfig, SensorTemplate, SensorTilt,
+    RigPriority, RigStationInput, SceneConfig, SensorTemplate, SensorTilt, SensorVolumeFieldInputs,
     StationEnvelopeConstraints, StationOptimizationRequest, StationOptimizationResult,
-    SuiteEvalRequest, SuiteIntegralMetrics, SystemOptimizationRequest, SystemOptimizationResult,
-    TransportBuildConfig, VolumeFieldSpec, VolumeIlluminationField, build_hardware_replay_table,
-    build_station_transport, combine_station_envelopes, compare_layouts, compute_target_irradiance,
-    evaluate_exclusion_analysis, evaluate_lighting_suite, evaluate_pose_sweep,
-    evaluate_volume_illumination_field, generate_camera_rig, generate_layout, get_preset,
-    import_vision_calibration_json, list_material_presets, list_presets, optimize_annular_station,
+    StudySensorSelection, StudyTargetVariant, SuiteEvalRequest, SuiteIntegralMetrics,
+    SystemOptimizationRequest, SystemOptimizationResult, TargetMaterial, TargetSpec,
+    TransportBuildConfig, VolumeFieldSpec, VolumeIlluminationField, WorkVolumeShape,
+    build_hardware_replay_table, build_station_transport, combine_station_envelopes,
+    compare_layouts, compute_target_irradiance, evaluate_exclusion_analysis,
+    evaluate_lighting_suite, evaluate_pose_sweep, evaluate_volume_illumination_field,
+    generate_camera_rig, generate_layout, get_preset, import_vision_calibration_json,
+    list_material_presets, list_presets, nominal_targets, optimize_annular_station,
     optimize_group_scales, optimize_lighting_system, render_camera_image, resolve_world_lighting,
-    solve_station_control, suggest_camera_exposure, sweep_to_csv,
+    sensor_volume_field, solve_station_control, suggest_camera_exposure, sweep_to_csv,
 };
 use calib_light_eval::{
     CalibrationRoundTripReport, CalibrationSolveConfig, DetectorEvalReport, EvalError,
@@ -60,6 +66,17 @@ impl ApiError {
             status: StatusCode::NOT_FOUND,
             message: msg.into(),
         }
+    }
+
+    fn with_status(status: StatusCode, msg: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: msg.into(),
+        }
+    }
+
+    fn internal(msg: impl Into<String>) -> Self {
+        Self::with_status(StatusCode::INTERNAL_SERVER_ERROR, msg)
     }
 }
 
@@ -692,6 +709,8 @@ async fn optimize_verify_detector(
 struct AppState {
     jobs: Arc<Mutex<HashMap<String, StationOptJobEntry>>>,
     next_job_id: Arc<AtomicU64>,
+    /// Caches and job stores of the interactive study endpoints.
+    study: Arc<station_study_api::StudyApiState>,
 }
 
 struct StationOptJobEntry {
@@ -783,58 +802,144 @@ async fn station_exclusion_endpoint(
     .map(Json)
 }
 
+/// `POST /api/station/volume-field` request, in one of two forms:
+///
+/// - **envelope form** (legacy): `envelope` + `drives` (+ `target_material`); the field of the
+///   envelope's first rig at the given drives;
+/// - **sensor form**: `sensor` + `shape` (+ `target`, `quadrature`, `radiosity`); the all-ON
+///   field of the design for that sensor over the working volume, as the study's volume figures
+///   compute it.
 #[derive(Deserialize)]
 pub struct StationVolumeFieldRequest {
-    pub envelope: StationEnvelopeConstraints,
     pub design: AnnularStationDesign,
-    pub drives: Vec<f64>,
+    /// Grid and statistics; in the envelope form `spec.shape` optionally restricts the field to
+    /// a working-volume shape (otherwise the envelope's work box is used).
     #[serde(default)]
     pub spec: VolumeFieldSpec,
+    #[serde(default)]
+    pub envelope: Option<StationEnvelopeConstraints>,
+    #[serde(default)]
+    pub drives: Option<Vec<f64>>,
+    /// Envelope form: target material of the glare ratio; the `tricam_compact_rig` preset's
+    /// when absent.
+    #[serde(default)]
+    pub target_material: Option<TargetMaterial>,
+    #[serde(default)]
+    pub sensor: Option<StudySensorSelection>,
+    /// Sensor form: working volume (the study default when absent).
+    #[serde(default)]
+    pub shape: Option<WorkVolumeShape>,
+    /// Sensor form: target variant (wavelength, material, size); the first nominal target when
+    /// absent.
+    #[serde(default)]
+    pub target: Option<StudyTargetVariant>,
+    /// Sensor form: quadrature (coarse when absent).
+    #[serde(default)]
+    pub quadrature: Option<QuadratureSpec>,
+    /// Sensor form: radiosity (enabled, as in the study, when absent).
+    #[serde(default)]
+    pub radiosity: Option<RadiosityConfig>,
+}
+
+/// Target of the legacy volume-field request: the `tricam_compact_rig` preset's (falling back to
+/// `upward_eink_mono`).
+fn legacy_volume_field_target() -> Result<TargetSpec, ApiError> {
+    get_preset("tricam_compact_rig")
+        .or_else(|| get_preset("upward_eink_mono"))
+        .map(|scene| scene.target)
+        .ok_or_else(|| ApiError::internal("volume-field target preset missing"))
+}
+
+/// Envelope form of the volume-field request (behaviour of the original endpoint).
+fn envelope_volume_field(
+    design: &AnnularStationDesign,
+    envelope: &StationEnvelopeConstraints,
+    drives: &[f64],
+    target_material: Option<TargetMaterial>,
+    spec: &VolumeFieldSpec,
+) -> Result<VolumeIlluminationField, ApiError> {
+    let mut target = legacy_volume_field_target()?;
+    if let Some(material) = target_material {
+        target.material = material;
+    }
+    let dummy_rig = envelope
+        .rigs
+        .first()
+        .map(|rv| RigStationInput {
+            id: rv.rig_id.clone(),
+            name: rv.rig_name.clone(),
+            priority: rv.priority,
+            weight: rv.weight,
+            rig: rv.canonical_rig.clone(),
+            target,
+            poses: rv.canonical_poses.clone(),
+            target_origin_offset_m: [0.0; 3],
+            station_se3_rig_override: None,
+            canonicalize_rig: false,
+            tool: Default::default(),
+        })
+        .ok_or_else(|| ApiError::bad_request("envelope has zero rigs"))?;
+    let tr = build_station_transport(
+        design,
+        Some(QuadratureSpec::coarse()),
+        &[(&dummy_rig, &[0])],
+        &TransportBuildConfig::default(),
+    );
+    Ok(evaluate_volume_illumination_field(
+        design,
+        &tr,
+        drives,
+        envelope,
+        &dummy_rig.target.material,
+        spec,
+    ))
+}
+
+fn station_volume_field(
+    req: StationVolumeFieldRequest,
+) -> Result<VolumeIlluminationField, ApiError> {
+    match (req.sensor, req.envelope, req.drives) {
+        (Some(sensor), None, None) => {
+            let target = match req.target {
+                Some(target) => target,
+                None => nominal_targets()
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| ApiError::internal("no nominal target"))?,
+            };
+            let inputs = SensorVolumeFieldInputs {
+                design: &req.design,
+                target: &target,
+                sensor: &sensor,
+                volume: &req.shape.unwrap_or_default(),
+                quadrature: req.quadrature.unwrap_or_else(QuadratureSpec::coarse),
+                radiosity: req.radiosity.unwrap_or(RadiosityConfig {
+                    enabled: true,
+                    ..RadiosityConfig::default()
+                }),
+            };
+            Ok(sensor_volume_field(&inputs, &req.spec)?.field)
+        }
+        (None, Some(envelope), Some(drives)) => envelope_volume_field(
+            &req.design,
+            &envelope,
+            &drives,
+            req.target_material,
+            &req.spec,
+        ),
+        _ => Err(ApiError::bad_request(
+            "volume field needs either `envelope` + `drives` or `sensor` (+ `shape`), not both",
+        )),
+    }
 }
 
 async fn station_volume_field_endpoint(
     Json(req): Json<StationVolumeFieldRequest>,
 ) -> Result<Json<VolumeIlluminationField>, ApiError> {
-    tokio::task::spawn_blocking(move || {
-        let dummy_rig = req
-            .envelope
-            .rigs
-            .first()
-            .map(|rv| RigStationInput {
-                id: rv.rig_id.clone(),
-                name: rv.rig_name.clone(),
-                priority: rv.priority,
-                weight: rv.weight,
-                rig: rv.canonical_rig.clone(),
-                target: get_preset("tricam_compact_rig")
-                    .unwrap_or_else(|| get_preset("upward_eink_mono").unwrap())
-                    .target,
-                poses: rv.canonical_poses.clone(),
-                target_origin_offset_m: [0.0; 3],
-                station_se3_rig_override: None,
-                canonicalize_rig: false,
-                tool: Default::default(),
-            })
-            .ok_or_else(|| ApiError::bad_request("envelope has zero rigs"))?;
-        let idx = vec![0_usize];
-        let tr = build_station_transport(
-            &req.design,
-            Some(QuadratureSpec::coarse()),
-            &[(&dummy_rig, idx.as_slice())],
-            &TransportBuildConfig::default(),
-        );
-        Ok(evaluate_volume_illumination_field(
-            &req.design,
-            &tr,
-            &req.drives,
-            &req.envelope,
-            &dummy_rig.target.material,
-            &req.spec,
-        ))
-    })
-    .await
-    .map_err(|e| ApiError::bad_request(format!("volume field failed: {e}")))?
-    .map(Json)
+    tokio::task::spawn_blocking(move || station_volume_field(req))
+        .await
+        .map_err(|e| ApiError::internal(format!("volume field failed: {e}")))?
+        .map(Json)
 }
 
 #[derive(Deserialize)]
@@ -1223,6 +1328,7 @@ pub fn build_router(static_dir: Option<PathBuf>) -> Router {
         )
         .route("/api/station/verify", post(station_verify_endpoint))
         .route("/api/station/replay/export", post(station_replay_export))
+        .merge(station_study_api::routes())
         .with_state(state);
 
     let app = match static_dir {

@@ -22,6 +22,11 @@ use calib_light_eval::{
 };
 use clap::{Parser, Subcommand, ValueEnum};
 
+mod station_check;
+mod table_sizing;
+mod volume_study;
+mod volume_study_tables;
+
 #[derive(Parser, Debug)]
 #[command(
     name = "calib-light",
@@ -162,6 +167,12 @@ enum Commands {
         #[arg(long)]
         out_dir: PathBuf,
     },
+    /// Per-pose illumination study of station designs over the working volume (generic sensor
+    /// and real rigs, E-Ink and RingGrid targets, mask policies), with ranking and figures.
+    VolumeStudy(volume_study::VolumeStudyArgs),
+    /// Sizing search of the flat sector table under the severity objective (radius, sectors,
+    /// rings, trims, rotation), finalist sensitivity, detector check, recommended design.
+    TableSizing(table_sizing::TableSizingArgs),
     /// Run standalone synthetic calibration round-trip on a SceneConfig file.
     VerifyCalibration {
         scene: PathBuf,
@@ -548,8 +559,15 @@ fn run(cli: Cli) -> Result<()> {
                     max_sequence_time_ms: 50.0,
                     settle_time_ms: 1.5,
                 },
+                "sector-mask" | "sector_mask" => ControlPolicy::SectorMask {
+                    margin_deg: 15.0,
+                    min_on_fraction: 0.25,
+                },
                 other => {
-                    bail!("unknown policy '{other}' (expected uniform|static|adaptive|multi-shot)")
+                    bail!(
+                        "unknown policy '{other}' \
+                         (expected uniform|static|adaptive|multi-shot|sector-mask)"
+                    )
                 }
             };
             let rad_cfg = RadiosityConfig {
@@ -566,6 +584,7 @@ fn run(cli: Cli) -> Result<()> {
                 wavelength_nm,
                 secondary_wavelength_nm,
                 n_sectors: 8,
+                flat_table_n_rings: 2,
                 max_evaluations_per_family: max_evals_per_family,
                 seed,
                 radiosity: rad_cfg,
@@ -791,12 +810,7 @@ fn run(cli: Cli) -> Result<()> {
                 "policy,feasible,worst_glare_ratio,min_contrast,min_diffuse_wf,electrical_w,capture_ms\n",
             );
             for p in &policy_cmp {
-                let p_name = match &p.policy {
-                    ControlPolicy::Uniform => "uniform".to_string(),
-                    ControlPolicy::Static => "static".to_string(),
-                    ControlPolicy::Adaptive => "adaptive".to_string(),
-                    ControlPolicy::MultiShot { max_shots, .. } => format!("multi_shot_{max_shots}"),
-                };
+                let p_name = p.policy.label();
                 let hv = &p.heldout_validation;
                 p_csv.push_str(&format!(
                     "{},{},{:.5},{:.5},{:.5},{:.3},{:.3}\n",
@@ -832,6 +846,8 @@ fn run(cli: Cli) -> Result<()> {
             )?;
             println!("Wrote annular study outputs to {}", out_dir.display());
         }
+        Commands::VolumeStudy(args) => volume_study::run(args)?,
+        Commands::TableSizing(args) => table_sizing::run(args)?,
         Commands::VerifyCalibration { scene, out } => {
             let cfg = load_scene(&scene)?;
             let rig_in = RigStationInput::from_scene("scene", &cfg, RigPriority::PrimaryHard);

@@ -588,7 +588,7 @@ export function OptimizePanel() {
   return (
     <div className="flex h-full flex-col gap-3 overflow-y-auto bg-ground p-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-panel border border-line bg-surface px-3 py-2">
-        <div className="text-xs font-medium text-ink">Optimization Workspace</div>
+        <div className="text-xs font-medium text-fg">Optimization Workspace</div>
         <ChoiceGroup
           ariaLabel="Optimization workspace mode"
           value={optMode}
@@ -794,25 +794,25 @@ export function OptimizePanel() {
                   }}
                 />
                 {stationOptResult.finalists[selectedFinalistIdx] && (
-                  <div className="mt-2 grid grid-cols-1 gap-2 rounded-control border border-line bg-panel p-2.5 text-xs md:grid-cols-2">
+                  <div className="mt-2 grid grid-cols-1 gap-2 rounded-control border border-line bg-raised p-2.5 text-xs md:grid-cols-2">
                     <div>
-                      <span className="font-medium text-ink">Selected Finalist Violations:</span>{" "}
+                      <span className="font-medium text-fg">Selected Finalist Violations:</span>{" "}
                       {stationOptResult.finalists[selectedFinalistIdx].control_solution.heldout_validation.violations.length}
                       {stationOptResult.finalists[selectedFinalistIdx].control_solution.heldout_validation.violations
                         .slice(0, 3)
                         .map((v, idx) => (
-                          <div key={idx} className="font-mono text-[10px] text-ink-3">
+                          <div key={idx} className="font-mono text-[10px] text-fg-subtle">
                             {v.rig_id}/{v.pose_id}/{v.camera_id}: {v.constraint_kind} (slack {v.slack_value.toFixed(3)})
                           </div>
                         ))}
                     </div>
                     <div>
-                      <span className="font-medium text-ink">Secondary Rig (Stereo) Status:</span>
+                      <span className="font-medium text-fg">Secondary Rig (Stereo) Status:</span>
                       {stationOptResult.finalists[selectedFinalistIdx].secondary_rig_evals.length === 0 ? (
-                        <div className="text-[11px] text-ink-3">No secondary rig evaluated</div>
+                        <div className="text-[11px] text-fg-subtle">No secondary rig evaluated</div>
                       ) : (
                         stationOptResult.finalists[selectedFinalistIdx].secondary_rig_evals.map((s) => (
-                          <div key={s.rig_id} className="font-mono text-[10px] text-ink-2">
+                          <div key={s.rig_id} className="font-mono text-[10px] text-fg-muted">
                             {s.rig_id}: {s.feasible ? "FEASIBLE" : "INFEASIBLE"} · glare {s.worst_glare_ratio.toFixed(2)} · contrast {(s.min_contrast * 100).toFixed(1)}% · exp {s.required_exposure_ms.toFixed(2)} ms
                           </div>
                         ))

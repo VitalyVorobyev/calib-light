@@ -1,7 +1,7 @@
 use nalgebra::{Point3, Vector3};
 use serde::{Deserialize, Serialize};
 
-use crate::annular_geom::{AnnularStationDesign, StationCandidateFamily, TransportMode};
+use crate::annular_geom::AnnularStationDesign;
 use crate::camera::CameraRig;
 use crate::geometry::Pose3;
 use crate::material::TargetMaterial;
@@ -129,14 +129,7 @@ pub fn evaluate_exclusion_analysis(
         patch_active_power[p_idx] = pw;
     }
 
-    let include_direct = matches!(
-        design.family,
-        StationCandidateFamily::DirectRingReference { .. }
-    ) || (design.transport_mode == TransportMode::PhysicalVisibility
-        && !matches!(
-            design.family,
-            StationCandidateFamily::DirectDiffusePanels { .. }
-        ));
+    let direct_channels = design.direct_led_channels(resolved.channels.len());
 
     let mut per_camera_pose = Vec::new();
     let mut worst_refl: Option<WorstGlareAttribution> = None;
@@ -360,80 +353,79 @@ pub fn evaluate_exclusion_analysis(
                     }
 
                     // Evaluate direct LED paths separately
-                    if include_direct {
-                        for (j, ch) in resolved.channels.iter().enumerate() {
-                            let (p_led, aim_led) = led_w[j];
-                            let to_l = p_led - p_world;
-                            let r2 = to_l.norm_squared();
-                            if r2 <= 1e-10 {
-                                continue;
-                            }
-                            let r = r2.sqrt();
-                            let wi = to_l / r;
-                            let cos_inc = n_world.dot(&wi);
-                            let cos_emit = (-wi).dot(&aim_led);
-                            if cos_inc <= 0.0 || cos_emit <= 0.0 {
-                                continue;
-                            }
-                            if !query_segment_visibility(
-                                SegmentClass::DirectLedToTarget,
-                                p_led,
-                                p_world,
-                                &occluders,
-                            )
-                            .visible
-                            {
-                                continue;
-                            }
-                            let raw_ang = wi.dot(&l_s).clamp(-1.0, 1.0).acos();
-                            let led_half_ang = ((ch.emitter_radius_mm.max(0.0) * 1e-3) / r).atan();
-                            let margin_deg = (raw_ang - led_half_ang - pupil_half_ang)
-                                .to_degrees()
-                                .max(0.0);
-                            let d = drives.get(j).copied().unwrap_or(0.0).max(0.0);
-                            let brdf = material.evaluate_brdf_with_source_angle(
-                                1.0,
-                                n_world,
-                                wi,
-                                wo_world,
-                                ch.wavelength_nm,
-                                ch.polarization,
-                                cam.polarizer,
-                                led_half_ang,
-                            );
-                            let e_unit = unit_cam.electrons_per_unit_radiance(
-                                cos_cam,
-                                z_cam,
-                                ch.wavelength_nm,
-                            ) * ch.beam.normalized_intensity(cos_emit)
+                    for (j, ch) in resolved.channels.iter().enumerate() {
+                        if !direct_channels[j] {
+                            continue;
+                        }
+                        let (p_led, aim_led) = led_w[j];
+                        let to_l = p_led - p_world;
+                        let r2 = to_l.norm_squared();
+                        if r2 <= 1e-10 {
+                            continue;
+                        }
+                        let r = r2.sqrt();
+                        let wi = to_l / r;
+                        let cos_inc = n_world.dot(&wi);
+                        let cos_emit = (-wi).dot(&aim_led);
+                        if cos_inc <= 0.0 || cos_emit <= 0.0 {
+                            continue;
+                        }
+                        if !query_segment_visibility(
+                            SegmentClass::DirectLedToTarget,
+                            p_led,
+                            p_world,
+                            &occluders,
+                        )
+                        .visible
+                        {
+                            continue;
+                        }
+                        let raw_ang = wi.dot(&l_s).clamp(-1.0, 1.0).acos();
+                        let led_half_ang = ((ch.emitter_radius_mm.max(0.0) * 1e-3) / r).atan();
+                        let margin_deg = (raw_ang - led_half_ang - pupil_half_ang)
+                            .to_degrees()
+                            .max(0.0);
+                        let d = drives.get(j).copied().unwrap_or(0.0).max(0.0);
+                        let brdf = material.evaluate_brdf_with_source_angle(
+                            1.0,
+                            n_world,
+                            wi,
+                            wo_world,
+                            ch.wavelength_nm,
+                            ch.polarization,
+                            cam.polarizer,
+                            led_half_ang,
+                        );
+                        let e_unit =
+                            unit_cam.electrons_per_unit_radiance(cos_cam, z_cam, ch.wavelength_nm)
+                                * ch.beam.normalized_intensity(cos_emit)
                                 * cos_inc
                                 / r2
                                 * brdf.specular_sr_inv;
-                            let sens = e_unit;
-                            let glare_e_ms = e_unit * ch.optical_w_per_unit_drive * d;
+                        let sens = e_unit;
+                        let glare_e_ms = e_unit * ch.optical_w_per_unit_drive * d;
 
-                            cam_min_margin = cam_min_margin.min(margin_deg);
-                            global_min_margin = global_min_margin.min(margin_deg);
-                            if glare_e_ms > cam_max_dir {
-                                cam_max_dir = glare_e_ms;
-                                cam_worst_led = Some(ch.channel_id.clone());
-                            }
-                            if worst_dir
-                                .as_ref()
-                                .is_none_or(|w| glare_e_ms > w.predicted_glare_e_ms)
-                            {
-                                worst_dir = Some(WorstGlareAttribution {
-                                    pose_id: pose_id.to_string(),
-                                    camera_id: cam.id.clone(),
-                                    sample_target_xy_m: [x_t, y_t],
-                                    source_id: ch.channel_id.clone(),
-                                    is_direct_led: true,
-                                    angular_margin_deg: margin_deg,
-                                    glare_sensitivity: sens,
-                                    predicted_glare_e_ms: glare_e_ms,
-                                    score_unit: "e-/ms".into(),
-                                });
-                            }
+                        cam_min_margin = cam_min_margin.min(margin_deg);
+                        global_min_margin = global_min_margin.min(margin_deg);
+                        if glare_e_ms > cam_max_dir {
+                            cam_max_dir = glare_e_ms;
+                            cam_worst_led = Some(ch.channel_id.clone());
+                        }
+                        if worst_dir
+                            .as_ref()
+                            .is_none_or(|w| glare_e_ms > w.predicted_glare_e_ms)
+                        {
+                            worst_dir = Some(WorstGlareAttribution {
+                                pose_id: pose_id.to_string(),
+                                camera_id: cam.id.clone(),
+                                sample_target_xy_m: [x_t, y_t],
+                                source_id: ch.channel_id.clone(),
+                                is_direct_led: true,
+                                angular_margin_deg: margin_deg,
+                                glare_sensitivity: sens,
+                                predicted_glare_e_ms: glare_e_ms,
+                                score_unit: "e-/ms".into(),
+                            });
                         }
                     }
                 }

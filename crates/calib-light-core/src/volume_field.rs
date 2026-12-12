@@ -1,11 +1,14 @@
 use std::f64::consts::PI;
 
 use nalgebra::{Point3, Vector3};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::annular_geom::{AnnularStationDesign, StationCandidateFamily, TransportMode};
+use crate::annular_geom::{AnnularStationDesign, SurfacePatch, TransportMode};
 use crate::material::TargetMaterial;
+use crate::patch_quadrature::{EmissionNode, SpecularLobe, emission_nodes};
 use crate::source::{BeamProfile, PolarizationState};
+use crate::study_volume::WorkVolumeShape;
 use crate::transport::StationTransport;
 use crate::visibility::{PreparedOccluder, SegmentClass, query_segment_visibility};
 use crate::work_volume::{RigPriority, StationEnvelopeConstraints};
@@ -25,6 +28,11 @@ pub struct VolumeFieldSpec {
     pub max_target_tilt_deg: f64,
     #[serde(default)]
     pub include_secondary_rigs_in_bounds: bool,
+    /// Optional working-volume shape. When set, the voxel grid and `XY` slices span the shape's
+    /// bounds and points outside the shape are excluded from every statistic (their values are
+    /// `0`); otherwise the derived work box of the envelope is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<WorkVolumeShape>,
 }
 
 fn default_voxel_dims() -> [usize; 3] {
@@ -52,6 +60,7 @@ impl Default for VolumeFieldSpec {
             num_xy_slices: default_num_xy_slices(),
             max_target_tilt_deg: default_tilt_deg(),
             include_secondary_rigs_in_bounds: false,
+            shape: None,
         }
     }
 }
@@ -70,6 +79,9 @@ pub struct VolumeZSliceSummary {
     pub uniformity_min_over_max: f64,
     pub cv: f64,
     pub p95_glare_ratio: f64,
+    /// Per point, whether it lies inside [`VolumeFieldSpec::shape`]; empty without a shape.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inside_shape: Vec<bool>,
 }
 
 /// 2D axial cross-section (`XZ` at `y=0` or `YZ` at `x=0`) spanning station structure + work volume.
@@ -96,6 +108,9 @@ pub struct VolumeIlluminationField {
     pub voxel_irradiance_w_m2: Vec<f64>,
     pub voxel_min_tilt_irradiance_w_m2: Vec<f64>,
     pub voxel_worst_glare_ratio: Vec<f64>,
+    /// Per voxel, whether it lies inside [`VolumeFieldSpec::shape`]; empty without a shape.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voxel_inside_shape: Vec<bool>,
     pub volume_min_w_m2: f64,
     pub volume_mean_w_m2: f64,
     pub volume_max_w_m2: f64,
@@ -106,8 +121,239 @@ pub struct VolumeIlluminationField {
     pub xy_slices: Vec<VolumeZSliceSummary>,
 }
 
+/// Direct LED emitter (one per driven channel).
+struct LedEmitter {
+    pos: Point3<f64>,
+    aim: Vector3<f64>,
+    power_w: f64,
+    wl_nm: f64,
+    beam: BeamProfile,
+    pol: PolarizationState,
+    half_r_m: f64,
+}
+
+/// Extended emitting / reflecting patch with its driven flux per wavelength.
+struct PatchSource<'a> {
+    patch: &'a SurfacePatch,
+    normal: Vector3<f64>,
+    beam: BeamProfile,
+    pol: PolarizationState,
+    /// `(wavelength_nm, flux_w)` at the evaluated drives.
+    flux_by_wl: Vec<(f64, f64)>,
+}
+
+/// Light arriving at an evaluation point from one emitter (node) at one wavelength.
+#[derive(Clone, Copy)]
+struct Incident {
+    /// Unit direction toward the emitter.
+    wi: Vector3<f64>,
+    /// Normal irradiance per unit incidence cosine, `Φ · I(cos_e) / r²` (W/m²).
+    base_i: f64,
+    wl_nm: f64,
+    pol: PolarizationState,
+    /// Finite-source half angle used for the BRDF (rad).
+    half_ang: f64,
+}
+
+/// Station-frame emitters of a design at fixed drives, plus the quadrature that resolves them.
+struct FieldEmitters<'a> {
+    leds: Vec<LedEmitter>,
+    patches: Vec<PatchSource<'a>>,
+    static_occluders: Vec<PreparedOccluder>,
+    near_field: Option<f64>,
+    specular_lobe_fraction: Option<f64>,
+}
+
+impl<'a> FieldEmitters<'a> {
+    fn new(design: &AnnularStationDesign, transport: &'a StationTransport, drives: &[f64]) -> Self {
+        let resolved = &transport.resolved_geom;
+        let drive = |j: usize| drives.get(j).copied().unwrap_or(0.0).max(0.0);
+        let direct = design.direct_led_channels(resolved.channels.len());
+        let leds = if design.transport_mode != TransportMode::LegacyBlockDirect {
+            resolved
+                .channels
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| direct[j] && drive(j) > 1e-12)
+                .map(|(j, ch)| LedEmitter {
+                    pos: Point3::from(ch.position_local),
+                    aim: Vector3::from(ch.aim_local).normalize(),
+                    power_w: ch.optical_w_per_unit_drive * drive(j),
+                    wl_nm: ch.wavelength_nm,
+                    beam: ch.beam.clone(),
+                    pol: ch.polarization,
+                    half_r_m: ch.emitter_radius_mm * 1e-3,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let patches = resolved
+            .patches
+            .iter()
+            .enumerate()
+            .filter_map(|(p_idx, patch)| {
+                // Aggregate per wavelength for fast volumetric evaluation
+                let mut flux_by_wl: Vec<(f64, f64)> = Vec::new();
+                for (j, ch) in resolved.channels.iter().enumerate() {
+                    let d = drive(j);
+                    if d <= 1e-12 {
+                        continue;
+                    }
+                    let flux = transport.linear_model.patch_flux_per_unit_drive_w[p_idx][j] * d;
+                    if flux <= 1e-12 {
+                        continue;
+                    }
+                    match flux_by_wl
+                        .iter_mut()
+                        .find(|(w, _)| (*w - ch.wavelength_nm).abs() < 0.2)
+                    {
+                        Some(entry) => entry.1 += flux,
+                        None => flux_by_wl.push((ch.wavelength_nm, flux)),
+                    }
+                }
+                (!flux_by_wl.is_empty()).then(|| PatchSource {
+                    patch,
+                    normal: Vector3::from(patch.normal_local).normalize(),
+                    beam: BeamProfile::CosinePower {
+                        fwhm_deg: patch.material.scatter_fwhm_deg.clamp(30.0, 170.0),
+                    },
+                    pol: if patch.is_direct_panel {
+                        patch.material.output_polarizer
+                    } else {
+                        PolarizationState::Unpolarized
+                    },
+                    flux_by_wl,
+                })
+            })
+            .collect();
+        let refinement = transport.quadrature.refinement_for(&design.family);
+        Self {
+            leds,
+            patches,
+            static_occluders: resolved
+                .local_occluders
+                .iter()
+                .map(PreparedOccluder::from_occluder)
+                .collect(),
+            near_field: refinement.max_size_over_distance,
+            specular_lobe_fraction: refinement.specular_lobe_fraction,
+        }
+    }
+
+    /// Visible direct-LED incidents at `p` (appended to `out`).
+    fn led_incidents(&self, p: Point3<f64>, out: &mut Vec<Incident>) {
+        for em in &self.leds {
+            let to_p = p - em.pos;
+            let r2 = to_p.norm_squared();
+            if r2 <= 1e-8 {
+                continue;
+            }
+            let r = r2.sqrt();
+            let d_out = to_p / r;
+            let cos_emit = d_out.dot(&em.aim);
+            if cos_emit <= 0.0
+                || !query_segment_visibility(
+                    SegmentClass::DirectLedToTarget,
+                    em.pos,
+                    p,
+                    &self.static_occluders,
+                )
+                .visible
+            {
+                continue;
+            }
+            out.push(Incident {
+                wi: -d_out,
+                base_i: em.power_w * em.beam.normalized_intensity(cos_emit) / r2,
+                wl_nm: em.wl_nm,
+                pol: em.pol,
+                half_ang: (em.half_r_m / r).atan(),
+            });
+        }
+    }
+
+    /// Visible patch incidents at `p` over the patches' emission nodes (appended to `out`).
+    /// With `lobe`, nodes are also refined around the specular lobe and carry no finite-source
+    /// broadening (the transport's specular refinement); otherwise each node is broadened by the
+    /// half angle it subtends.
+    fn patch_incidents(
+        &self,
+        p: Point3<f64>,
+        lobe: Option<&SpecularLobe>,
+        nodes: &mut Vec<EmissionNode>,
+        out: &mut Vec<Incident>,
+    ) {
+        for src in &self.patches {
+            emission_nodes(src.patch, &p, self.near_field, lobe, nodes);
+            for node in nodes.iter() {
+                let to_p = p - node.pos_local;
+                let r2 = to_p.norm_squared();
+                if r2 <= 1e-8 {
+                    continue;
+                }
+                let r = r2.sqrt();
+                let d_out = to_p / r;
+                let cos_emit = d_out.dot(&src.normal);
+                if cos_emit <= 0.0
+                    || !query_segment_visibility(
+                        SegmentClass::PatchToTarget,
+                        node.pos_local,
+                        p,
+                        &self.static_occluders,
+                    )
+                    .visible
+                {
+                    continue;
+                }
+                let half_ang = if lobe.is_some() {
+                    0.0
+                } else {
+                    (node.radius_eq_m / r).atan()
+                };
+                let intensity = src.beam.normalized_intensity(cos_emit);
+                for &(wl_nm, flux) in &src.flux_by_wl {
+                    out.push(Incident {
+                        wi: -d_out,
+                        base_i: flux * node.flux_fraction * intensity / r2,
+                        wl_nm,
+                        pol: src.pol,
+                        half_ang,
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// `(min, mean, max, cv)` of `values` restricted to `mask` (all values when `mask` is empty);
+/// zeros when nothing is selected.
+fn masked_stats(values: &[f64], mask: &[bool]) -> (f64, f64, f64, f64) {
+    let selected: Vec<f64> = values
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| mask.get(i).copied().unwrap_or(true))
+        .map(|(_, &v)| v)
+        .collect();
+    if selected.is_empty() {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    let n = selected.len() as f64;
+    let min = selected.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = selected.iter().copied().fold(0.0_f64, f64::max);
+    let mean = selected.iter().sum::<f64>() / n;
+    let var = selected.iter().map(|&v| (v - mean).powi(2)).sum::<f64>() / n;
+    let cv = if mean > 1e-12 { var.sqrt() / mean } else { 0.0 };
+    (min, mean, max, cv)
+}
+
 /// Evaluate volumetric irradiance and worst-camera glare ratio across the full 3D work volume,
 /// axial `XZ` cross-section, and multi-height `XY` slices.
+///
+/// Extended patches are integrated over the same emission nodes as the transport (near-field
+/// refinement of `transport.quadrature`); with specular refinement active the glare of every
+/// pupil uses nodes refined around its own mirror direction. Points are evaluated in parallel;
+/// the result is deterministic. Station frame == World frame.
 pub fn evaluate_volume_illumination_field(
     design: &AnnularStationDesign,
     transport: &StationTransport,
@@ -116,95 +362,7 @@ pub fn evaluate_volume_illumination_field(
     material: &TargetMaterial,
     spec: &VolumeFieldSpec,
 ) -> VolumeIlluminationField {
-    let resolved = &transport.resolved_geom;
-    let static_occluders: Vec<PreparedOccluder> = resolved
-        .local_occluders
-        .iter()
-        .map(PreparedOccluder::from_occluder)
-        .collect();
-
-    // Collect precomputed active world sources (Station frame == World frame)
-    struct ActiveEmitter {
-        pos: Point3<f64>,
-        normal: Vector3<f64>,
-        power_w: f64,
-        wl_nm: f64,
-        beam: BeamProfile,
-        pol: PolarizationState,
-        half_r_m: f64,
-        is_direct: bool,
-    }
-    let mut emitters = Vec::new();
-    let include_direct = matches!(
-        design.family,
-        StationCandidateFamily::DirectRingReference { .. }
-    ) || (design.transport_mode == TransportMode::PhysicalVisibility
-        && !matches!(
-            design.family,
-            StationCandidateFamily::DirectDiffusePanels { .. }
-        ));
-
-    if include_direct && design.transport_mode != TransportMode::LegacyBlockDirect {
-        for (j, ch) in resolved.channels.iter().enumerate() {
-            let d = drives.get(j).copied().unwrap_or(0.0).max(0.0);
-            if d <= 1e-12 {
-                continue;
-            }
-            emitters.push(ActiveEmitter {
-                pos: Point3::from(ch.position_local),
-                normal: Vector3::from(ch.aim_local).normalize(),
-                power_w: ch.optical_w_per_unit_drive * d,
-                wl_nm: ch.wavelength_nm,
-                beam: ch.beam.clone(),
-                pol: ch.polarization,
-                half_r_m: ch.emitter_radius_mm * 1e-3,
-                is_direct: true,
-            });
-        }
-    }
-
-    for (p_idx, patch) in resolved.patches.iter().enumerate() {
-        let beam = BeamProfile::CosinePower {
-            fwhm_deg: patch.material.scatter_fwhm_deg.clamp(30.0, 170.0),
-        };
-        let pol = if patch.is_direct_panel {
-            patch.material.output_polarizer
-        } else {
-            PolarizationState::Unpolarized
-        };
-        // Aggregate per wavelength for fast volumetric evaluation
-        let mut by_wl: Vec<(f64, f64)> = Vec::new();
-        for (j, ch) in resolved.channels.iter().enumerate() {
-            let d = drives.get(j).copied().unwrap_or(0.0).max(0.0);
-            if d <= 1e-12 {
-                continue;
-            }
-            let flux = transport.linear_model.patch_flux_per_unit_drive_w[p_idx][j] * d;
-            if flux <= 1e-12 {
-                continue;
-            }
-            if let Some(entry) = by_wl
-                .iter_mut()
-                .find(|(w, _)| (*w - ch.wavelength_nm).abs() < 0.2)
-            {
-                entry.1 += flux;
-            } else {
-                by_wl.push((ch.wavelength_nm, flux));
-            }
-        }
-        for (wl_nm, flux) in by_wl {
-            emitters.push(ActiveEmitter {
-                pos: Point3::from(patch.pos_local),
-                normal: Vector3::from(patch.normal_local).normalize(),
-                power_w: flux,
-                wl_nm,
-                beam: beam.clone(),
-                pol,
-                half_r_m: patch.radius_eq_m,
-                is_direct: false,
-            });
-        }
-    }
+    let emitters = FieldEmitters::new(design, transport, drives);
 
     // Collect participating camera pupils (from primary rigs, or all if none primary)
     let has_primary = envelope
@@ -234,59 +392,33 @@ pub fn evaluate_volume_illumination_field(
         Vector3::new(0.0, -tilt_rad.sin(), -tilt_rad.cos()).normalize(),
     ];
 
+    // (horizontal E, min tilted E, worst glare ratio) at `p`.
     let eval_point = |p: Point3<f64>, eval_tilts: bool| -> (f64, f64, f64) {
-        let mut e_horiz = 0.0_f64;
-        let mut e_tilt_min = f64::INFINITY;
-        let mut diff_sum = 0.0_f64;
-        let mut worst_glare_ratio = 0.0_f64;
-
-        // Pre-filter visible emitters at p
         let n0 = tilt_normals[0];
-        let mut vis_emitters = Vec::new();
-        for em in &emitters {
-            let to_p = p - em.pos;
-            let r2 = to_p.norm_squared();
-            if r2 <= 1e-8 {
-                continue;
-            }
-            let r = r2.sqrt();
-            let d_out = to_p / r;
-            let cos_emit = d_out.dot(&em.normal);
-            if cos_emit <= 0.0 {
-                continue;
-            }
-            let class = if em.is_direct {
-                SegmentClass::DirectLedToTarget
-            } else {
-                SegmentClass::PatchToTarget
-            };
-            if !query_segment_visibility(class, em.pos, p, &static_occluders).visible {
-                continue;
-            }
-            let base_i = em.power_w * em.beam.normalized_intensity(cos_emit) / r2;
-            vis_emitters.push((em, -d_out, r, base_i));
-            let cos_inc0 = n0.dot(&(-d_out));
-            if cos_inc0 > 0.0 {
-                e_horiz += base_i * cos_inc0;
-            }
-        }
-
-        if eval_tilts {
-            for &nt in &tilt_normals {
-                let mut et = 0.0;
-                for &(_, wi, _, base_i) in &vis_emitters {
-                    let ci = nt.dot(&wi);
-                    if ci > 0.0 {
-                        et += base_i * ci;
-                    }
-                }
-                e_tilt_min = e_tilt_min.min(et);
-            }
+        let mut nodes = Vec::new();
+        let mut incidents = Vec::new();
+        emitters.led_incidents(p, &mut incidents);
+        let n_led = incidents.len();
+        emitters.patch_incidents(p, None, &mut nodes, &mut incidents);
+        let irradiance = |n: &Vector3<f64>, list: &[Incident]| -> f64 {
+            list.iter()
+                .map(|inc| inc.base_i * n.dot(&inc.wi))
+                .filter(|&e| e > 0.0)
+                .sum()
+        };
+        let e_horiz = irradiance(&n0, &incidents);
+        let e_tilt_min = if eval_tilts {
+            tilt_normals
+                .iter()
+                .map(|nt| irradiance(nt, &incidents))
+                .fold(f64::INFINITY, f64::min)
         } else {
-            e_tilt_min = e_horiz;
-        }
+            e_horiz
+        };
 
-        // Glare ratio max_{pupil, tilt} (spec / diff)
+        // Glare ratio max_{pupil} (spec / diff) for the horizontal target.
+        let mut worst_glare_ratio = 0.0_f64;
+        let mut lobe_incidents = Vec::new();
         for &(pupil, cam_pol) in &pupils {
             let to_cam = pupil - p;
             let dc = to_cam.norm();
@@ -297,27 +429,43 @@ pub fn evaluate_volume_illumination_field(
             if n0.dot(&wo) <= 0.05 {
                 continue;
             }
+            let lobe = emitters
+                .specular_lobe_fraction
+                .and_then(|k| SpecularLobe::for_receiver(material, &n0, &wo, k));
+            let list: &[Incident] = match &lobe {
+                Some(lobe) => {
+                    lobe_incidents.clear();
+                    lobe_incidents.extend_from_slice(&incidents[..n_led]);
+                    emitters.patch_incidents(p, Some(lobe), &mut nodes, &mut lobe_incidents);
+                    &lobe_incidents
+                }
+                None => &incidents,
+            };
             let mut d_acc = 0.0;
             let mut s_acc = 0.0;
-            for &(em, wi, r, base_i) in &vis_emitters {
-                let ci = n0.dot(&wi);
+            for inc in list {
+                let ci = n0.dot(&inc.wi);
                 if ci <= 0.0 {
                     continue;
                 }
-                let e_inc = base_i * ci;
-                let half_ang = (em.half_r_m / r).atan();
+                let e_inc = inc.base_i * ci;
                 let brdf = material.evaluate_brdf_with_source_angle(
-                    1.0, n0, wi, wo, em.wl_nm, em.pol, cam_pol, half_ang,
+                    1.0,
+                    n0,
+                    inc.wi,
+                    wo,
+                    inc.wl_nm,
+                    inc.pol,
+                    cam_pol,
+                    inc.half_ang,
                 );
                 d_acc += e_inc * brdf.diffuse_sr_inv;
                 s_acc += e_inc * brdf.specular_sr_inv;
             }
-            diff_sum += d_acc;
             if d_acc > 1e-9 {
                 worst_glare_ratio = worst_glare_ratio.max(s_acc / d_acc);
             }
         }
-        let _ = diff_sum;
         (
             e_horiz,
             if e_tilt_min.is_finite() {
@@ -328,47 +476,48 @@ pub fn evaluate_volume_illumination_field(
             worst_glare_ratio,
         )
     };
+    let inside = |p: &Point3<f64>| {
+        spec.shape
+            .as_ref()
+            .is_none_or(|s| s.contains([p.x, p.y, p.z]))
+    };
 
     // 1. Work-volume bounds
-    let bounds = if spec.include_secondary_rigs_in_bounds {
-        envelope.full_work_box_m
-    } else {
-        envelope.primary_work_box_m
+    let bounds = match &spec.shape {
+        Some(shape) => shape.bounds_m(),
+        None if spec.include_secondary_rigs_in_bounds => envelope.full_work_box_m,
+        None => envelope.primary_work_box_m,
     };
     let nx = spec.voxel_dims[0].clamp(5, 25);
     let ny = spec.voxel_dims[1].clamp(5, 25);
     let nz = spec.voxel_dims[2].clamp(3, 19);
-
-    let mut voxel_irr = Vec::with_capacity(nx * ny * nz);
-    let mut voxel_min_tilt = Vec::with_capacity(nx * ny * nz);
-    let mut voxel_glare = Vec::with_capacity(nx * ny * nz);
-
-    for iz in 0..nz {
-        let z = bounds[2][0] + (bounds[2][1] - bounds[2][0]) * ((iz as f64) + 0.5) / (nz as f64);
-        for iy in 0..ny {
-            let y =
-                bounds[1][0] + (bounds[1][1] - bounds[1][0]) * ((iy as f64) + 0.5) / (ny as f64);
-            for ix in 0..nx {
-                let x = bounds[0][0]
-                    + (bounds[0][1] - bounds[0][0]) * ((ix as f64) + 0.5) / (nx as f64);
-                let (e0, et, gr) = eval_point(Point3::new(x, y, z), true);
-                voxel_irr.push(e0);
-                voxel_min_tilt.push(et);
-                voxel_glare.push(gr);
-            }
-        }
-    }
-
-    let n_vox = voxel_irr.len().max(1) as f64;
-    let v_min = voxel_irr.iter().copied().fold(f64::INFINITY, f64::min);
-    let v_max = voxel_irr.iter().copied().fold(0.0_f64, f64::max);
-    let v_mean = voxel_irr.iter().sum::<f64>() / n_vox;
-    let v_var = voxel_irr.iter().map(|&v| (v - v_mean).powi(2)).sum::<f64>() / n_vox;
-    let v_cv = if v_mean > 1e-12 {
-        v_var.sqrt() / v_mean
-    } else {
-        0.0
+    let axis = |k: usize, i: usize, n: usize| {
+        bounds[k][0] + (bounds[k][1] - bounds[k][0]) * ((i as f64) + 0.5) / (n as f64)
     };
+
+    let voxels: Vec<(f64, f64, f64, bool)> = (0..nx * ny * nz)
+        .into_par_iter()
+        .map(|idx| {
+            let (ix, iy, iz) = (idx % nx, (idx / nx) % ny, idx / (nx * ny));
+            let p = Point3::new(axis(0, ix, nx), axis(1, iy, ny), axis(2, iz, nz));
+            if inside(&p) {
+                let (e0, et, gr) = eval_point(p, true);
+                (e0, et, gr, true)
+            } else {
+                (0.0, 0.0, 0.0, false)
+            }
+        })
+        .collect();
+    let voxel_irr: Vec<f64> = voxels.iter().map(|v| v.0).collect();
+    let voxel_min_tilt: Vec<f64> = voxels.iter().map(|v| v.1).collect();
+    let voxel_glare: Vec<f64> = voxels.iter().map(|v| v.2).collect();
+    let voxel_inside_shape: Vec<bool> = if spec.shape.is_some() {
+        voxels.iter().map(|v| v.3).collect()
+    } else {
+        Vec::new()
+    };
+
+    let (v_min, v_mean, v_max, v_cv) = masked_stats(&voxel_irr, &voxel_inside_shape);
     let v_unif = if v_max > 1e-12 { v_min / v_max } else { 0.0 };
     let v_worst_glare = voxel_glare.iter().copied().fold(0.0_f64, f64::max);
 
@@ -384,13 +533,12 @@ pub fn evaluate_volume_illumination_field(
     let z_view_hi = (bounds[2][1] * 1.10).max(design.baffle.z_top_m + 0.08);
     let lat_bounds = [-r_view, r_view];
     let z_bounds = [0.0, z_view_hi];
-    let mut ax_irr = Vec::with_capacity(ax_nx * ax_nz);
-    let mut ax_glare = Vec::with_capacity(ax_nx * ax_nz);
-    let mut ax_obs = Vec::with_capacity(ax_nx * ax_nz);
-
-    for iz in 0..ax_nz {
-        let z = z_bounds[0] + (z_bounds[1] - z_bounds[0]) * ((iz as f64) + 0.5) / (ax_nz as f64);
-        for ix in 0..ax_nx {
+    let axial: Vec<(f64, f64, bool)> = (0..ax_nx * ax_nz)
+        .into_par_iter()
+        .map(|idx| {
+            let (ix, iz) = (idx % ax_nx, idx / ax_nx);
+            let z =
+                z_bounds[0] + (z_bounds[1] - z_bounds[0]) * ((iz as f64) + 0.5) / (ax_nz as f64);
             let x = lat_bounds[0]
                 + (lat_bounds[1] - lat_bounds[0]) * ((ix as f64) + 0.5) / (ax_nx as f64);
             let r = x.abs();
@@ -403,82 +551,74 @@ pub fn evaluate_volume_illumination_field(
                 && z >= design.baffle.z_bottom_m.min(design.baffle.z_top_m)
                 && z <= design.baffle.z_bottom_m.max(design.baffle.z_top_m);
             let in_refl = design.family.profile_z(r).is_some_and(|zp| {
-                let ri = match design.family {
-                    StationCandidateFamily::AnnularBowl { inner_radius_m, .. }
-                    | StationCandidateFamily::AnnularCone { inner_radius_m, .. }
-                    | StationCandidateFamily::FacetedAnnulus { inner_radius_m, .. }
-                    | StationCandidateFamily::BowlWithSideWall { inner_radius_m, .. } => {
-                        inner_radius_m
-                    }
-                    _ => 10.0,
-                };
+                let ri = design.family.inner_radius_m().unwrap_or(10.0);
                 r >= ri && r <= design.family.outer_radius_m() && (z - zp).abs() <= 0.004
             });
-            let obs = in_holder || in_baffle || in_refl;
-            ax_obs.push(obs);
-            if obs {
-                ax_irr.push(0.0);
-                ax_glare.push(0.0);
+            if in_holder || in_baffle || in_refl {
+                (0.0, 0.0, true)
             } else {
                 let (e0, _, gr) = eval_point(Point3::new(x, 0.0, z), false);
-                ax_irr.push(e0);
-                ax_glare.push(gr);
+                (e0, gr, false)
             }
-        }
-    }
+        })
+        .collect();
 
     // 3. Stacked horizontal XY slices across derived work-volume Z range
     let n_slices = spec.num_xy_slices.clamp(2, 9);
     let sx = spec.xy_slice_dims[0].clamp(8, 64);
     let sy = spec.xy_slice_dims[1].clamp(8, 64);
-    let mut xy_slices = Vec::with_capacity(n_slices);
-    for is in 0..n_slices {
-        let z =
-            bounds[2][0] + (bounds[2][1] - bounds[2][0]) * (is as f64) / ((n_slices - 1) as f64);
-        let mut s_irr = Vec::with_capacity(sx * sy);
-        let mut s_glare = Vec::with_capacity(sx * sy);
-        for iy in 0..sy {
-            let y =
-                bounds[1][0] + (bounds[1][1] - bounds[1][0]) * ((iy as f64) + 0.5) / (sy as f64);
-            for ix in 0..sx {
-                let x = bounds[0][0]
-                    + (bounds[0][1] - bounds[0][0]) * ((ix as f64) + 0.5) / (sx as f64);
-                let (e0, _, gr) = eval_point(Point3::new(x, y, z), false);
-                s_irr.push(e0);
-                s_glare.push(gr);
+    let xy_slices = (0..n_slices)
+        .map(|is| {
+            let z = bounds[2][0]
+                + (bounds[2][1] - bounds[2][0]) * (is as f64) / ((n_slices - 1) as f64);
+            let points: Vec<(f64, f64, bool)> = (0..sx * sy)
+                .into_par_iter()
+                .map(|idx| {
+                    let p = Point3::new(axis(0, idx % sx, sx), axis(1, idx / sx, sy), z);
+                    if inside(&p) {
+                        let (e0, _, gr) = eval_point(p, false);
+                        (e0, gr, true)
+                    } else {
+                        (0.0, 0.0, false)
+                    }
+                })
+                .collect();
+            let s_irr: Vec<f64> = points.iter().map(|v| v.0).collect();
+            let s_glare: Vec<f64> = points.iter().map(|v| v.1).collect();
+            let inside_shape: Vec<bool> = if spec.shape.is_some() {
+                points.iter().map(|v| v.2).collect()
+            } else {
+                Vec::new()
+            };
+            let (s_min, s_mean, s_max, s_cv) = masked_stats(&s_irr, &inside_shape);
+            let mut g_sorted: Vec<f64> = s_glare
+                .iter()
+                .enumerate()
+                .filter(|&(i, _)| inside_shape.get(i).copied().unwrap_or(true))
+                .map(|(_, &g)| g)
+                .collect();
+            g_sorted.sort_by(|a, b| a.total_cmp(b));
+            let p95_g = if g_sorted.is_empty() {
+                0.0
+            } else {
+                g_sorted[(((g_sorted.len() - 1) as f64) * 0.95).round() as usize]
+            };
+            VolumeZSliceSummary {
+                z_m: z,
+                nx: sx,
+                ny: sy,
+                irradiance_w_m2: s_irr,
+                worst_glare_ratio: s_glare,
+                min_w_m2: s_min,
+                mean_w_m2: s_mean,
+                max_w_m2: s_max,
+                uniformity_min_over_max: if s_max > 1e-12 { s_min / s_max } else { 0.0 },
+                cv: s_cv,
+                p95_glare_ratio: p95_g,
+                inside_shape,
             }
-        }
-        let n_s = s_irr.len().max(1) as f64;
-        let s_min = s_irr.iter().copied().fold(f64::INFINITY, f64::min);
-        let s_max = s_irr.iter().copied().fold(0.0_f64, f64::max);
-        let s_mean = s_irr.iter().sum::<f64>() / n_s;
-        let s_var = s_irr.iter().map(|&v| (v - s_mean).powi(2)).sum::<f64>() / n_s;
-        let s_cv = if s_mean > 1e-12 {
-            s_var.sqrt() / s_mean
-        } else {
-            0.0
-        };
-        let mut g_sorted = s_glare.clone();
-        g_sorted.sort_by(|a, b| a.total_cmp(b));
-        let p95_g = if g_sorted.is_empty() {
-            0.0
-        } else {
-            g_sorted[(((g_sorted.len() - 1) as f64) * 0.95).round() as usize]
-        };
-        xy_slices.push(VolumeZSliceSummary {
-            z_m: z,
-            nx: sx,
-            ny: sy,
-            irradiance_w_m2: s_irr,
-            worst_glare_ratio: s_glare,
-            min_w_m2: s_min,
-            mean_w_m2: s_mean,
-            max_w_m2: s_max,
-            uniformity_min_over_max: if s_max > 1e-12 { s_min / s_max } else { 0.0 },
-            cv: s_cv,
-            p95_glare_ratio: p95_g,
-        });
-    }
+        })
+        .collect();
 
     VolumeIlluminationField {
         design_id: design.id.clone(),
@@ -488,7 +628,8 @@ pub fn evaluate_volume_illumination_field(
         voxel_irradiance_w_m2: voxel_irr,
         voxel_min_tilt_irradiance_w_m2: voxel_min_tilt,
         voxel_worst_glare_ratio: voxel_glare,
-        volume_min_w_m2: if v_min.is_finite() { v_min } else { 0.0 },
+        voxel_inside_shape,
+        volume_min_w_m2: v_min,
         volume_mean_w_m2: v_mean,
         volume_max_w_m2: v_max,
         volume_uniformity_min_over_max: v_unif,
@@ -500,9 +641,9 @@ pub fn evaluate_volume_illumination_field(
             nz: ax_nz,
             lateral_bounds_m: lat_bounds,
             z_bounds_m: z_bounds,
-            irradiance_w_m2: ax_irr,
-            glare_ratio: ax_glare,
-            obstacle_mask: ax_obs,
+            irradiance_w_m2: axial.iter().map(|v| v.0).collect(),
+            glare_ratio: axial.iter().map(|v| v.1).collect(),
+            obstacle_mask: axial.iter().map(|v| v.2).collect(),
         },
         xy_slices,
     }
@@ -976,7 +1117,7 @@ fn inferno_rgb(t: f64) -> (u8, u8, u8) {
     (252, 255, 164)
 }
 
-fn viridis_or_hot_rgb(t: f64, hot: bool) -> (u8, u8, u8) {
+pub(crate) fn viridis_or_hot_rgb(t: f64, hot: bool) -> (u8, u8, u8) {
     if !hot {
         return inferno_rgb(t);
     }
@@ -997,14 +1138,21 @@ fn viridis_or_hot_rgb(t: f64, hot: bool) -> (u8, u8, u8) {
     }
 }
 
-fn escape_xml(s: &str) -> String {
+pub(crate) fn escape_xml(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
 
-fn draw_rect_outline(img: &mut image::RgbImage, x0: u32, y0: u32, w: u32, h: u32, rgb: [u8; 3]) {
+pub(crate) fn draw_rect_outline(
+    img: &mut image::RgbImage,
+    x0: u32,
+    y0: u32,
+    w: u32,
+    h: u32,
+    rgb: [u8; 3],
+) {
     let iw = img.width();
     let ih = img.height();
     let c = image::Rgb(rgb);
@@ -1173,7 +1321,14 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
     }
 }
 
-fn draw_text(img: &mut image::RgbImage, x0: u32, y0: u32, text: &str, rgb: [u8; 3], scale: u32) {
+pub(crate) fn draw_text(
+    img: &mut image::RgbImage,
+    x0: u32,
+    y0: u32,
+    text: &str,
+    rgb: [u8; 3],
+    scale: u32,
+) {
     let iw = img.width();
     let ih = img.height();
     let c = image::Rgb(rgb);

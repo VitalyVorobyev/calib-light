@@ -1,19 +1,26 @@
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nalgebra::{DMatrix, Point3, Vector3};
+use nalgebra::{DMatrix, Isometry3, Point3, Vector3};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::annular_geom::{
-    AnnularStationDesign, QuadratureSpec, ResolvedStationGeometry, StationCandidateFamily,
+    AnnularStationDesign, LedChannel, NearFieldRefinement, QuadratureSpec, ResolvedRefinement,
+    ResolvedStationGeometry, SpecularRefinement, StationCandidateFamily, SurfacePatch,
     TransportMode,
 };
 use crate::camera::CameraSpec;
+use crate::error::CoreError;
 use crate::geometry::Pose3;
-use crate::material::BrdfComponents;
+use crate::illumination_map::ChannelIlluminationMap;
+use crate::material::{BrdfComponents, TargetMaterial};
+use crate::patch_quadrature::{EmissionNode, SpecularLobe, emission_nodes};
+use crate::polarizer::PolarizationTerms;
 use crate::scene::TargetSpec;
+use crate::sector_mask::MaskCamera;
 use crate::source::{BeamProfile, PolarizationState, ResolvedSource};
 use crate::visibility::{
     PreparedOccluder, SegmentClass, build_pose_occluders, query_segment_visibility,
@@ -69,6 +76,23 @@ pub struct ChannelSpillSummary {
     pub condition_number: f64,
 }
 
+/// Station-frame geometry of one `(rig, pose)` of a [`LinearResponseModel`], kept so that
+/// geometry-driven control policies (e.g. [`crate::ControlPolicy::SectorMask`]) can be solved
+/// from the model alone. The station frame is the design's mount frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PoseFrame {
+    pub rig_id: String,
+    pub pose_index: usize,
+    pub pose_id: String,
+    /// `T_station_from_target`.
+    pub station_se3_target: Pose3,
+    pub target_width_m: f64,
+    pub target_height_m: f64,
+    /// Rig cameras in the station frame. A camera whose field of view cannot be derived keeps an
+    /// unbounded (conservative) field of view.
+    pub cameras: Vec<MaskCamera>,
+}
+
 /// Row identifier for linear diffuse & specular photoelectron operators `D` and `S`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResponseRowId {
@@ -112,6 +136,9 @@ pub struct LinearResponseModel {
     pub camera_full_well_e: Vec<f64>,
     /// Sensor gain (`DN / e-`) per row.
     pub camera_gain_dn_per_e: Vec<f64>,
+    /// Sensor temporal read noise (`e-` RMS) per row; empty in models built before it was recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub camera_read_noise_e: Vec<f64>,
     /// Emitted optical power (`W`) per `(patch_idx, ch_idx)` at unit drive.
     pub patch_flux_per_unit_drive_w: Vec<Vec<f64>>,
     /// Wavelength (`nm`) associated with each channel.
@@ -121,9 +148,19 @@ pub struct LinearResponseModel {
     pub occluded_target_samples: usize,
     /// Mean optical throughput `sum(emitted patch flux) / sum(channel input optical power)` at uniform unit drive.
     pub mean_optical_throughput: f64,
+    /// Station-frame geometry of every `(rig, pose)` the model was built for, in build order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pose_frames: Vec<PoseFrame>,
 }
 
 impl LinearResponseModel {
+    /// Geometry of pose `pose_index` of rig `rig_id`, if the model holds it.
+    pub fn pose_frame(&self, rig_id: &str, pose_index: usize) -> Option<&PoseFrame> {
+        self.pose_frames
+            .iter()
+            .find(|f| f.rig_id == rig_id && f.pose_index == pose_index)
+    }
+
     pub fn n_rows(&self) -> usize {
         self.rows.len()
     }
@@ -161,6 +198,8 @@ impl LinearResponseModel {
 pub struct StationTransport {
     pub resolved_geom: ResolvedStationGeometry,
     pub linear_model: LinearResponseModel,
+    /// Quadrature the transport was built with (patch grid and refinement settings).
+    pub quadrature: QuadratureSpec,
 }
 
 impl StationTransport {
@@ -182,21 +221,11 @@ impl StationTransport {
             .unwrap_or(rig_iso);
 
         let mut out = Vec::new();
-        let include_primary = matches!(
-            design.family,
-            StationCandidateFamily::DirectRingReference { .. }
-        ) || design.transport_mode == TransportMode::PhysicalVisibility;
-
-        if include_primary
-            && design.transport_mode != TransportMode::LegacyBlockDirect
-            && !matches!(
-                design.family,
-                StationCandidateFamily::DirectDiffusePanels { .. }
-            )
-        {
+        let direct = design.direct_led_channels(self.resolved_geom.channels.len());
+        if design.transport_mode != TransportMode::LegacyBlockDirect {
             for (j, ch) in self.resolved_geom.channels.iter().enumerate() {
                 let d = drives.get(j).copied().unwrap_or(0.0).max(0.0);
-                if d <= 1e-12 {
+                if !direct[j] || d <= 1e-12 {
                     continue;
                 }
                 let p_w = mount_iso.transform_point(&Point3::from(ch.position_local));
@@ -275,19 +304,11 @@ impl StationTransport {
             .unwrap_or(rig_iso);
 
         let mut out = Vec::new();
-        let include_primary = matches!(
-            design.family,
-            StationCandidateFamily::DirectRingReference { .. }
-        ) || (design.transport_mode == TransportMode::PhysicalVisibility
-            && !matches!(
-                design.family,
-                StationCandidateFamily::DirectDiffusePanels { .. }
-            ));
-
-        if include_primary && design.transport_mode != TransportMode::LegacyBlockDirect {
+        let direct = design.direct_led_channels(self.resolved_geom.channels.len());
+        if design.transport_mode != TransportMode::LegacyBlockDirect {
             for (j, ch) in self.resolved_geom.channels.iter().enumerate() {
                 let d = drives.get(j).copied().unwrap_or(0.0).max(0.0);
-                if d <= 1e-12 {
+                if !direct[j] || d <= 1e-12 {
                     continue;
                 }
                 let p_w = mount_iso.transform_point(&Point3::from(ch.position_local));
@@ -427,6 +448,676 @@ fn compute_transport_cache_key(
     h.finish()
 }
 
+/// Unit-drive irradiance `E[p][j]` (W/m^2) of LED point emitters on reflector patches, with
+/// `LedToPatch` visibility against the static station occluders (station-local frame).
+fn led_to_patch_irradiance(
+    resolved: &ResolvedStationGeometry,
+    static_occluders: &[PreparedOccluder],
+) -> Vec<Vec<f64>> {
+    let mut e_patch = vec![vec![0.0_f64; resolved.channels.len()]; resolved.patches.len()];
+    for (p_idx, patch) in resolved.patches.iter().enumerate() {
+        let p_pos = Point3::from(patch.pos_local);
+        let p_n = Vector3::from(patch.normal_local).normalize();
+        for (j, ch) in resolved.channels.iter().enumerate() {
+            let c_pos = Point3::from(ch.position_local);
+            let c_aim = Vector3::from(ch.aim_local).normalize();
+            let to_p = p_pos - c_pos;
+            let r2 = to_p.norm_squared();
+            if r2 <= 1e-10 {
+                continue;
+            }
+            let d = to_p / r2.sqrt();
+            let cos_emit = d.dot(&c_aim);
+            let cos_inc = p_n.dot(&(-d));
+            if cos_emit <= 0.0 || cos_inc <= 0.0 {
+                continue;
+            }
+            if !query_segment_visibility(SegmentClass::LedToPatch, c_pos, p_pos, static_occluders)
+                .visible
+            {
+                continue;
+            }
+            e_patch[p_idx][j] =
+                ch.optical_w_per_unit_drive * ch.beam.normalized_intensity(cos_emit) * cos_inc / r2;
+        }
+    }
+    e_patch
+}
+
+/// [`PoseFrame`] of pose `pose_index` (named `pose_id`) of `rig_in`, given the station-frame target
+/// and rig poses.
+fn pose_frame(
+    rig_in: &RigStationInput,
+    pose_index: usize,
+    pose_id: &str,
+    station_se3_target: &Isometry3<f64>,
+    station_se3_rig: &Isometry3<f64>,
+) -> PoseFrame {
+    let station_se3_rig = Pose3::from_isometry(station_se3_rig);
+    let cameras = rig_in
+        .rig
+        .cameras
+        .iter()
+        .map(|cam| {
+            MaskCamera::from_camera_spec(cam, &station_se3_rig).unwrap_or_else(|_| {
+                let pupil = cam.entrance_pupil_world(&station_se3_rig);
+                MaskCamera::new(cam.id.clone(), [pupil.x, pupil.y, pupil.z])
+            })
+        })
+        .collect();
+    PoseFrame {
+        rig_id: rig_in.id.clone(),
+        pose_index,
+        pose_id: pose_id.to_string(),
+        station_se3_target: Pose3::from_isometry(station_se3_target),
+        target_width_m: rig_in.target.width_m,
+        target_height_m: rig_in.target.height_m,
+        cameras,
+    }
+}
+
+/// Unique channel wavelengths (nm, merged within 0.1 nm) and the channel-to-unique index map.
+struct ChannelWavelengths {
+    unique_nm: Vec<f64>,
+    channel_to_unique: Vec<usize>,
+}
+
+impl ChannelWavelengths {
+    fn new(channel_wavelengths_nm: &[f64]) -> Self {
+        let mut unique_nm: Vec<f64> = Vec::new();
+        for &wl in channel_wavelengths_nm {
+            if !unique_nm.iter().any(|&w| (w - wl).abs() < 0.1) {
+                unique_nm.push(wl);
+            }
+        }
+        let channel_to_unique = channel_wavelengths_nm
+            .iter()
+            .map(|&wl| {
+                unique_nm
+                    .iter()
+                    .position(|&w| (w - wl).abs() < 0.1)
+                    .unwrap_or(0)
+            })
+            .collect();
+        Self {
+            unique_nm,
+            channel_to_unique,
+        }
+    }
+
+    /// Per unique wavelength: does any channel of that wavelength put flux on a patch whose
+    /// per-channel unit-drive flux (W) is `flux_per_channel`?
+    fn lit_mask(&self, flux_per_channel: &[f64]) -> Vec<bool> {
+        (0..self.unique_nm.len())
+            .map(|w_idx| {
+                self.channel_to_unique
+                    .iter()
+                    .zip(flux_per_channel)
+                    .any(|(&w, &flux)| w == w_idx && flux > 1e-12)
+            })
+            .collect()
+    }
+}
+
+/// Receiver side of one response row: a target sample seen by one camera.
+struct RowReceiver<'a> {
+    /// Sample point (World, m) and its station-local coordinates (m).
+    p_world: Point3<f64>,
+    receiver_local: Point3<f64>,
+    /// Target front normal and unit direction toward the camera (World).
+    n_world: Vector3<f64>,
+    wo_world: Vector3<f64>,
+    material: &'a TargetMaterial,
+    camera_pol: PolarizationState,
+    /// Source-film / analyser terms per unique wavelength when the design has a cross polariser.
+    film_terms: Option<&'a [PolarizationTerms]>,
+    /// Camera electrons per unit radiance (`e- / (ms * W/(m^2 sr))`) per unique wavelength.
+    e_per_rad_wls: &'a [f64],
+    /// Mirror-direction refinement of this row's specular lobe; when present, emitters are
+    /// refined around the lobe and the specular BRDF is evaluated as a point BRDF.
+    specular_lobe: Option<SpecularLobe>,
+}
+
+impl RowReceiver<'_> {
+    /// Finite-source half angle (rad) used for the BRDF of a node of equivalent radius
+    /// `radius_eq_m` at distance `r` (m): zero under specular refinement, whose nodes resolve
+    /// the lobe explicitly, else the node's subtended half angle.
+    fn source_half_angle(&self, radius_eq_m: f64, r: f64) -> f64 {
+        if self.specular_lobe.is_some() {
+            0.0
+        } else {
+            (radius_eq_m / r).atan()
+        }
+    }
+
+    /// Polarisation terms of light leaving a patch of ideal state `patch_pol` at unique
+    /// wavelength `w_idx`.
+    fn patch_terms(&self, patch_pol: PolarizationState, w_idx: usize) -> PolarizationTerms {
+        match self.film_terms {
+            Some(terms) => terms[w_idx],
+            None => PolarizationTerms::ideal(patch_pol, self.camera_pol),
+        }
+    }
+}
+
+/// Sum of the ideal-polariser BRDF terms `terms` (see [`crate::polarizer`]).
+#[allow(clippy::too_many_arguments)]
+fn polarized_brdf(
+    material: &TargetMaterial,
+    white_fraction: f64,
+    n: Vector3<f64>,
+    wi: Vector3<f64>,
+    wo: Vector3<f64>,
+    wavelength_nm: f64,
+    terms: &PolarizationTerms,
+    source_half_angle_rad: f64,
+) -> BrdfComponents {
+    terms.iter().fold(
+        BrdfComponents {
+            diffuse_sr_inv: 0.0,
+            specular_sr_inv: 0.0,
+        },
+        |acc, &(source, camera, weight)| {
+            let b = material.evaluate_brdf_with_source_angle(
+                white_fraction,
+                n,
+                wi,
+                wo,
+                wavelength_nm,
+                source,
+                camera,
+                source_half_angle_rad,
+            );
+            BrdfComponents {
+                diffuse_sr_inv: acc.diffuse_sr_inv + weight * b.diffuse_sr_inv,
+                specular_sr_inv: acc.specular_sr_inv + weight * b.specular_sr_inv,
+            }
+        },
+    )
+}
+
+/// Receiver of one channel-rate evaluation: a target point seen from one camera.
+struct SampleReceiver<'a> {
+    /// Target point (World, m), front normal and unit direction toward the camera (World).
+    p_world: Point3<f64>,
+    n_world: Vector3<f64>,
+    wo_world: Vector3<f64>,
+    material: &'a TargetMaterial,
+    /// The camera's own (ideal) polariser; unused for designs with a cross polariser.
+    camera_pol: PolarizationState,
+}
+
+/// Per-channel unit-drive rates of one receiver (units of the `e_per_rad_wls` passed to
+/// [`PoseLighting::sample_rates`] times W m⁻² sr⁻¹).
+struct SampleRates {
+    d_white: Vec<f64>,
+    d_black: Vec<f64>,
+    specular: Vec<f64>,
+    d_white_direct: Vec<f64>,
+    specular_direct: Vec<f64>,
+}
+
+/// Pose-independent inputs of channel-rate evaluation for one design: resolved geometry, patch
+/// flux, wavelengths, direct-LED channels, refinement and polarisation. Shared by transport rows
+/// and illumination maps so both evaluate identical physics.
+struct LightingContext<'a> {
+    design: &'a AnnularStationDesign,
+    resolved: &'a ResolvedStationGeometry,
+    patch_flux: &'a [Vec<f64>],
+    wavelengths: ChannelWavelengths,
+    patch_lit_wavelengths: Vec<Vec<bool>>,
+    direct_channels: Vec<bool>,
+    refinement: ResolvedRefinement,
+    /// Cross-polariser terms per unique wavelength.
+    film_terms: Option<Vec<PolarizationTerms>>,
+}
+
+impl<'a> LightingContext<'a> {
+    fn new(
+        design: &'a AnnularStationDesign,
+        resolved: &'a ResolvedStationGeometry,
+        patch_flux: &'a [Vec<f64>],
+        quad: QuadratureSpec,
+    ) -> Self {
+        let channel_wavelengths_nm: Vec<f64> =
+            resolved.channels.iter().map(|c| c.wavelength_nm).collect();
+        let wavelengths = ChannelWavelengths::new(&channel_wavelengths_nm);
+        let patch_lit_wavelengths = patch_flux
+            .iter()
+            .map(|flux| wavelengths.lit_mask(flux))
+            .collect();
+        let film_terms = design.cross_polarizer.as_ref().map(|pair| {
+            wavelengths
+                .unique_nm
+                .iter()
+                .map(|&wl| PolarizationTerms::film_pair(pair, wl))
+                .collect()
+        });
+        Self {
+            design,
+            resolved,
+            patch_flux,
+            direct_channels: design.direct_led_channels(resolved.channels.len()),
+            refinement: quad.refinement_for(&design.family),
+            wavelengths,
+            patch_lit_wavelengths,
+            film_terms,
+        }
+    }
+
+    /// Frames and occluders of `rig_in` observing a `tw × th` target at `target_pose`.
+    fn for_pose(
+        &self,
+        rig_in: &RigStationInput,
+        target_pose: &Pose3,
+        tw: f64,
+        th: f64,
+    ) -> PoseLighting<'_> {
+        let target_iso = target_pose.to_isometry();
+        let rig_iso = rig_in.rig.rig_se3_world.to_isometry();
+        let mount_iso = self
+            .design
+            .mount
+            .to_world_isometry(&rig_iso, &rig_in.rig.cameras, &target_iso)
+            .unwrap_or(rig_iso);
+        let occluders = build_pose_occluders(
+            self.design,
+            self.resolved,
+            &rig_in.rig,
+            target_pose,
+            tw,
+            th,
+            &rig_in.tool,
+        );
+        let patch_normals_world = self
+            .resolved
+            .patches
+            .iter()
+            .map(|p| (mount_iso.rotation * Vector3::from(p.normal_local)).normalize())
+            .collect();
+        let led_world = self
+            .resolved
+            .channels
+            .iter()
+            .map(|c| {
+                (
+                    mount_iso.transform_point(&Point3::from(c.position_local)),
+                    (mount_iso.rotation * Vector3::from(c.aim_local)).normalize(),
+                )
+            })
+            .collect();
+        PoseLighting {
+            ctx: self,
+            mount_iso,
+            station_from_world: mount_iso.inverse(),
+            occluders,
+            patch_normals_world,
+            led_world,
+        }
+    }
+}
+
+/// [`LightingContext`] prepared for one `(rig, pose)`.
+struct PoseLighting<'a> {
+    ctx: &'a LightingContext<'a>,
+    mount_iso: Isometry3<f64>,
+    station_from_world: Isometry3<f64>,
+    occluders: Vec<PreparedOccluder>,
+    patch_normals_world: Vec<Vector3<f64>>,
+    led_world: Vec<(Point3<f64>, Vector3<f64>)>,
+}
+
+impl PoseLighting<'_> {
+    /// Unit-drive rates of every channel at receiver `rx`: direct LED light plus surface-patch
+    /// light over the refined emission nodes, scaled by `e_per_rad_wls` (per unique wavelength;
+    /// all ones gives radiance in W m⁻² sr⁻¹).
+    fn sample_rates(
+        &self,
+        rx: &SampleReceiver,
+        e_per_rad_wls: &[f64],
+        node_buf: &mut Vec<EmissionNode>,
+    ) -> SampleRates {
+        let ctx = self.ctx;
+        let n_ch = ctx.resolved.channels.len();
+        let zeros = || vec![0.0_f64; n_ch];
+        let mut out = SampleRates {
+            d_white: zeros(),
+            d_black: zeros(),
+            specular: zeros(),
+            d_white_direct: zeros(),
+            specular_direct: zeros(),
+        };
+        let cross = ctx.design.cross_polarizer.as_ref();
+        for (j, ch) in ctx.resolved.channels.iter().enumerate() {
+            if !ctx.direct_channels[j] {
+                continue;
+            }
+            let Some((wi, r, e_inc)) = led_incidence(
+                ch,
+                self.led_world[j],
+                rx.p_world,
+                &rx.n_world,
+                &self.occluders,
+            ) else {
+                continue;
+            };
+            let half_ang = ((ch.emitter_radius_mm.max(0.0) * 1e-3) / r).atan();
+            let terms = match cross {
+                Some(pair) => {
+                    PolarizationTerms::analyzer_only(pair, ch.polarization, ch.wavelength_nm)
+                }
+                None => PolarizationTerms::ideal(ch.polarization, rx.camera_pol),
+            };
+            let brdf = |white_fraction: f64| {
+                polarized_brdf(
+                    rx.material,
+                    white_fraction,
+                    rx.n_world,
+                    wi,
+                    rx.wo_world,
+                    ch.wavelength_nm,
+                    &terms,
+                    half_ang,
+                )
+            };
+            let (white, black) = (brdf(1.0), brdf(0.0));
+            let scale = e_per_rad_wls[ctx.wavelengths.channel_to_unique[j]] * e_inc;
+            out.d_white[j] += scale * white.diffuse_sr_inv;
+            out.d_black[j] += scale * black.diffuse_sr_inv;
+            out.specular[j] += scale * white.specular_sr_inv;
+            out.d_white_direct[j] += scale * white.diffuse_sr_inv;
+            out.specular_direct[j] += scale * white.specular_sr_inv;
+        }
+
+        let rotation = self.station_from_world.rotation;
+        let receiver = RowReceiver {
+            p_world: rx.p_world,
+            receiver_local: self.station_from_world.transform_point(&rx.p_world),
+            n_world: rx.n_world,
+            wo_world: rx.wo_world,
+            material: rx.material,
+            camera_pol: rx.camera_pol,
+            film_terms: ctx.film_terms.as_deref(),
+            e_per_rad_wls,
+            specular_lobe: ctx
+                .refinement
+                .specular_lobe_fraction
+                .and_then(|lobe_fraction| {
+                    SpecularLobe::for_receiver(
+                        rx.material,
+                        &(rotation * rx.n_world),
+                        &(rotation * rx.wo_world),
+                        lobe_fraction,
+                    )
+                }),
+        };
+        let mut rates = RowRatesMut {
+            d_white: &mut out.d_white,
+            d_black: &mut out.d_black,
+            specular: &mut out.specular,
+        };
+        for (p_idx, patch) in ctx.resolved.patches.iter().enumerate() {
+            let lit_wavelengths = &ctx.patch_lit_wavelengths[p_idx];
+            if !lit_wavelengths.contains(&true) {
+                continue;
+            }
+            emission_nodes(
+                patch,
+                &receiver.receiver_local,
+                ctx.refinement.max_size_over_distance,
+                receiver.specular_lobe.as_ref(),
+                node_buf,
+            );
+            let emitter = PatchEmitter {
+                patch,
+                normal_world: self.patch_normals_world[p_idx],
+                flux_per_channel: &ctx.patch_flux[p_idx],
+                lit_wavelengths,
+                nodes: node_buf,
+            };
+            add_patch_contributions(
+                &receiver,
+                &emitter,
+                &self.mount_iso,
+                &self.occluders,
+                &ctx.wavelengths,
+                &mut rates,
+            );
+        }
+        out
+    }
+}
+
+/// One emitting patch prepared for a pose.
+struct PatchEmitter<'a> {
+    patch: &'a SurfacePatch,
+    /// Patch front normal (World).
+    normal_world: Vector3<f64>,
+    /// Emitted flux per unit drive of each channel (W).
+    flux_per_channel: &'a [f64],
+    /// Per unique wavelength: whether any channel of that wavelength lights the patch.
+    lit_wavelengths: &'a [bool],
+    /// Emission nodes of the patch for the current receiver (station-local).
+    nodes: &'a [EmissionNode],
+}
+
+/// Mutable per-channel row accumulators (`e- / (ms * unit_drive)`).
+struct RowRatesMut<'a> {
+    d_white: &'a mut [f64],
+    d_black: &'a mut [f64],
+    specular: &'a mut [f64],
+}
+
+/// Angular emission profile of a surface patch (cosine-power lobe of its scatter FWHM).
+fn patch_beam(patch: &SurfacePatch) -> BeamProfile {
+    BeamProfile::CosinePower {
+        fwhm_deg: patch.material.scatter_fwhm_deg.clamp(30.0, 170.0),
+    }
+}
+
+/// Incidence of one emission node on a receiver.
+struct NodeIncidence {
+    /// Unit direction from the receiver toward the node (World).
+    wi: Vector3<f64>,
+    /// Node-to-receiver distance (m).
+    r: f64,
+    /// Receiver irradiance per watt of patch flux, `flux_fraction · I(cos_e) · cos_i / r²` (m⁻²).
+    transfer: f64,
+}
+
+/// Unit-flux transfer from emission node `node` of a patch with front normal `normal_world` and
+/// beam `beam` to the receiver at `p_world` with front normal `n_world`, or `None` when the node
+/// is behind either surface, occluded (`PatchToTarget`) or degenerate.
+fn node_incidence(
+    node: &EmissionNode,
+    mount_iso: &Isometry3<f64>,
+    normal_world: &Vector3<f64>,
+    beam: &BeamProfile,
+    p_world: Point3<f64>,
+    n_world: &Vector3<f64>,
+    occluders: &[PreparedOccluder],
+) -> Option<NodeIncidence> {
+    let p_node = mount_iso.transform_point(&node.pos_local);
+    let to_surf = p_world - p_node;
+    let r2 = to_surf.norm_squared();
+    if r2 <= 1e-10 {
+        return None;
+    }
+    let r = r2.sqrt();
+    let d_out = to_surf / r;
+    let cos_emit = d_out.dot(normal_world);
+    let wi = -d_out;
+    let cos_inc = n_world.dot(&wi);
+    if cos_emit <= 0.0 || cos_inc <= 0.0 {
+        return None;
+    }
+    if !query_segment_visibility(SegmentClass::PatchToTarget, p_node, p_world, occluders).visible {
+        return None;
+    }
+    let transfer = node.flux_fraction * beam.normalized_intensity(cos_emit) * cos_inc / r2;
+    (transfer > 0.0).then_some(NodeIncidence { wi, r, transfer })
+}
+
+/// Direct unit-drive incidence of LED channel `ch` at World position / aim `(p_led, aim_led)` on
+/// the receiver at `p_world` with front normal `n_world`: `(wi, r, E)` with `wi` the unit
+/// direction toward the LED, `r` the distance (m) and `E` the irradiance (W/m²), or `None` when
+/// either side faces away or `DirectLedToTarget` is occluded.
+fn led_incidence(
+    ch: &LedChannel,
+    (p_led, aim_led): (Point3<f64>, Vector3<f64>),
+    p_world: Point3<f64>,
+    n_world: &Vector3<f64>,
+    occluders: &[PreparedOccluder],
+) -> Option<(Vector3<f64>, f64, f64)> {
+    let to_surf = p_world - p_led;
+    let r2 = to_surf.norm_squared();
+    if r2 <= 1e-10 {
+        return None;
+    }
+    let r = r2.sqrt();
+    let d_out = to_surf / r;
+    let cos_emit = d_out.dot(&aim_led);
+    let wi = -d_out;
+    let cos_inc = n_world.dot(&wi);
+    if cos_emit <= 0.0 || cos_inc <= 0.0 {
+        return None;
+    }
+    if !query_segment_visibility(SegmentClass::DirectLedToTarget, p_led, p_world, occluders).visible
+    {
+        return None;
+    }
+    let e_inc = ch.optical_w_per_unit_drive * ch.beam.normalized_intensity(cos_emit) * cos_inc / r2;
+    Some((wi, r, e_inc))
+}
+
+/// Add the white/black diffuse and specular rates of one emitting patch to `rates`, integrating
+/// over its emission nodes: each node carries `flux_fraction` of the patch flux and gets its own
+/// `PatchToTarget` visibility, incidence geometry and finite-source BRDF broadening.
+fn add_patch_contributions(
+    rx: &RowReceiver,
+    emitter: &PatchEmitter,
+    mount_iso: &Isometry3<f64>,
+    occluders: &[PreparedOccluder],
+    wavelengths: &ChannelWavelengths,
+    rates: &mut RowRatesMut,
+) {
+    let patch = emitter.patch;
+    let beam = patch_beam(patch);
+    let patch_pol = if patch.is_direct_panel {
+        patch.material.output_polarizer
+    } else {
+        PolarizationState::Unpolarized
+    };
+    for node in emitter.nodes {
+        let Some(NodeIncidence {
+            wi,
+            r,
+            transfer: geom_transfer,
+        }) = node_incidence(
+            node,
+            mount_iso,
+            &emitter.normal_world,
+            &beam,
+            rx.p_world,
+            &rx.n_world,
+            occluders,
+        )
+        else {
+            continue;
+        };
+        let half_ang = rx.source_half_angle(node.radius_eq_m, r);
+        for (w_idx, &wl) in wavelengths.unique_nm.iter().enumerate() {
+            if !emitter.lit_wavelengths[w_idx] {
+                continue;
+            }
+            let terms = rx.patch_terms(patch_pol, w_idx);
+            let brdf = |white_fraction: f64| {
+                polarized_brdf(
+                    rx.material,
+                    white_fraction,
+                    rx.n_world,
+                    wi,
+                    rx.wo_world,
+                    wl,
+                    &terms,
+                    half_ang,
+                )
+            };
+            let (white, black) = (brdf(1.0), brdf(0.0));
+            let k_base = rx.e_per_rad_wls[w_idx] * geom_transfer;
+            let k_dw = k_base * white.diffuse_sr_inv;
+            let k_db = k_base * black.diffuse_sr_inv;
+            let k_s = k_base * white.specular_sr_inv;
+            for (j, (&ch_w, &flux)) in wavelengths
+                .channel_to_unique
+                .iter()
+                .zip(emitter.flux_per_channel)
+                .enumerate()
+            {
+                if ch_w == w_idx && flux > 0.0 {
+                    rates.d_white[j] += k_dw * flux;
+                    rates.d_black[j] += k_db * flux;
+                    rates.specular[j] += k_s * flux;
+                }
+            }
+        }
+    }
+}
+
+/// Per-camera constants of the response-row loop of [`build_station_transport`].
+struct RowCamera<'a> {
+    cam: &'a CameraSpec,
+    /// The camera at a 1 ms exposure (exact per-ms electron rates).
+    unit_cam: CameraSpec,
+    origin: Point3<f64>,
+    pupil_world: Point3<f64>,
+    rot_inv: nalgebra::UnitQuaternion<f64>,
+    w_px: f64,
+    h_px: f64,
+    dark_per_ms: f64,
+    full_well_e: f64,
+    gain_dn_per_e: f64,
+    read_noise_e: f64,
+}
+
+impl<'a> RowCamera<'a> {
+    fn new(cam: &'a CameraSpec, rig_se3_world: &Pose3) -> Self {
+        let mut unit_cam = cam.clone();
+        unit_cam.exposure_ms = 1.0;
+        let w_se3_cam = cam.world_se3_cam(rig_se3_world);
+        Self {
+            cam,
+            unit_cam,
+            origin: Point3::from(w_se3_cam.translation.vector),
+            pupil_world: cam.entrance_pupil_world(rig_se3_world),
+            rot_inv: w_se3_cam.rotation.inverse(),
+            w_px: f64::from(cam.width_px),
+            h_px: f64::from(cam.height_px),
+            dark_per_ms: cam.dark_current_e_s.value.max(0.0) * 1.0e-3,
+            full_well_e: cam.full_well_e.value.max(1.0),
+            gain_dn_per_e: cam.gain_dn_per_e.value.max(1.0e-9),
+            read_noise_e: cam.read_noise_e.value.max(0.0),
+        }
+    }
+}
+
+/// Channel rates of one visible target sample seen by one camera.
+struct SampleRow {
+    target_xy_m: [f64; 2],
+    rates: SampleRates,
+    /// Ambient white and black electron rates per ms.
+    ambient: (f64, f64),
+}
+
+/// Outcome of one `(camera, sample)` of the response-row loop.
+enum SampleOutcome {
+    /// Back-facing, outside the image or its margin.
+    Skip,
+    /// Hidden from the entrance pupil by an occluder.
+    Occluded,
+    Row(Box<SampleRow>),
+}
+
 /// Build (or fetch from cache) the channel-preserving [`StationTransport`] across a set of rigs and pose indices.
 pub fn build_station_transport(
     design: &AnnularStationDesign,
@@ -453,75 +1144,27 @@ pub fn build_station_transport(
         .map(PreparedOccluder::from_occluder)
         .collect();
 
-    // 1. LED-to-patch irradiance matrix E[p][j] (W/m^2 per unit drive)
-    let mut e_patch = vec![vec![0.0_f64; n_ch]; n_patches];
-    let is_direct_panels = matches!(
+    // 1. Unit-drive source terms per (patch, channel): LED irradiance on reflector patches
+    //    E[p][j] and self-exitance of surface-emitting cells S[p][j] (both W/m^2).
+    let zeros = || vec![vec![0.0_f64; n_ch]; n_patches];
+    let (e_patch, self_exitance) = match design.family.surface_emitter_transmission() {
+        Some(transmission) => (zeros(), resolved.surface_emitter_exitance(transmission)),
+        None => (
+            led_to_patch_irradiance(&resolved, &static_occluders),
+            zeros(),
+        ),
+    };
+
+    // 2. Optional diffuse radiosity on incident irradiance B = E + F * (S + rho * B). Not applied to
+    //    DirectDiffusePanels, whose material describes the lit diffuser front, not an
+    //    inter-reflecting surface (legacy behaviour).
+    let mut b_patch = e_patch.clone();
+    let mut rad_stats = None;
+    let radiosity_applies = !matches!(
         design.family,
         StationCandidateFamily::DirectDiffusePanels { .. }
     );
-
-    if is_direct_panels {
-        let trans = match design.family {
-            StationCandidateFamily::DirectDiffusePanels { transmission, .. } => {
-                transmission.clamp(0.05, 1.0)
-            }
-            _ => 0.78,
-        };
-        let mut sec_areas = BTreeMap::<usize, f64>::new();
-        for p in &resolved.patches {
-            *sec_areas.entry(p.sector_idx).or_insert(0.0) += p.area_m2;
-        }
-        for (p_idx, patch) in resolved.patches.iter().enumerate() {
-            let sec_area = sec_areas
-                .get(&patch.sector_idx)
-                .copied()
-                .unwrap_or(patch.area_m2)
-                .max(1e-8);
-            for (j, ch) in resolved.channels.iter().enumerate() {
-                if ch.sector_idx == patch.sector_idx {
-                    e_patch[p_idx][j] = trans * ch.optical_w_per_unit_drive / sec_area;
-                }
-            }
-        }
-    } else {
-        for (p_idx, patch) in resolved.patches.iter().enumerate() {
-            let p_pos = Point3::from(patch.pos_local);
-            let p_n = Vector3::from(patch.normal_local).normalize();
-            for (j, ch) in resolved.channels.iter().enumerate() {
-                let c_pos = Point3::from(ch.position_local);
-                let c_aim = Vector3::from(ch.aim_local).normalize();
-                let to_p = p_pos - c_pos;
-                let r2 = to_p.norm_squared();
-                if r2 <= 1e-10 {
-                    continue;
-                }
-                let d = to_p / r2.sqrt();
-                let cos_emit = d.dot(&c_aim);
-                let cos_inc = p_n.dot(&(-d));
-                if cos_emit <= 0.0 || cos_inc <= 0.0 {
-                    continue;
-                }
-                if !query_segment_visibility(
-                    SegmentClass::LedToPatch,
-                    c_pos,
-                    p_pos,
-                    &static_occluders,
-                )
-                .visible
-                {
-                    continue;
-                }
-                e_patch[p_idx][j] =
-                    ch.optical_w_per_unit_drive * ch.beam.normalized_intensity(cos_emit) * cos_inc
-                        / r2;
-            }
-        }
-    }
-
-    // 2. Optional diffuse radiosity B = E + rho * F * B
-    let mut b_patch = e_patch.clone();
-    let mut rad_stats = None;
-    if cfg.radiosity.enabled && n_patches > 0 && !is_direct_panels {
+    if cfg.radiosity.enabled && n_patches > 0 && radiosity_applies {
         let mut f_mat = vec![0.0_f64; n_patches * n_patches];
         let mut max_row_sum = 0.0_f64;
         for p_idx in 0..n_patches {
@@ -582,7 +1225,8 @@ pub fn build_station_transport(
                     for (q_idx, &f_pq) in row.iter().enumerate() {
                         if f_pq > 0.0 {
                             let rho_q = resolved.patches[q_idx].material.reflectance_at(wl);
-                            sum_fb += f_pq * rho_q * b_patch[q_idx][j];
+                            sum_fb +=
+                                f_pq * rho_q * b_patch[q_idx][j] + f_pq * self_exitance[q_idx][j];
                         }
                     }
                     next_b[p_idx][j] += sum_fb;
@@ -594,16 +1238,19 @@ pub fn build_station_transport(
                 break;
             }
         }
-        let e_sum: f64 = e_patch
-            .iter()
-            .enumerate()
-            .map(|(p, r)| r.iter().sum::<f64>() * resolved.patches[p].area_m2)
-            .sum();
-        let b_sum: f64 = b_patch
-            .iter()
-            .enumerate()
-            .map(|(p, r)| r.iter().sum::<f64>() * resolved.patches[p].area_m2)
-            .sum();
+        // Gain of the total patch source term (self-exitance + incident irradiance, area-weighted).
+        let source_total = |b: &[Vec<f64>]| -> f64 {
+            b.iter()
+                .zip(&self_exitance)
+                .zip(&resolved.patches)
+                .map(|((b_row, s_row), patch)| {
+                    let row_sum: f64 = b_row.iter().zip(s_row).map(|(b, s)| b + s).sum();
+                    row_sum * patch.area_m2
+                })
+                .sum()
+        };
+        let e_sum = source_total(&e_patch);
+        let b_sum = source_total(&b_patch);
         rad_stats = Some(RadiosityStats {
             iterations: iters,
             max_residual: max_res,
@@ -612,20 +1259,16 @@ pub fn build_station_transport(
         });
     }
 
-    // 3. Patch emitted flux per unit drive & channel spill diagnostics
+    // 3. Patch emitted flux per unit drive, exitance (S + rho * B) times area, & channel spill
     let mut patch_flux = vec![vec![0.0_f64; n_ch]; n_patches];
-    let n_sectors = design.led_array.n_sectors.max(1);
+    let n_sectors = design.sector_count();
     let mut sector_spill = vec![vec![0.0_f64; n_ch]; n_sectors];
     let mut total_emitted_unit = 0.0_f64;
     for (p_idx, patch) in resolved.patches.iter().enumerate() {
         let sec = patch.sector_idx.min(n_sectors - 1);
         for (j, ch) in resolved.channels.iter().enumerate() {
-            let rho = if patch.is_direct_panel {
-                1.0
-            } else {
-                patch.material.reflectance_at(ch.wavelength_nm)
-            };
-            let flux = rho * b_patch[p_idx][j] * patch.area_m2;
+            let rho = patch.material.reflectance_at(ch.wavelength_nm);
+            let flux = (self_exitance[p_idx][j] + rho * b_patch[p_idx][j]) * patch.area_m2;
             patch_flux[p_idx][j] = flux;
             sector_spill[sec][j] += flux;
             total_emitted_unit += flux;
@@ -711,30 +1354,11 @@ pub fn build_station_transport(
     let mut dark_rate = Vec::new();
     let mut camera_full_well_e = Vec::new();
     let mut camera_gain_dn_per_e = Vec::new();
+    let mut camera_read_noise_e = Vec::new();
     let mut occluded_target_samples = 0_usize;
+    let mut pose_frames = Vec::new();
 
-    let include_direct = matches!(
-        design.family,
-        StationCandidateFamily::DirectRingReference { .. }
-    ) || (design.transport_mode == TransportMode::PhysicalVisibility
-        && !is_direct_panels);
-
-    // Unique channel wavelengths for BRDF cache reuse
-    let mut unique_wls: Vec<f64> = Vec::new();
-    for &wl in &channel_wavelengths_nm {
-        if !unique_wls.iter().any(|&w| (w - wl).abs() < 0.1) {
-            unique_wls.push(wl);
-        }
-    }
-    let ch_wl_idx: Vec<usize> = channel_wavelengths_nm
-        .iter()
-        .map(|&wl| {
-            unique_wls
-                .iter()
-                .position(|&w| (w - wl).abs() < 0.1)
-                .unwrap_or(0)
-        })
-        .collect();
+    let lighting = LightingContext::new(design, &resolved, &patch_flux, quad);
 
     for &(rig_in, pose_indices) in rigs {
         let (tw, th) = (
@@ -750,320 +1374,155 @@ pub fn build_station_transport(
             let target_iso = np.pose.to_isometry();
             let n_world = (target_iso.rotation * Vector3::new(0.0, 0.0, -1.0)).normalize();
             let rig_iso = rig_in.rig.rig_se3_world.to_isometry();
-            let mount_iso = design
-                .mount
-                .to_world_isometry(&rig_iso, &rig_in.rig.cameras, &target_iso)
-                .unwrap_or(rig_iso);
+            let pose_lighting = lighting.for_pose(rig_in, &np.pose, tw, th);
+            let station_from_world = pose_lighting.station_from_world;
+            pose_frames.push(pose_frame(
+                rig_in,
+                p_idx,
+                &np.name,
+                &(station_from_world * target_iso),
+                &(station_from_world * rig_iso),
+            ));
 
-            let pose_occluders = build_pose_occluders(
-                design,
-                &resolved,
-                &rig_in.rig,
-                &np.pose,
-                tw,
-                th,
-                &rig_in.tool,
-            );
-
-            // World positions & normals of patches and LEDs for this pose
-            let patch_world: Vec<(Point3<f64>, Vector3<f64>, f64)> = resolved
-                .patches
+            // Per (camera, sample) rows in parallel, collected in the fixed camera / iy / ix
+            // order: the result is identical to the sequential loop.
+            let cams: Vec<RowCamera> = rig_in
+                .rig
+                .cameras
                 .iter()
-                .map(|p| {
-                    (
-                        mount_iso.transform_point(&Point3::from(p.pos_local)),
-                        (mount_iso.rotation * Vector3::from(p.normal_local)).normalize(),
-                        p.radius_eq_m,
-                    )
-                })
+                .map(|cam| RowCamera::new(cam, &rig_in.rig.rig_se3_world))
                 .collect();
-
-            let led_world: Vec<(Point3<f64>, Vector3<f64>)> = resolved
-                .channels
-                .iter()
-                .map(|c| {
-                    (
-                        mount_iso.transform_point(&Point3::from(c.position_local)),
-                        (mount_iso.rotation * Vector3::from(c.aim_local)).normalize(),
-                    )
-                })
+            let tasks: Vec<(usize, usize, usize)> = (0..cams.len())
+                .flat_map(|c| (0..ny).flat_map(move |iy| (0..nx).map(move |ix| (c, iy, ix))))
                 .collect();
-
-            for cam in &rig_in.rig.cameras {
-                let mut unit_cam = cam.clone();
-                unit_cam.exposure_ms = 1.0; // exact per-ms electron rate
-                let w_se3_cam = cam.world_se3_cam(&rig_in.rig.rig_se3_world);
-                let cam_origin = Point3::from(w_se3_cam.translation.vector);
-                let pupil_world = cam.entrance_pupil_world(&rig_in.rig.rig_se3_world);
-                let cam_rot_inv = w_se3_cam.rotation.inverse();
-                let w_px = f64::from(cam.width_px);
-                let h_px = f64::from(cam.height_px);
-                let dark_per_ms = cam.dark_current_e_s.value.max(0.0) * 1.0e-3;
-                let fw = cam.full_well_e.value.max(1.0);
-                let gain = cam.gain_dn_per_e.value.max(1.0e-9);
-
-                for iy in 0..ny {
-                    let fy = ((iy as f64) + 0.5) / (ny as f64) - 0.5;
-                    let y_t = fy * th;
-                    for ix in 0..nx {
-                        let fx = ((ix as f64) + 0.5) / (nx as f64) - 0.5;
-                        let x_t = fx * tw;
-                        let p_world = target_iso.transform_point(&Point3::new(x_t, y_t, 0.0));
-                        let to_cam = cam_origin - p_world;
-                        if to_cam.dot(&n_world) <= 0.0 {
-                            continue;
-                        }
-                        let Some([u, v]) = cam.project_world(
-                            [p_world.x, p_world.y, p_world.z],
-                            &rig_in.rig.rig_se3_world,
-                        ) else {
-                            continue;
-                        };
-                        if u < 2.0 || u > w_px - 2.0 || v < 2.0 || v > h_px - 2.0 {
-                            continue;
-                        }
-                        if !query_segment_visibility(
-                            SegmentClass::TargetToPupil,
-                            p_world,
-                            pupil_world,
-                            &pose_occluders,
-                        )
-                        .visible
-                        {
-                            occluded_target_samples += 1;
-                            continue;
-                        }
-
-                        let dist_cam = to_cam.norm().max(1e-5);
-                        let wo_world = to_cam / dist_cam;
-                        let dir_cam = (cam_rot_inv * (-wo_world)).normalize();
-                        let z_cam_m = (dir_cam.z * dist_cam).max(1e-3);
-                        let cos_cam = dir_cam.z.clamp(0.0, 1.0);
-                        let e_per_rad_wls: Vec<f64> = unique_wls
-                            .iter()
-                            .map(|&wl| unit_cam.electrons_per_unit_radiance(cos_cam, z_cam_m, wl))
-                            .collect();
-
-                        let mut dw_row = vec![0.0_f64; n_ch];
-                        let mut db_row = vec![0.0_f64; n_ch];
-                        let mut s_row = vec![0.0_f64; n_ch];
-                        let mut dw_dir_row = vec![0.0_f64; n_ch];
-                        let mut s_dir_row = vec![0.0_f64; n_ch];
-
-                        // Direct LED contributions (if enabled & unobstructed)
-                        if include_direct {
-                            for (j, ch) in resolved.channels.iter().enumerate() {
-                                let (p_led, aim_led) = led_world[j];
-                                let to_surf = p_world - p_led;
-                                let r2 = to_surf.norm_squared();
-                                if r2 <= 1e-10 {
-                                    continue;
-                                }
-                                let r = r2.sqrt();
-                                let d_out = to_surf / r;
-                                let cos_emit = d_out.dot(&aim_led);
-                                let wi = -d_out;
-                                let cos_inc = n_world.dot(&wi);
-                                if cos_emit <= 0.0 || cos_inc <= 0.0 {
-                                    continue;
-                                }
-                                if !query_segment_visibility(
-                                    SegmentClass::DirectLedToTarget,
-                                    p_led,
-                                    p_world,
-                                    &pose_occluders,
-                                )
-                                .visible
-                                {
-                                    continue;
-                                }
-                                let e_inc = ch.optical_w_per_unit_drive
-                                    * ch.beam.normalized_intensity(cos_emit)
-                                    * cos_inc
-                                    / r2;
-                                let half_ang = ((ch.emitter_radius_mm.max(0.0) * 1e-3) / r).atan();
-                                let BrdfComponents {
-                                    diffuse_sr_inv: dw_b,
-                                    specular_sr_inv: s_b,
-                                } = mat.evaluate_brdf_with_source_angle(
-                                    1.0,
-                                    n_world,
-                                    wi,
-                                    wo_world,
-                                    ch.wavelength_nm,
-                                    ch.polarization,
-                                    cam.polarizer,
-                                    half_ang,
-                                );
-                                let BrdfComponents {
-                                    diffuse_sr_inv: db_b,
-                                    ..
-                                } = mat.evaluate_brdf_with_source_angle(
-                                    0.0,
-                                    n_world,
-                                    wi,
-                                    wo_world,
-                                    ch.wavelength_nm,
-                                    ch.polarization,
-                                    cam.polarizer,
-                                    half_ang,
-                                );
-                                let scale = e_per_rad_wls[ch_wl_idx[j]] * e_inc;
-                                dw_row[j] += scale * dw_b;
-                                db_row[j] += scale * db_b;
-                                s_row[j] += scale * s_b;
-                                dw_dir_row[j] += scale * dw_b;
-                                s_dir_row[j] += scale * s_b;
-                            }
-                        }
-
-                        // Reflected patch contributions: compute BRDF kernel per (patch, unique_wl) once
-                        for (p_idx, patch) in resolved.patches.iter().enumerate() {
-                            let (p_patch, n_patch, r_eq) = patch_world[p_idx];
-                            let to_surf = p_world - p_patch;
-                            let r2 = to_surf.norm_squared();
-                            if r2 <= 1e-10 {
-                                continue;
-                            }
-                            let r = r2.sqrt();
-                            let d_out = to_surf / r;
-                            let cos_emit = d_out.dot(&n_patch);
-                            let wi = -d_out;
-                            let cos_inc = n_world.dot(&wi);
-                            if cos_emit <= 0.0 || cos_inc <= 0.0 {
-                                continue;
-                            }
-                            if !query_segment_visibility(
-                                SegmentClass::PatchToTarget,
-                                p_patch,
-                                p_world,
-                                &pose_occluders,
-                            )
-                            .visible
-                            {
-                                continue;
-                            }
-                            let beam = BeamProfile::CosinePower {
-                                fwhm_deg: patch.material.scatter_fwhm_deg.clamp(30.0, 170.0),
-                            };
-                            let geom_transfer = beam.normalized_intensity(cos_emit) * cos_inc / r2;
-                            if geom_transfer <= 0.0 {
-                                continue;
-                            }
-                            let half_ang = (r_eq / r).atan();
-                            let src_pol = if patch.is_direct_panel {
-                                patch.material.output_polarizer
-                            } else {
-                                PolarizationState::Unpolarized
-                            };
-
-                            for (w_idx, &wl) in unique_wls.iter().enumerate() {
-                                // Skip if no channel at this wavelength illuminates this patch
-                                let any_flux =
-                                    resolved.channels.iter().enumerate().any(|(j, _)| {
-                                        ch_wl_idx[j] == w_idx && patch_flux[p_idx][j] > 1e-12
-                                    });
-                                if !any_flux {
-                                    continue;
-                                }
-                                let BrdfComponents {
-                                    diffuse_sr_inv: dw_b,
-                                    specular_sr_inv: s_b,
-                                } = mat.evaluate_brdf_with_source_angle(
-                                    1.0,
-                                    n_world,
-                                    wi,
-                                    wo_world,
-                                    wl,
-                                    src_pol,
-                                    cam.polarizer,
-                                    half_ang,
-                                );
-                                let BrdfComponents {
-                                    diffuse_sr_inv: db_b,
-                                    ..
-                                } = mat.evaluate_brdf_with_source_angle(
-                                    0.0,
-                                    n_world,
-                                    wi,
-                                    wo_world,
-                                    wl,
-                                    src_pol,
-                                    cam.polarizer,
-                                    half_ang,
-                                );
-                                let k_base = e_per_rad_wls[w_idx] * geom_transfer;
-                                let k_dw = k_base * dw_b;
-                                let k_db = k_base * db_b;
-                                let k_s = k_base * s_b;
-
-                                for j in 0..n_ch {
-                                    if ch_wl_idx[j] == w_idx {
-                                        let flux = patch_flux[p_idx][j];
-                                        if flux > 0.0 {
-                                            dw_row[j] += k_dw * flux;
-                                            db_row[j] += k_db * flux;
-                                            s_row[j] += k_s * flux;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Ambient white & black electron rates per ms
-                        let (amb_w, amb_b) = if cfg.ambient_w_m2 > 0.0 {
-                            let rho_w = mat
-                                .white_diffuse
-                                .value
-                                .sample(cfg.ambient_wavelength_nm)
-                                .clamp(0.0, 1.0);
-                            let rho_b = mat
-                                .black_diffuse
-                                .value
-                                .sample(cfg.ambient_wavelength_nm)
-                                .clamp(0.0, 1.0);
-                            let pol_diff = match cam.polarizer {
-                                PolarizationState::Unpolarized => 1.0,
-                                PolarizationState::LinearVertical
-                                | PolarizationState::LinearHorizontal => 0.5,
-                            };
-                            let cover_t =
-                                mat.cover_double_pass_transmittance(0.75, cos_cam.max(0.1));
-                            let e_amb_unit = unit_cam.electrons_per_unit_radiance(
-                                cos_cam,
-                                z_cam_m,
-                                cfg.ambient_wavelength_nm,
-                            ) * pol_diff
-                                * cover_t
-                                * cfg.ambient_w_m2
-                                / std::f64::consts::PI;
-                            (e_amb_unit * rho_w, e_amb_unit * rho_b)
-                        } else {
-                            (0.0, 0.0)
-                        };
-
-                        rows.push(ResponseRowId {
-                            rig_id: rig_in.id.clone(),
-                            rig_priority: rig_in.priority,
-                            pose_id: np.name.clone(),
-                            pose_index: p_idx,
-                            camera_id: cam.id.clone(),
-                            sample_index: iy * nx + ix,
-                            sample_target_xy_m: [x_t, y_t],
-                            is_feature_roi: true,
-                        });
-                        d_white_rate.push(dw_row);
-                        d_black_rate.push(db_row);
-                        s_rate.push(s_row);
-                        d_white_direct_rate.push(dw_dir_row);
-                        s_direct_rate.push(s_dir_row);
-                        ambient_white_rate.push(amb_w);
-                        ambient_black_rate.push(amb_b);
-                        dark_rate.push(dark_per_ms);
-                        camera_full_well_e.push(fw);
-                        camera_gain_dn_per_e.push(gain);
+            let outcomes: Vec<SampleOutcome> = tasks
+                .par_iter()
+                .map_init(Vec::new, |node_buf, &(c, iy, ix)| {
+                    let rc = &cams[c];
+                    let cam = rc.cam;
+                    let y_t = (((iy as f64) + 0.5) / (ny as f64) - 0.5) * th;
+                    let x_t = (((ix as f64) + 0.5) / (nx as f64) - 0.5) * tw;
+                    let p_world = target_iso.transform_point(&Point3::new(x_t, y_t, 0.0));
+                    let to_cam = rc.origin - p_world;
+                    if to_cam.dot(&n_world) <= 0.0 {
+                        return SampleOutcome::Skip;
                     }
-                }
+                    let Some([u, v]) = cam.project_world(
+                        [p_world.x, p_world.y, p_world.z],
+                        &rig_in.rig.rig_se3_world,
+                    ) else {
+                        return SampleOutcome::Skip;
+                    };
+                    if u < 2.0 || u > rc.w_px - 2.0 || v < 2.0 || v > rc.h_px - 2.0 {
+                        return SampleOutcome::Skip;
+                    }
+                    if !query_segment_visibility(
+                        SegmentClass::TargetToPupil,
+                        p_world,
+                        rc.pupil_world,
+                        &pose_lighting.occluders,
+                    )
+                    .visible
+                    {
+                        return SampleOutcome::Occluded;
+                    }
+
+                    let dist_cam = to_cam.norm().max(1e-5);
+                    let wo_world = to_cam / dist_cam;
+                    let dir_cam = (rc.rot_inv * (-wo_world)).normalize();
+                    let z_cam_m = (dir_cam.z * dist_cam).max(1e-3);
+                    let cos_cam = dir_cam.z.clamp(0.0, 1.0);
+                    let e_per_rad_wls: Vec<f64> = lighting
+                        .wavelengths
+                        .unique_nm
+                        .iter()
+                        .map(|&wl| {
+                            rc.unit_cam
+                                .electrons_per_unit_radiance(cos_cam, z_cam_m, wl)
+                        })
+                        .collect();
+                    let rates = pose_lighting.sample_rates(
+                        &SampleReceiver {
+                            p_world,
+                            n_world,
+                            wo_world,
+                            material: mat,
+                            camera_pol: cam.polarizer,
+                        },
+                        &e_per_rad_wls,
+                        node_buf,
+                    );
+
+                    // Ambient white & black electron rates per ms
+                    let ambient = if cfg.ambient_w_m2 > 0.0 {
+                        let rho_w = mat
+                            .white_diffuse
+                            .value
+                            .sample(cfg.ambient_wavelength_nm)
+                            .clamp(0.0, 1.0);
+                        let rho_b = mat
+                            .black_diffuse
+                            .value
+                            .sample(cfg.ambient_wavelength_nm)
+                            .clamp(0.0, 1.0);
+                        let pol_diff = match cam.polarizer {
+                            PolarizationState::Unpolarized => 1.0,
+                            PolarizationState::LinearVertical
+                            | PolarizationState::LinearHorizontal => 0.5,
+                        };
+                        let cover_t = mat.cover_double_pass_transmittance(0.75, cos_cam.max(0.1));
+                        let e_amb_unit = rc.unit_cam.electrons_per_unit_radiance(
+                            cos_cam,
+                            z_cam_m,
+                            cfg.ambient_wavelength_nm,
+                        ) * pol_diff
+                            * cover_t
+                            * cfg.ambient_w_m2
+                            / std::f64::consts::PI;
+                        (e_amb_unit * rho_w, e_amb_unit * rho_b)
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    SampleOutcome::Row(Box::new(SampleRow {
+                        target_xy_m: [x_t, y_t],
+                        rates,
+                        ambient,
+                    }))
+                })
+                .collect();
+
+            for (&(c, iy, ix), outcome) in tasks.iter().zip(outcomes) {
+                let row = match outcome {
+                    SampleOutcome::Skip => continue,
+                    SampleOutcome::Occluded => {
+                        occluded_target_samples += 1;
+                        continue;
+                    }
+                    SampleOutcome::Row(row) => row,
+                };
+                let rc = &cams[c];
+                rows.push(ResponseRowId {
+                    rig_id: rig_in.id.clone(),
+                    rig_priority: rig_in.priority,
+                    pose_id: np.name.clone(),
+                    pose_index: p_idx,
+                    camera_id: rc.cam.id.clone(),
+                    sample_index: iy * nx + ix,
+                    sample_target_xy_m: row.target_xy_m,
+                    is_feature_roi: true,
+                });
+                let SampleRow { rates, ambient, .. } = *row;
+                d_white_rate.push(rates.d_white);
+                d_black_rate.push(rates.d_black);
+                s_rate.push(rates.specular);
+                d_white_direct_rate.push(rates.d_white_direct);
+                s_direct_rate.push(rates.specular_direct);
+                ambient_white_rate.push(ambient.0);
+                ambient_black_rate.push(ambient.1);
+                dark_rate.push(rc.dark_per_ms);
+                camera_full_well_e.push(rc.full_well_e);
+                camera_gain_dn_per_e.push(rc.gain_dn_per_e);
+                camera_read_noise_e.push(rc.read_noise_e);
             }
         }
     }
@@ -1076,6 +1535,7 @@ pub fn build_station_transport(
     };
 
     let transport = Arc::new(StationTransport {
+        quadrature: quad,
         resolved_geom: resolved,
         linear_model: LinearResponseModel {
             design_id: design.id.clone(),
@@ -1095,11 +1555,13 @@ pub fn build_station_transport(
             dark_rate,
             camera_full_well_e,
             camera_gain_dn_per_e,
+            camera_read_noise_e,
             patch_flux_per_unit_drive_w: patch_flux,
             radiosity_stats: rad_stats,
             spill_summary,
             occluded_target_samples,
             mean_optical_throughput,
+            pose_frames,
         },
     });
 
@@ -1112,6 +1574,131 @@ pub fn build_station_transport(
         guard.insert(cache_key, Arc::clone(&transport));
     }
     transport
+}
+
+/// Camera-independent unit-drive irradiance on the target samples of one pose.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PoseIrradianceRows {
+    pub pose_index: usize,
+    pub pose_id: String,
+    /// Target-frame sample coordinates (m), row-major (`iy * nx + ix`) on the same grid as the
+    /// response rows of [`build_station_transport`].
+    pub sample_target_xy_m: Vec<[f64; 2]>,
+    /// Irradiance `E[sample][channel]` (W/m²) on the target front face at unit drive.
+    pub e_w_m2: Vec<Vec<f64>>,
+}
+
+/// Unit-drive irradiance of every channel on every target sample (no camera culling) of the
+/// poses `pose_indices` of `rig_in`, computed with the same emission nodes (near-field
+/// refinement of `transport.quadrature`), `PatchToTarget` / `DirectLedToTarget` visibility and
+/// patch flux as the response rows of `transport`. Grid sizes are clamped to `2..=21` like
+/// [`TransportBuildConfig`].
+pub fn evaluate_unit_irradiance_rows(
+    design: &AnnularStationDesign,
+    transport: &StationTransport,
+    rig_in: &RigStationInput,
+    pose_indices: &[usize],
+    nx: usize,
+    ny: usize,
+) -> Vec<PoseIrradianceRows> {
+    let (nx, ny) = (nx.clamp(2, 21), ny.clamp(2, 21));
+    let resolved = &transport.resolved_geom;
+    let patch_flux = &transport.linear_model.patch_flux_per_unit_drive_w;
+    let n_ch = resolved.channels.len();
+    let near_field = transport
+        .quadrature
+        .refinement_for(&design.family)
+        .max_size_over_distance;
+    let direct_channels = design.direct_led_channels(n_ch);
+    let (tw, th) = (
+        rig_in.target.width_m.max(0.005),
+        rig_in.target.height_m.max(0.005),
+    );
+    let rig_iso = rig_in.rig.rig_se3_world.to_isometry();
+    let mut node_buf = Vec::new();
+    let mut out = Vec::with_capacity(pose_indices.len());
+    for &p_idx in pose_indices {
+        let Some(np) = rig_in.poses.get(p_idx) else {
+            continue;
+        };
+        let target_iso = np.pose.to_isometry();
+        let n_world = (target_iso.rotation * Vector3::new(0.0, 0.0, -1.0)).normalize();
+        let mount_iso = design
+            .mount
+            .to_world_isometry(&rig_iso, &rig_in.rig.cameras, &target_iso)
+            .unwrap_or(rig_iso);
+        let station_from_world = mount_iso.inverse();
+        let occluders = build_pose_occluders(
+            design,
+            resolved,
+            &rig_in.rig,
+            &np.pose,
+            tw,
+            th,
+            &rig_in.tool,
+        );
+        let patch_normals: Vec<Vector3<f64>> = resolved
+            .patches
+            .iter()
+            .map(|p| (mount_iso.rotation * Vector3::from(p.normal_local)).normalize())
+            .collect();
+        let mut rows = PoseIrradianceRows {
+            pose_index: p_idx,
+            pose_id: np.name.clone(),
+            sample_target_xy_m: Vec::with_capacity(nx * ny),
+            e_w_m2: Vec::with_capacity(nx * ny),
+        };
+        for iy in 0..ny {
+            let y_t = (((iy as f64) + 0.5) / (ny as f64) - 0.5) * th;
+            for ix in 0..nx {
+                let x_t = (((ix as f64) + 0.5) / (nx as f64) - 0.5) * tw;
+                let p_world = target_iso.transform_point(&Point3::new(x_t, y_t, 0.0));
+                let mut e = vec![0.0_f64; n_ch];
+                for (j, ch) in resolved.channels.iter().enumerate() {
+                    if !direct_channels[j] {
+                        continue;
+                    }
+                    let led = (
+                        mount_iso.transform_point(&Point3::from(ch.position_local)),
+                        (mount_iso.rotation * Vector3::from(ch.aim_local)).normalize(),
+                    );
+                    if let Some((_, _, e_inc)) =
+                        led_incidence(ch, led, p_world, &n_world, &occluders)
+                    {
+                        e[j] += e_inc;
+                    }
+                }
+                let receiver_local = station_from_world.transform_point(&p_world);
+                for (patch_idx, patch) in resolved.patches.iter().enumerate() {
+                    let flux = &patch_flux[patch_idx];
+                    if !flux.iter().any(|&f| f > 0.0) {
+                        continue;
+                    }
+                    emission_nodes(patch, &receiver_local, near_field, None, &mut node_buf);
+                    let beam = patch_beam(patch);
+                    for node in &node_buf {
+                        if let Some(inc) = node_incidence(
+                            node,
+                            &mount_iso,
+                            &patch_normals[patch_idx],
+                            &beam,
+                            p_world,
+                            &n_world,
+                            &occluders,
+                        ) {
+                            for (e_j, &f) in e.iter_mut().zip(flux) {
+                                *e_j += inc.transfer * f;
+                            }
+                        }
+                    }
+                }
+                rows.sample_target_xy_m.push([x_t, y_t]);
+                rows.e_w_m2.push(e);
+            }
+        }
+        out.push(rows);
+    }
+    out
 }
 
 /// Quadrature convergence sample at one patch resolution.
@@ -1138,16 +1725,37 @@ pub struct QuadratureConvergenceReport {
 
 /// Evaluate transport at three increasing patch resolutions (`coarse`, `medium`, `fine`) and
 /// report successive relative differences for aggregate diffuse and nonzero glare signals.
+///
+/// When the design uses near-field and/or specular refinement, the levels also run at `2x`, `1x`
+/// and `0.5x` its effective `size / distance` threshold and lobe fraction: refined leaves of
+/// dyadic patch grids would otherwise coincide and hide the remaining quadrature error. Inactive
+/// refinements keep the design's own setting at every level.
 pub fn evaluate_quadrature_convergence(
     design: &AnnularStationDesign,
     rigs: &[(&RigStationInput, &[usize])],
     drives: &[f64],
     cfg: &TransportBuildConfig,
 ) -> QuadratureConvergenceReport {
+    let refinement = design.quadrature.refinement_for(&design.family);
+    let level = |base: QuadratureSpec, scale: f64| QuadratureSpec {
+        near_field: refinement.max_size_over_distance.map_or(
+            design.quadrature.near_field,
+            |threshold| NearFieldRefinement::Enabled {
+                max_size_over_distance: threshold * scale,
+            },
+        ),
+        specular: refinement.specular_lobe_fraction.map_or(
+            design.quadrature.specular,
+            |lobe_fraction| SpecularRefinement::Enabled {
+                lobe_fraction: lobe_fraction * scale,
+            },
+        ),
+        ..base
+    };
     let specs = [
-        ("coarse", QuadratureSpec::coarse()),
-        ("medium", QuadratureSpec::medium()),
-        ("fine", QuadratureSpec::fine()),
+        ("coarse", level(QuadratureSpec::coarse(), 2.0)),
+        ("medium", level(QuadratureSpec::medium(), 1.0)),
+        ("fine", level(QuadratureSpec::fine(), 0.5)),
     ];
 
     let mut levels = Vec::with_capacity(3);
@@ -1266,4 +1874,107 @@ pub fn evaluate_station_target_irradiance(
         }
     }
     out
+}
+
+/// Unit-drive radiance of every channel on an `nx × ny` node grid spanning the active area of
+/// the target, toward camera `camera_index` of `rig_in` at pose `pose_index` (see
+/// [`ChannelIlluminationMap`]). Every node is evaluated with the same emission nodes,
+/// refinement, occluders, LED incidence and polarisation as the response rows of
+/// [`build_station_transport`] (with unit camera response, i.e. in W m⁻² sr⁻¹); nodes facing away
+/// from the camera are zero. Camera culling is left to the renderer.
+///
+/// # Errors
+/// Unknown pose or camera index, or a grid smaller than `2 × 2`.
+pub fn evaluate_channel_illumination_map(
+    design: &AnnularStationDesign,
+    transport: &StationTransport,
+    rig_in: &RigStationInput,
+    pose_index: usize,
+    camera_index: usize,
+    nx: usize,
+    ny: usize,
+) -> Result<ChannelIlluminationMap, CoreError> {
+    let np = rig_in
+        .poses
+        .get(pose_index)
+        .ok_or_else(|| CoreError::NotFound(format!("pose {pose_index} of rig `{}`", rig_in.id)))?;
+    let cam = rig_in.rig.cameras.get(camera_index).ok_or_else(|| {
+        CoreError::NotFound(format!("camera {camera_index} of rig `{}`", rig_in.id))
+    })?;
+    if nx < 2 || ny < 2 {
+        return Err(CoreError::InvalidConfig(format!(
+            "illumination map needs at least 2 x 2 nodes, got {nx} x {ny}"
+        )));
+    }
+    let (tw, th) = (
+        rig_in.target.width_m.max(0.005),
+        rig_in.target.height_m.max(0.005),
+    );
+    let lighting = LightingContext::new(
+        design,
+        &transport.resolved_geom,
+        &transport.linear_model.patch_flux_per_unit_drive_w,
+        transport.quadrature,
+    );
+    let pose_lighting = lighting.for_pose(rig_in, &np.pose, tw, th);
+    let target_iso = np.pose.to_isometry();
+    let n_world = (target_iso.rotation * Vector3::new(0.0, 0.0, -1.0)).normalize();
+    let cam_origin = Point3::from(
+        cam.world_se3_cam(&rig_in.rig.rig_se3_world)
+            .translation
+            .vector,
+    );
+    let unit_response = vec![1.0; lighting.wavelengths.unique_nm.len()];
+    let node_xy = |k: usize| {
+        let f = |i: usize, n: usize| i as f64 / (n - 1) as f64 - 0.5;
+        [f(k % nx, nx) * tw, f(k / nx, ny) * th]
+    };
+    let n_ch = transport.resolved_geom.channels.len();
+    let rates: Vec<SampleRates> = (0..nx * ny)
+        .into_par_iter()
+        .map_init(Vec::new, |node_buf, k| {
+            let [x, y] = node_xy(k);
+            let p_world = target_iso.transform_point(&Point3::new(x, y, 0.0));
+            let to_cam = cam_origin - p_world;
+            if to_cam.dot(&n_world) <= 0.0 {
+                let zeros = vec![0.0; n_ch];
+                return SampleRates {
+                    d_white: zeros.clone(),
+                    d_black: zeros.clone(),
+                    specular: zeros.clone(),
+                    d_white_direct: zeros.clone(),
+                    specular_direct: zeros,
+                };
+            }
+            let receiver = SampleReceiver {
+                p_world,
+                n_world,
+                wo_world: to_cam / to_cam.norm().max(1e-5),
+                material: &rig_in.target.material,
+                camera_pol: cam.polarizer,
+            };
+            pose_lighting.sample_rates(&receiver, &unit_response, node_buf)
+        })
+        .collect();
+    let (mut white_diffuse, mut black_diffuse, mut specular) = (
+        Vec::with_capacity(rates.len()),
+        Vec::with_capacity(rates.len()),
+        Vec::with_capacity(rates.len()),
+    );
+    for r in rates {
+        white_diffuse.push(r.d_white);
+        black_diffuse.push(r.d_black);
+        specular.push(r.specular);
+    }
+    Ok(ChannelIlluminationMap {
+        nx,
+        ny,
+        width_m: tw,
+        height_m: th,
+        wavelengths_nm: lighting.wavelengths.unique_nm.clone(),
+        channel_wavelength: lighting.wavelengths.channel_to_unique.clone(),
+        white_diffuse,
+        black_diffuse,
+        specular,
+    })
 }

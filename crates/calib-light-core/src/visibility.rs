@@ -2,8 +2,8 @@ use nalgebra::{Isometry3, Point3, Vector3};
 use serde::{Deserialize, Serialize};
 
 use crate::annular_geom::{
-    AnnularStationDesign, OccluderTriangle, ResolvedStationGeometry, StationOccluder,
-    camera_housing_occluders, target_and_tool_occluders,
+    AnnularStationDesign, LedChannel, OccluderTriangle, ResolvedStationGeometry, StationOccluder,
+    SurfacePatch, camera_housing_occluders, target_and_tool_occluders,
 };
 use crate::camera::CameraRig;
 use crate::geometry::Pose3;
@@ -472,6 +472,35 @@ pub fn build_pose_occluders(
     out
 }
 
+/// Unit-drive reflected flux (W) of a reflector `patch` at world position `p_w` / normal `n_w`:
+/// unoccluded irradiance from all LED `channels` times its 405 nm reflectance and area (proxy).
+fn reflected_patch_flux_proxy(
+    channels: &[LedChannel],
+    mount_iso: &Isometry3<f64>,
+    patch: &SurfacePatch,
+    p_w: Point3<f64>,
+    n_w: Vector3<f64>,
+) -> f64 {
+    let mut e_patch = 0.0_f64;
+    for ch in channels {
+        let p_led = mount_iso.transform_point(&Point3::from(ch.position_local));
+        let aim = (mount_iso.rotation * Vector3::from(ch.aim_local)).normalize();
+        let to_p = p_w - p_led;
+        let lr2 = to_p.norm_squared();
+        if lr2 <= 1e-10 {
+            continue;
+        }
+        let ld = to_p / lr2.sqrt();
+        let ce = ld.dot(&aim);
+        let ci = n_w.dot(&(-ld));
+        if ce > 0.0 && ci > 0.0 {
+            e_patch += ch.optical_w_per_unit_drive * ch.beam.normalized_intensity(ce) * ci / lr2;
+        }
+    }
+    let rho = patch.material.reflectance_at(405.0);
+    rho * e_patch * patch.area_m2
+}
+
 /// Evaluate all 5 visibility classes + out-of-FOV pupil stray light at `target_pose`.
 pub fn evaluate_station_visibility_diagnostics(
     design: &AnnularStationDesign,
@@ -500,10 +529,29 @@ pub fn evaluate_station_visibility_diagnostics(
         tool,
     );
 
+    // FlatSectorTable channels are emitting cells, not LEDs in the open: the table surface enters
+    // the pupil stray term below as an extended low-radiance diffuser, so the direct-LED counters
+    // (`direct_led_to_pupil_total_hits`, `direct_led_to_target_leaking_channels`) stay 0.
+    let table_layout = design.family.flat_table_layout();
+    let point_leds: &[LedChannel] = if table_layout.is_some() {
+        &[]
+    } else {
+        &resolved.channels
+    };
+    // Unit-drive emitted flux (W) of each table patch, summed over all channels.
+    let table_patch_flux: Option<Vec<f64>> = table_layout.map(|layout| {
+        resolved
+            .surface_emitter_exitance(layout.transmission)
+            .iter()
+            .zip(&resolved.patches)
+            .map(|(row, patch)| row.iter().sum::<f64>() * patch.area_m2)
+            .collect()
+    });
+
     // 1. Direct LED -> target leakage
     let mut direct_target_leaks = std::collections::BTreeSet::new();
     let mut max_direct_target_irr = 0.0_f64;
-    for ch in &resolved.channels {
+    for ch in point_leds {
         let p_led = mount_iso.transform_point(&Point3::from(ch.position_local));
         let aim = (mount_iso.rotation * Vector3::from(ch.aim_local)).normalize();
         for iy in 0..3 {
@@ -559,7 +607,7 @@ pub fn evaluate_station_visibility_diagnostics(
         let mut leak_ids = Vec::new();
         let mut max_pupil_irr = 0.0_f64;
 
-        for ch in &resolved.channels {
+        for ch in point_leds {
             let p_led = mount_iso.transform_point(&Point3::from(ch.position_local));
             let aim = (mount_iso.rotation * Vector3::from(ch.aim_local)).normalize();
             let to_pupil = pupil - p_led;
@@ -631,7 +679,7 @@ pub fn evaluate_station_visibility_diagnostics(
         // Out-of-FOV reflector stray light onto pupil (geometric proxy using reflector patches visible to pupil)
         let mut stray_sum = 0.0_f64;
         let patch_beam = BeamProfile::CosinePower { fwhm_deg: 120.0 };
-        for patch in &resolved.patches {
+        for (p_idx, patch) in resolved.patches.iter().enumerate() {
             let p_w = mount_iso.transform_point(&Point3::from(patch.pos_local));
             let n_w = (mount_iso.rotation * Vector3::from(patch.normal_local)).normalize();
             let to_pupil = pupil - p_w;
@@ -649,27 +697,10 @@ pub fn evaluate_station_visibility_diagnostics(
             let vis =
                 query_segment_visibility(SegmentClass::PatchToPupilStray, p_w, pupil, &occluders);
             if vis.visible {
-                // Estimate average channel irradiance hitting this patch (simplified proxy at unit drive)
-                let mut e_patch = 0.0_f64;
-                for ch in &resolved.channels {
-                    let p_led = mount_iso.transform_point(&Point3::from(ch.position_local));
-                    let aim = (mount_iso.rotation * Vector3::from(ch.aim_local)).normalize();
-                    let to_p = p_w - p_led;
-                    let lr2 = to_p.norm_squared();
-                    if lr2 <= 1e-10 {
-                        continue;
-                    }
-                    let ld = to_p / lr2.sqrt();
-                    let ce = ld.dot(&aim);
-                    let ci = n_w.dot(&(-ld));
-                    if ce > 0.0 && ci > 0.0 {
-                        e_patch +=
-                            ch.optical_w_per_unit_drive * ch.beam.normalized_intensity(ce) * ci
-                                / lr2;
-                    }
-                }
-                let rho = patch.material.reflectance_at(405.0);
-                let flux = rho * e_patch * patch.area_m2;
+                let flux = table_patch_flux.as_ref().map_or_else(
+                    || reflected_patch_flux_proxy(&resolved.channels, &mount_iso, patch, p_w, n_w),
+                    |flux| flux[p_idx],
+                );
                 stray_sum += flux * patch_beam.normalized_intensity(cos_emit) * cos_pupil / r2;
             }
         }

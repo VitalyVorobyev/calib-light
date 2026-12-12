@@ -1,10 +1,14 @@
+use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
+use std::hash::{Hash, Hasher};
 
 use nalgebra::{Isometry3, Point3, Vector3};
 use serde::{Deserialize, Serialize};
 
 use crate::camera::CameraRig;
 use crate::geometry::Pose3;
+use crate::polarizer::CrossPolarizerSpec;
+use crate::sector_mask::SectorTableLayout;
 use crate::source::{BeamProfile, LightSource, MountFrame, PolarizationState};
 use crate::units::{SpectralCurve, Tagged};
 use crate::work_volume::{StationEnvelopeConstraints, ToolEnvelopeSpec};
@@ -215,6 +219,105 @@ pub enum StationCandidateFamily {
         z_m: f64,
         aim_z_m: f64,
     },
+    /// Flat, flush, sectorized Lambertian light table: an annulus in the plane `z = z_m` (station
+    /// frame) emitting toward `+Z`, split into `n_sectors` azimuthal sectors x `n_rings` radial
+    /// rings, each cell an independently switchable channel. The binding cell, channel and radiance
+    /// conventions are documented on [`FlatTableLayout`].
+    FlatSectorTable {
+        inner_radius_m: f64,
+        outer_radius_m: f64,
+        z_m: f64,
+        n_sectors: usize,
+        n_rings: usize,
+        /// Interior ring boundaries (m); see [`ring_boundaries_m`] for validation and fallback.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ring_split_radii_m: Vec<f64>,
+        /// Azimuth of the start of sector 0 (deg, measured from `+X` toward `+Y`).
+        #[serde(default)]
+        rotate_rz_deg: f64,
+        /// Fixed hardware radiance trim per ring in `[0, 1]` (index `n_rings` addresses the rim);
+        /// missing entries default to `1.0`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ring_trim: Vec<f64>,
+        /// Diffuse reflectance of the cell surface (lit or unlit) seen by optional inter-reflection.
+        #[serde(default = "default_table_off_reflectance")]
+        off_reflectance: f64,
+        /// Diffuser transmission: fraction of a channel's LED optical power leaving its cell.
+        #[serde(default = "default_panel_trans")]
+        transmission: f64,
+        /// Inclination of the optional rim band above the table plane (deg, clamped to `10..=90`).
+        #[serde(default = "default_rim_tilt_deg")]
+        rim_tilt_deg: f64,
+        /// Height of the optional rim band above the table plane (m); `0` disables the rim.
+        #[serde(default)]
+        rim_height_m: f64,
+        /// Optional ring of aimed LEDs just outside the sensor head (low-height fill).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fill_ring: Option<FillRingSpec>,
+    },
+}
+
+/// Low-height fill of a [`StationCandidateFamily::FlatSectorTable`]: `n_leds` aimed LEDs on a ring
+/// of radius `radius_m` at height `z_m` (station frame), each aimed toward the station axis at
+/// `aim_elevation_deg` above the table plane, each an independently switchable channel. They
+/// light the target directly (no diffuser); their light reflected by the table is not modelled.
+/// This is the LED-machinery form of an inward-tilted, non-Lambertian inner emitter ring.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FillRingSpec {
+    pub radius_m: f64,
+    pub z_m: f64,
+    /// LED count, clamped to `1..=64`.
+    pub n_leds: usize,
+    /// Aim elevation above the table plane toward the axis (deg, clamped to `0..=90`).
+    pub aim_elevation_deg: f64,
+    /// Beam full width at half maximum (deg).
+    pub fwhm_deg: f64,
+    /// Optical power per LED at unit drive (W).
+    pub optical_power_w_per_led: Tagged<f64>,
+    /// Optical / electrical efficiency.
+    pub electrical_efficiency: Tagged<f64>,
+    /// Emitter radius (mm).
+    pub emitter_radius_mm: f64,
+}
+
+/// Validated [`FillRingSpec`] of a table layout.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FillRing {
+    pub radius_m: f64,
+    pub z_m: f64,
+    pub n_leds: usize,
+    pub aim_elevation_rad: f64,
+    pub fwhm_deg: f64,
+    pub optical_power_w_per_led: f64,
+    pub electrical_efficiency: f64,
+    pub emitter_radius_mm: f64,
+}
+
+impl FillRing {
+    fn from_spec(spec: &FillRingSpec) -> Self {
+        Self {
+            radius_m: spec.radius_m.max(0.0),
+            z_m: spec.z_m,
+            n_leds: spec.n_leds.clamp(1, 64),
+            aim_elevation_rad: spec.aim_elevation_deg.clamp(0.0, 90.0).to_radians(),
+            fwhm_deg: spec.fwhm_deg.clamp(5.0, 170.0),
+            optical_power_w_per_led: spec.optical_power_w_per_led.value.max(0.0),
+            electrical_efficiency: spec.electrical_efficiency.value.clamp(0.05, 0.95),
+            emitter_radius_mm: spec.emitter_radius_mm.max(0.0),
+        }
+    }
+
+    /// Station-frame position (m) and unit aim of LED `k` (LED `k` at azimuth
+    /// `rot + (k + 1/2) · 2π / n_leds`).
+    pub fn led_frame(&self, k: usize, rotate_rz_rad: f64) -> ([f64; 3], [f64; 3]) {
+        let phi = rotate_rz_rad + TAU * (k as f64 + 0.5) / self.n_leds as f64;
+        let (sp, cp) = phi.sin_cos();
+        let (se, ce) = self.aim_elevation_rad.sin_cos();
+        (
+            [self.radius_m * cp, self.radius_m * sp, self.z_m],
+            [-ce * cp, -ce * sp, se],
+        )
+    }
 }
 
 fn default_facet_rings() -> usize {
@@ -222,6 +325,222 @@ fn default_facet_rings() -> usize {
 }
 fn default_panel_trans() -> f64 {
     0.78
+}
+fn default_table_off_reflectance() -> f64 {
+    0.5
+}
+fn default_rim_tilt_deg() -> f64 {
+    45.0
+}
+
+/// Full width at half maximum (deg) of a [`BeamProfile::CosinePower`] lobe equal to an ideal
+/// Lambertian (`cos^1`) emitter.
+pub const LAMBERTIAN_FWHM_DEG: f64 = 120.0;
+
+/// Radial boundaries `[r_0 = inner, r_1, .., r_{n_rings} = outer]` (m) of the rings of a
+/// [`StationCandidateFamily::FlatSectorTable`].
+///
+/// `ring_split_radii_m` supplies the interior boundaries `r_1 .. r_{n_rings-1}`. It is used only if
+/// it has exactly `n_rings - 1` finite entries and the complete boundary list is strictly
+/// increasing (`inner < r_1 < .. < outer`); otherwise the rings fall back to equal radial width.
+/// `n_rings == 0` is treated as one ring.
+pub fn ring_boundaries_m(
+    inner_radius_m: f64,
+    outer_radius_m: f64,
+    n_rings: usize,
+    ring_split_radii_m: &[f64],
+) -> Vec<f64> {
+    let n_rings = n_rings.max(1);
+    let mut bounds = Vec::with_capacity(n_rings + 1);
+    bounds.push(inner_radius_m);
+    bounds.extend_from_slice(ring_split_radii_m);
+    bounds.push(outer_radius_m);
+    let valid = ring_split_radii_m.len() == n_rings - 1
+        && bounds.iter().all(|r| r.is_finite())
+        && bounds.windows(2).all(|w| w[0] < w[1]);
+    if valid {
+        return bounds;
+    }
+    let width = (outer_radius_m - inner_radius_m) / (n_rings as f64);
+    (0..=n_rings)
+        .map(|m| inner_radius_m + width * (m as f64))
+        .collect()
+}
+
+/// Channel index of flat-table cell `(ring_idx, sector_idx)`: ring-major,
+/// `j = ring_idx * n_sectors + sector_idx`.
+pub fn flat_table_channel_index(ring_idx: usize, sector_idx: usize, n_sectors: usize) -> usize {
+    ring_idx * n_sectors + sector_idx
+}
+
+/// Stable channel id `"s{sector}_r{ring}"` of flat-table cell `(sector_idx, ring_idx)`.
+pub fn flat_table_channel_id(sector_idx: usize, ring_idx: usize) -> String {
+    format!("s{sector_idx}_r{ring_idx}")
+}
+
+/// Exact horizontal annular-sector extent of a patch in the station frame: radius
+/// `r_inner_m..r_outer_m`, azimuth `phi_start_rad..phi_end_rad` (from `+X` toward `+Y`), plane
+/// `z = z_m`, front normal `+Z`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AnnularSectorExtent {
+    pub r_inner_m: f64,
+    pub r_outer_m: f64,
+    pub phi_start_rad: f64,
+    pub phi_end_rad: f64,
+    pub z_m: f64,
+}
+
+impl AnnularSectorExtent {
+    /// Exact area `(r_o^2 - r_i^2) * (phi_1 - phi_0) / 2` (m^2).
+    pub fn area_m2(&self) -> f64 {
+        0.5 * (self.r_outer_m.powi(2) - self.r_inner_m.powi(2))
+            * (self.phi_end_rad - self.phi_start_rad)
+    }
+
+    /// Area-weighted mean radius `2/3 * (r_o^3 - r_i^3) / (r_o^2 - r_i^2)` (m).
+    pub fn mean_radius_m(&self) -> f64 {
+        let (ri, ro) = (self.r_inner_m, self.r_outer_m);
+        let den = ro * ro - ri * ri;
+        if den <= 0.0 {
+            return 0.5 * (ri + ro);
+        }
+        (2.0 / 3.0) * (ro.powi(3) - ri.powi(3)) / den
+    }
+
+    /// Representative quadrature point on the sector: area-weighted mean radius at mid azimuth (m).
+    pub fn representative_point(&self) -> Point3<f64> {
+        let r = self.mean_radius_m();
+        let (s, c) = (0.5 * (self.phi_start_rad + self.phi_end_rad)).sin_cos();
+        Point3::new(r * c, r * s, self.z_m)
+    }
+}
+
+/// Inclined outer rim band of a flat table, rising from `(base_radius_m, z)` to
+/// `(top_radius_m, z + height_m)` with its front face pointing inward and upward.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RimBand {
+    /// Inclination above the table plane (rad), in `[10, 90]` deg.
+    pub tilt_rad: f64,
+    pub height_m: f64,
+    pub base_radius_m: f64,
+    pub top_radius_m: f64,
+}
+
+/// Validated, clamped cell layout of a [`StationCandidateFamily::FlatSectorTable`] (station frame,
+/// SI units).
+///
+/// Binding conventions:
+/// - sector `k` spans azimuth `[rot + k * D, rot + (k + 1) * D)`, `D = 2 pi / n_sectors`, azimuth
+///   measured from `+X` toward `+Y`, `rot = rotate_rz_rad`;
+/// - ring `m` spans radius `[r_m, r_{m+1})` with `r = ring_boundaries_m` (see [`ring_boundaries_m`]);
+/// - the optional rim is ring `n_rings`, sectorized like the table;
+/// - channel index `j = ring_idx * n_sectors + sector_idx` ([`flat_table_channel_index`]) and
+///   channel id `"s{sector}_r{ring}"` ([`flat_table_channel_id`]).
+///
+/// Radiometry: every cell is an ideal Lambertian emitter of uniform radiance. A channel whose LED
+/// optical power at unit drive is `P = trim * P_led` (W, trim folded into the channel power) emits
+/// radiant exitance `M = transmission * P / A_cell` (W/m^2), so that `M * A_cell` equals the
+/// transmitted power, and radiance `L = M / pi` (W/(m^2 sr)). This is the same LED-power-to-panel
+/// mapping as [`StationCandidateFamily::DirectDiffusePanels`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlatTableLayout {
+    pub z_m: f64,
+    /// Sector count, clamped to `1..=64`.
+    pub n_sectors: usize,
+    /// Table ring count (rim excluded), clamped to `1..=16`.
+    pub n_rings: usize,
+    /// `n_rings + 1` strictly increasing radii (m).
+    pub ring_boundaries_m: Vec<f64>,
+    /// Start azimuth of sector 0 (rad).
+    pub rotate_rz_rad: f64,
+    /// Radiance trim in `[0, 1]` per channel ring (length [`Self::n_channel_rings`]).
+    pub ring_trim: Vec<f64>,
+    /// Cell diffuse reflectance in `[0, 1]`.
+    pub off_reflectance: f64,
+    /// Diffuser transmission in `[0.05, 1]`.
+    pub transmission: f64,
+    pub rim: Option<RimBand>,
+    /// Optional fill LEDs; their channels follow the cell channels.
+    pub fill: Option<FillRing>,
+}
+
+impl FlatTableLayout {
+    /// Angular width `D = 2 pi / n_sectors` of one sector (rad).
+    pub fn sector_width_rad(&self) -> f64 {
+        TAU / (self.n_sectors as f64)
+    }
+
+    /// Start azimuth `rot + k * D` of sector `sector_idx` (rad).
+    pub fn sector_start_rad(&self, sector_idx: usize) -> f64 {
+        self.rotate_rz_rad + self.sector_width_rad() * (sector_idx as f64)
+    }
+
+    /// Number of channel rings: table rings plus one if the rim is present.
+    pub fn n_channel_rings(&self) -> usize {
+        self.n_rings + usize::from(self.rim.is_some())
+    }
+
+    /// Cell channel count `n_sectors * n_channel_rings()` (fill LEDs excluded).
+    pub fn n_channels(&self) -> usize {
+        self.n_sectors * self.n_channel_rings()
+    }
+
+    /// Fill LED channel count (`0` without a fill ring).
+    pub fn n_fill_channels(&self) -> usize {
+        self.fill.as_ref().map_or(0, |f| f.n_leds)
+    }
+
+    /// All channels: cells, then fill LEDs.
+    pub fn n_total_channels(&self) -> usize {
+        self.n_channels() + self.n_fill_channels()
+    }
+
+    /// Outermost radius of the emitting structure: rim top if present, else table outer edge (m).
+    pub fn outer_extent_m(&self) -> f64 {
+        self.rim
+            .map_or(self.ring_boundaries_m[self.n_rings], |rim| rim.top_radius_m)
+    }
+
+    /// Exact extent of table cell `(ring_idx, sector_idx)`; `None` for the rim ring or beyond.
+    pub fn cell_extent(&self, ring_idx: usize, sector_idx: usize) -> Option<AnnularSectorExtent> {
+        (ring_idx < self.n_rings).then(|| self.table_cell_extent(ring_idx, sector_idx))
+    }
+
+    /// Extent of table cell `(ring_idx, sector_idx)` for `ring_idx < n_rings`.
+    fn table_cell_extent(&self, ring_idx: usize, sector_idx: usize) -> AnnularSectorExtent {
+        AnnularSectorExtent {
+            r_inner_m: self.ring_boundaries_m[ring_idx],
+            r_outer_m: self.ring_boundaries_m[ring_idx + 1],
+            phi_start_rad: self.sector_start_rad(sector_idx),
+            phi_end_rad: self.sector_start_rad(sector_idx + 1),
+            z_m: self.z_m,
+        }
+    }
+
+    /// Representative point (m), front unit normal and exact area (m^2) of cell
+    /// `(ring_idx, sector_idx)`; the rim ring uses its frustum mid-profile point. `None` if
+    /// `ring_idx` addresses neither a table ring nor an existing rim.
+    pub fn cell_frame(
+        &self,
+        ring_idx: usize,
+        sector_idx: usize,
+    ) -> Option<([f64; 3], [f64; 3], f64)> {
+        if let Some(ext) = self.cell_extent(ring_idx, sector_idx) {
+            let p = ext.representative_point();
+            return Some(([p.x, p.y, p.z], [0.0, 0.0, 1.0], ext.area_m2()));
+        }
+        let rim = self.rim.filter(|_| ring_idx == self.n_rings)?;
+        let phi_mid = self.sector_start_rad(sector_idx) + 0.5 * self.sector_width_rad();
+        let (s, c) = phi_mid.sin_cos();
+        let r_mid = 0.5 * (rim.base_radius_m + rim.top_radius_m);
+        let (st, ct) = rim.tilt_rad.sin_cos();
+        let slant = rim.height_m / st;
+        Some((
+            [r_mid * c, r_mid * s, self.z_m + 0.5 * rim.height_m],
+            [-st * c, -st * s, ct],
+            r_mid * slant * self.sector_width_rad(),
+        ))
+    }
 }
 
 impl StationCandidateFamily {
@@ -233,6 +552,103 @@ impl StationCandidateFamily {
             StationCandidateFamily::BowlWithSideWall { .. } => "bowl_with_side_wall",
             StationCandidateFamily::DirectDiffusePanels { .. } => "direct_diffuse_panels",
             StationCandidateFamily::DirectRingReference { .. } => "direct_ring_reference",
+            StationCandidateFamily::FlatSectorTable { .. } => "flat_sector_table",
+        }
+    }
+
+    /// Validated cell layout if this is a [`StationCandidateFamily::FlatSectorTable`].
+    pub fn flat_table_layout(&self) -> Option<FlatTableLayout> {
+        let StationCandidateFamily::FlatSectorTable {
+            inner_radius_m,
+            outer_radius_m,
+            z_m,
+            n_sectors,
+            n_rings,
+            ref ring_split_radii_m,
+            rotate_rz_deg,
+            ref ring_trim,
+            off_reflectance,
+            transmission,
+            rim_tilt_deg,
+            rim_height_m,
+            ref fill_ring,
+        } = *self
+        else {
+            return None;
+        };
+        let inner = inner_radius_m.max(0.0);
+        let outer = outer_radius_m.max(inner + 1e-3);
+        let n_rings = n_rings.clamp(1, 16);
+        let rim = (rim_height_m > 1e-4).then(|| {
+            let tilt_rad = rim_tilt_deg.clamp(10.0, 90.0).to_radians();
+            RimBand {
+                tilt_rad,
+                height_m: rim_height_m,
+                base_radius_m: outer,
+                top_radius_m: outer + rim_height_m * tilt_rad.cos() / tilt_rad.sin(),
+            }
+        });
+        let n_channel_rings = n_rings + usize::from(rim.is_some());
+        Some(FlatTableLayout {
+            z_m,
+            n_sectors: n_sectors.clamp(1, 64),
+            n_rings,
+            ring_boundaries_m: ring_boundaries_m(inner, outer, n_rings, ring_split_radii_m),
+            rotate_rz_rad: rotate_rz_deg.to_radians(),
+            ring_trim: (0..n_channel_rings)
+                .map(|m| ring_trim.get(m).map_or(1.0, |t| clamp_unit_or(*t, 1.0)))
+                .collect(),
+            off_reflectance: clamp_unit_or(off_reflectance, default_table_off_reflectance()),
+            transmission: transmission.clamp(0.05, 1.0),
+            rim,
+            fill: fill_ring.as_ref().map(FillRing::from_spec),
+        })
+    }
+
+    /// Mask-geometry view ([`SectorTableLayout`]) of the table rings of a
+    /// [`StationCandidateFamily::FlatSectorTable`], `None` for other families.
+    ///
+    /// Takes the validated values of [`Self::flat_table_layout`] (clamped radii and counts, resolved
+    /// ring boundaries passed verbatim as interior splits) and the family's own `rotate_rz_deg`,
+    /// so cell `(sector, ring)` covers exactly the same annular sector in both views and
+    /// [`SectorTableLayout::cell_index`] equals [`flat_table_channel_index`]. The rim ring, if any,
+    /// is not part of the plane layout.
+    pub fn sector_table_layout(&self) -> Option<SectorTableLayout> {
+        let StationCandidateFamily::FlatSectorTable { rotate_rz_deg, .. } = *self else {
+            return None;
+        };
+        let layout = self.flat_table_layout()?;
+        let bounds = &layout.ring_boundaries_m;
+        Some(SectorTableLayout {
+            inner_radius_m: bounds[0],
+            outer_radius_m: bounds[layout.n_rings],
+            z_m: layout.z_m,
+            n_sectors: layout.n_sectors,
+            n_rings: layout.n_rings,
+            ring_split_radii_m: bounds[1..layout.n_rings].to_vec(),
+            rotate_rz_deg,
+        })
+    }
+
+    /// `true` if the family's channels include LED point emitters with open line of sight to the
+    /// work volume; `false` for families whose channels emit only through extended Lambertian
+    /// surfaces (diffuse panels, flat table cells).
+    pub fn has_point_led_emitters(&self) -> bool {
+        !matches!(
+            self,
+            StationCandidateFamily::DirectDiffusePanels { .. }
+                | StationCandidateFamily::FlatSectorTable { .. }
+        )
+    }
+
+    /// Diffuser transmission in `[0.05, 1]` for surface-emitting families, `None` otherwise.
+    pub fn surface_emitter_transmission(&self) -> Option<f64> {
+        match *self {
+            StationCandidateFamily::DirectDiffusePanels { transmission, .. }
+            | StationCandidateFamily::FlatSectorTable { transmission, .. } => {
+                Some(transmission.clamp(0.05, 1.0))
+            }
+            _ => None,
         }
     }
 
@@ -276,6 +692,22 @@ impl StationCandidateFamily {
                 let u = ((r_m - inner_radius_m) / span).clamp(0.0, 1.0);
                 Some(base_z_m + rise_m * u)
             }
+            StationCandidateFamily::FlatSectorTable { z_m, .. } => Some(z_m),
+            StationCandidateFamily::DirectDiffusePanels { .. }
+            | StationCandidateFamily::DirectRingReference { .. } => None,
+        }
+    }
+
+    /// Inner radius (m) of annular reflector / table families, `None` for panel and ring families.
+    pub fn inner_radius_m(&self) -> Option<f64> {
+        match *self {
+            StationCandidateFamily::AnnularBowl { inner_radius_m, .. }
+            | StationCandidateFamily::AnnularCone { inner_radius_m, .. }
+            | StationCandidateFamily::FacetedAnnulus { inner_radius_m, .. }
+            | StationCandidateFamily::BowlWithSideWall { inner_radius_m, .. }
+            | StationCandidateFamily::FlatSectorTable { inner_radius_m, .. } => {
+                Some(inner_radius_m)
+            }
             StationCandidateFamily::DirectDiffusePanels { .. }
             | StationCandidateFamily::DirectRingReference { .. } => None,
         }
@@ -298,43 +730,199 @@ impl StationCandidateFamily {
                     + (wall_height_m.max(0.0) * wall_flare_deg.to_radians().tan()).max(0.0)
             }
             StationCandidateFamily::DirectRingReference { radius_m, .. } => radius_m,
+            StationCandidateFamily::FlatSectorTable { .. } => {
+                self.flat_table_layout().map_or(0.0, |l| l.outer_extent_m())
+            }
+        }
+    }
+}
+
+/// `v` clamped to `[0, 1]`, or `fallback` if `v` is not finite.
+fn clamp_unit_or(v: f64, fallback: f64) -> f64 {
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        fallback
+    }
+}
+
+/// Distance-adaptive near-field refinement of extended patches in patch-to-target transport.
+///
+/// A patch (and recursively each sub-element) is split in its own parameterization while
+/// `element_size / distance_to_receiver > max_size_over_distance` (dimensionless), each leaf
+/// carrying its area share of the patch flux (uniform radiance over the patch).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum NearFieldRefinement {
+    /// Disabled for legacy families, enabled with
+    /// [`NearFieldRefinement::FLAT_TABLE_MAX_SIZE_OVER_DISTANCE`] for
+    /// [`StationCandidateFamily::FlatSectorTable`].
+    #[default]
+    FamilyDefault,
+    /// Patches are point emitters at their representative point.
+    Disabled,
+    /// Refine while `size / distance > max_size_over_distance` (must be finite and `> 0`).
+    Enabled { max_size_over_distance: f64 },
+}
+
+impl NearFieldRefinement {
+    /// Default threshold applied to flat tables under [`NearFieldRefinement::FamilyDefault`].
+    pub const FLAT_TABLE_MAX_SIZE_OVER_DISTANCE: f64 = 0.1;
+
+    /// Effective `size / distance` threshold for `family`, `None` when refinement is off (an
+    /// explicit non-finite or non-positive threshold also disables it).
+    pub fn threshold_for(self, family: &StationCandidateFamily) -> Option<f64> {
+        match self {
+            NearFieldRefinement::FamilyDefault => {
+                matches!(family, StationCandidateFamily::FlatSectorTable { .. })
+                    .then_some(Self::FLAT_TABLE_MAX_SIZE_OVER_DISTANCE)
+            }
+            NearFieldRefinement::Disabled => None,
+            NearFieldRefinement::Enabled {
+                max_size_over_distance,
+            } => (max_size_over_distance.is_finite() && max_size_over_distance > 0.0)
+                .then_some(max_size_over_distance),
+        }
+    }
+
+    fn is_family_default(&self) -> bool {
+        *self == NearFieldRefinement::FamilyDefault
+    }
+}
+
+impl Hash for NearFieldRefinement {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        if let NearFieldRefinement::Enabled {
+            max_size_over_distance,
+        } = self
+        {
+            max_size_over_distance.to_bits().hash(state);
+        }
+    }
+}
+
+/// Mirror-direction refinement of extended emitters for the specular (glare) term.
+///
+/// A specular receiver sees an extended emitter through its BRDF lobe, whose angular width
+/// `w` ([`crate::TargetMaterial::specular_lobe_width_rad`]) can be far smaller than the patch.
+/// When active, an emission node with angular size `s = size / distance` (as seen from the
+/// receiver) at angular distance `d` from the mirror direction of the view ray is split while
+/// `s > lobe_fraction · max(w, max(0, d − s))`, and the specular BRDF is evaluated without
+/// finite-source broadening (a point-BRDF Riemann sum). Every node therefore spans at most a
+/// `lobe_fraction` share of the local variation scale of the GGX integrand (`w` at the peak,
+/// `≈ d` in the `d⁻⁴` tail), so the relative quadrature error is `O(lobe_fraction²)` and
+/// vanishes as `lobe_fraction → 0`.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum SpecularRefinement {
+    /// Active with [`SpecularRefinement::DEFAULT_LOBE_FRACTION`] exactly when near-field
+    /// refinement is active (so legacy point-emitter families stay bit-identical).
+    #[default]
+    FamilyDefault,
+    /// Specular uses the near-field nodes and finite-source broadening (legacy behaviour).
+    Disabled,
+    /// Refine with the given lobe fraction (must be finite and `> 0`).
+    Enabled { lobe_fraction: f64 },
+}
+
+impl SpecularRefinement {
+    /// Default node-size-to-lobe-scale ratio.
+    pub const DEFAULT_LOBE_FRACTION: f64 = 0.25;
+
+    /// Effective lobe fraction given whether near-field refinement is active, `None` when the
+    /// specular refinement is off (an explicit non-finite or non-positive fraction disables it).
+    pub fn lobe_fraction(self, near_field_active: bool) -> Option<f64> {
+        match self {
+            SpecularRefinement::FamilyDefault => {
+                near_field_active.then_some(Self::DEFAULT_LOBE_FRACTION)
+            }
+            SpecularRefinement::Disabled => None,
+            SpecularRefinement::Enabled { lobe_fraction } => {
+                (lobe_fraction.is_finite() && lobe_fraction > 0.0).then_some(lobe_fraction)
+            }
+        }
+    }
+
+    fn is_family_default(&self) -> bool {
+        *self == SpecularRefinement::FamilyDefault
+    }
+}
+
+impl Hash for SpecularRefinement {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        if let SpecularRefinement::Enabled { lobe_fraction } = self {
+            lobe_fraction.to_bits().hash(state);
         }
     }
 }
 
 /// Configurable quadrature resolution (no hard 96-patch cap).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Hash, Serialize, Deserialize)]
 pub struct QuadratureSpec {
     pub n_radial: usize,
     pub n_azimuth: usize,
+    /// Near-field patch refinement used by patch-to-target transport.
+    #[serde(
+        default,
+        skip_serializing_if = "NearFieldRefinement::is_family_default"
+    )]
+    pub near_field: NearFieldRefinement,
+    /// Mirror-direction refinement of the specular term of patch-to-target transport.
+    #[serde(default, skip_serializing_if = "SpecularRefinement::is_family_default")]
+    pub specular: SpecularRefinement,
+}
+
+/// Effective refinement settings of a [`QuadratureSpec`] for one family.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ResolvedRefinement {
+    /// Near-field `size / distance` threshold, `None` when off.
+    pub max_size_over_distance: Option<f64>,
+    /// Specular lobe fraction, `None` when off.
+    pub specular_lobe_fraction: Option<f64>,
 }
 
 impl Default for QuadratureSpec {
     fn default() -> Self {
-        Self {
-            n_radial: 6,
-            n_azimuth: 32,
-        }
+        Self::medium()
     }
 }
 
 impl QuadratureSpec {
+    /// Effective near-field and specular refinement for `family`.
+    pub fn refinement_for(&self, family: &StationCandidateFamily) -> ResolvedRefinement {
+        let max_size_over_distance = self.near_field.threshold_for(family);
+        ResolvedRefinement {
+            max_size_over_distance,
+            specular_lobe_fraction: self
+                .specular
+                .lobe_fraction(max_size_over_distance.is_some()),
+        }
+    }
+
     pub fn coarse() -> Self {
         Self {
             n_radial: 4,
             n_azimuth: 16,
+            near_field: NearFieldRefinement::FamilyDefault,
+            specular: SpecularRefinement::FamilyDefault,
         }
     }
     pub fn medium() -> Self {
         Self {
             n_radial: 6,
             n_azimuth: 32,
+            near_field: NearFieldRefinement::FamilyDefault,
+            specular: SpecularRefinement::FamilyDefault,
         }
     }
     pub fn fine() -> Self {
         Self {
             n_radial: 10,
             n_azimuth: 48,
+            near_field: NearFieldRefinement::FamilyDefault,
+            specular: SpecularRefinement::FamilyDefault,
         }
     }
 }
@@ -354,6 +942,14 @@ pub struct SurfacePatch {
     pub quad_vertices_local: [[f64; 3]; 4],
     pub material: ReflectorMaterial,
     pub is_direct_panel: bool,
+    /// Emitter ring of the cell this patch belongs to (flat-table ring or rim; `0` otherwise).
+    /// A surface-emitting patch is fed by every channel with equal `(sector_idx, ring_idx)`.
+    #[serde(default)]
+    pub ring_idx: usize,
+    /// Exact annular-sector extent for flat-table cell patches; `None` means the quad vertices
+    /// define the patch surface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annular_extent: Option<AnnularSectorExtent>,
 }
 
 /// Single elevation bank specification repeated across `n_sectors` azimuthal sectors.
@@ -422,6 +1018,13 @@ pub struct AnnularLedArray {
     #[serde(default)]
     pub rotate_rz_deg: f64,
     pub banks: Vec<LedBankSpec>,
+}
+
+impl AnnularLedArray {
+    /// Effective sector count, clamped to `2..=32`.
+    pub fn sector_count(&self) -> usize {
+        self.n_sectors.clamp(2, 32)
+    }
 }
 
 impl Default for AnnularLedArray {
@@ -519,6 +1122,9 @@ pub struct LedChannel {
     pub beam: BeamProfile,
     pub polarization: PolarizationState,
     pub emitter_radius_mm: f64,
+    /// Emitter ring addressed by this channel (flat-table ring or rim; `0` otherwise).
+    #[serde(default)]
+    pub ring_idx: usize,
 }
 
 impl LedChannel {
@@ -614,6 +1220,10 @@ pub struct AnnularStationDesign {
     pub holder_z_max_m: f64,
     #[serde(default)]
     pub transport_mode: TransportMode,
+    /// Optional crossed polariser pair (source film on every emitting patch, analysers on every
+    /// camera).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_polarizer: Option<CrossPolarizerSpec>,
 }
 
 fn default_rig_mount() -> MountFrame {
@@ -650,6 +1260,7 @@ impl Default for AnnularStationDesign {
             holder_z_min_m: -0.055,
             holder_z_max_m: -0.004,
             transport_mode: TransportMode::PhysicalVisibility,
+            cross_polarizer: None,
         }
     }
 }
@@ -665,14 +1276,78 @@ pub struct ResolvedStationGeometry {
     pub total_patch_area_m2: f64,
 }
 
+impl ResolvedStationGeometry {
+    /// Unit-drive self-exitance `S[p][j]` (W/m^2) of surface-emitting patches (diffuse panels,
+    /// flat-table cells).
+    ///
+    /// A cell is the set of patches sharing `(sector_idx, ring_idx)`; every channel with the same
+    /// `(sector_idx, ring_idx)` feeds it, spreading its transmitted power uniformly over the cell
+    /// area: `S = transmission * optical_w_per_unit_drive / A_cell`, so `S * A_cell` equals the
+    /// transmitted power and the cell radiance is `S / pi`.
+    pub fn surface_emitter_exitance(&self, transmission: f64) -> Vec<Vec<f64>> {
+        let mut cell_areas = BTreeMap::<(usize, usize), f64>::new();
+        for p in &self.patches {
+            *cell_areas.entry((p.sector_idx, p.ring_idx)).or_insert(0.0) += p.area_m2;
+        }
+        self.patches
+            .iter()
+            .map(|patch| {
+                let cell = (patch.sector_idx, patch.ring_idx);
+                let cell_area = cell_areas
+                    .get(&cell)
+                    .copied()
+                    .unwrap_or(patch.area_m2)
+                    .max(1e-8);
+                self.channels
+                    .iter()
+                    .map(|ch| {
+                        if (ch.sector_idx, ch.ring_idx) == cell {
+                            transmission * ch.optical_w_per_unit_drive / cell_area
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+}
+
 impl AnnularStationDesign {
+    /// Per channel (of `n_channels`), whether it is an LED lighting the target directly: every
+    /// channel of the direct ring reference and of LED-fed families under physical visibility,
+    /// and the fill LEDs of a flat table (whose cell channels emit through surface patches).
+    pub fn direct_led_channels(&self, n_channels: usize) -> Vec<bool> {
+        let all_direct = matches!(
+            self.family,
+            StationCandidateFamily::DirectRingReference { .. }
+        ) || (self.transport_mode == TransportMode::PhysicalVisibility
+            && self.family.has_point_led_emitters());
+        let first_fill = self
+            .family
+            .flat_table_layout()
+            .map_or(n_channels, |layout| layout.n_channels());
+        (0..n_channels)
+            .map(|j| all_direct || j >= first_fill)
+            .collect()
+    }
+
+    /// Azimuthal sector count used to label patches and address channels: the table's own
+    /// `n_sectors` for [`StationCandidateFamily::FlatSectorTable`], otherwise the LED array's.
+    pub fn sector_count(&self) -> usize {
+        self.family
+            .flat_table_layout()
+            .map_or_else(|| self.led_array.sector_count(), |l| l.n_sectors)
+    }
+
     /// Discretize the candidate geometry, expand LED channels, and build occluders deterministically.
     pub fn resolve_geometry(
         &self,
         quad_override: Option<QuadratureSpec>,
     ) -> ResolvedStationGeometry {
         let quad = quad_override.unwrap_or(self.quadrature);
-        let patches = build_station_patches(&self.family, &self.material, quad);
+        let patches =
+            build_station_patches(&self.family, &self.material, quad, self.sector_count());
         let channels = build_led_channels(&self.family, &self.led_array);
         let total_patch_area_m2 = patches.iter().map(|p| p.area_m2).sum();
 
@@ -790,20 +1465,33 @@ fn push_quad_patch(
         ],
         material: material.clone(),
         is_direct_panel,
+        ring_idx: 0,
+        annular_extent: None,
     });
 }
 
 /// Deterministic surface quadrature over the candidate geometry with selectable `(n_radial, n_azimuth)`.
+///
+/// Reflector patches are labelled with one of `n_sectors` equal azimuthal sectors starting at
+/// `+X` (see [`AnnularStationDesign::sector_count`]); flat-table patches carry their own cell
+/// `(sector_idx, ring_idx)`.
 pub fn build_station_patches(
     family: &StationCandidateFamily,
     material: &ReflectorMaterial,
     quad: QuadratureSpec,
+    n_sectors: usize,
 ) -> Vec<SurfacePatch> {
     let n_r = quad.n_radial.clamp(2, 32);
     let n_phi = quad.n_azimuth.clamp(8, 128);
+    let n_sectors = n_sectors.max(1);
 
     match *family {
         StationCandidateFamily::DirectRingReference { .. } => Vec::new(),
+        StationCandidateFamily::FlatSectorTable { .. } => {
+            family.flat_table_layout().map_or_else(Vec::new, |l| {
+                build_flat_table_patches(&l, material, n_r, n_phi)
+            })
+        }
         StationCandidateFamily::AnnularBowl {
             inner_radius_m,
             outer_radius_m,
@@ -819,6 +1507,7 @@ pub fn build_station_patches(
             exponent_p,
             n_r,
             n_phi,
+            n_sectors,
             material,
         ),
         StationCandidateFamily::AnnularCone {
@@ -835,6 +1524,7 @@ pub fn build_station_patches(
             1.0,
             n_r,
             n_phi,
+            n_sectors,
             material,
         ),
         StationCandidateFamily::FacetedAnnulus {
@@ -891,7 +1581,7 @@ pub fn build_station_patches(
                             let p01 = interp(u0, v1_t);
                             let p11 = interp(u1, v1_t);
                             let p10 = interp(u1, v0_t);
-                            let sector_idx = (ifacet * 8) / nf;
+                            let sector_idx = (ifacet * n_sectors) / nf;
                             push_quad_patch(
                                 &mut out,
                                 format!("facet_{ir_ring}_{ifacet}_{sr}_{sp}"),
@@ -931,6 +1621,7 @@ pub fn build_station_patches(
                 exponent_p,
                 n_r_bowl,
                 n_phi,
+                n_sectors,
                 material,
             );
             let z_rim = base_z_m + rise_m;
@@ -954,7 +1645,7 @@ pub fn build_station_patches(
                     let p01 = Point3::new(r0 * c1, r0 * s1, z0);
                     let p11 = Point3::new(r1 * c1, r1 * s1, z1);
                     let p10 = Point3::new(r1 * c0, r1 * s0, z1);
-                    let sector_idx = (ip * 8) / n_phi;
+                    let sector_idx = (ip * n_sectors) / n_phi;
                     push_quad_patch(
                         &mut out,
                         format!("wall_{iz}_{ip}"),
@@ -1044,6 +1735,7 @@ fn build_curved_annulus_patches(
     exponent_p: f64,
     n_r: usize,
     n_phi: usize,
+    n_sectors: usize,
     material: &ReflectorMaterial,
 ) -> Vec<SurfacePatch> {
     let ri = inner_radius_m.max(0.02);
@@ -1070,7 +1762,7 @@ fn build_curved_annulus_patches(
             let p01 = Point3::new(r0 * c1, r0 * s1, z0);
             let p11 = Point3::new(r1 * c1, r1 * s1, z1);
             let p10 = Point3::new(r1 * c0, r1 * s0, z1);
-            let sector_idx = (ip * 8) / n_phi;
+            let sector_idx = (ip * n_sectors) / n_phi;
             push_quad_patch(
                 &mut out,
                 format!("{surface_id}_{ir}_{ip}"),
@@ -1089,12 +1781,235 @@ fn build_curved_annulus_patches(
     out
 }
 
+/// Surface material of flat-table cells: an ideal Lambertian diffuser whose diffuse reflectance
+/// (lit or unlit) is `off_reflectance`, keeping the design's optional output polarizer.
+fn flat_table_cell_material(base: &ReflectorMaterial, off_reflectance: f64) -> ReflectorMaterial {
+    ReflectorMaterial {
+        id: "flat_table_cell".into(),
+        name: "Flat table cell diffuser".into(),
+        reflectance_curve: Tagged::assumed(
+            SpectralCurve::constant(off_reflectance),
+            Some("FlatSectorTable off_reflectance".into()),
+        ),
+        scatter_fwhm_deg: LAMBERTIAN_FWHM_DEG,
+        depolarizing: true,
+        output_polarizer: base.output_polarizer,
+    }
+}
+
+/// Patches of a flat table: every table cell is tiled by `sub_r x sub_phi` exact annular-sector
+/// patches (`sub_r = n_r / n_rings`, `sub_phi = n_phi / n_sectors`, both at least 1), followed by
+/// quad patches for the optional rim.
+fn build_flat_table_patches(
+    layout: &FlatTableLayout,
+    material: &ReflectorMaterial,
+    n_r: usize,
+    n_phi: usize,
+) -> Vec<SurfacePatch> {
+    let cell_material = flat_table_cell_material(material, layout.off_reflectance);
+    let sub_r = (n_r / layout.n_rings).max(1);
+    let sub_phi = (n_phi / layout.n_sectors).max(1);
+    let lerp = |a: f64, b: f64, i: usize, n: usize| a + (b - a) * (i as f64) / (n as f64);
+    let mut out = Vec::with_capacity(layout.n_channels() * sub_r * sub_phi);
+    for ring in 0..layout.n_rings {
+        for sector in 0..layout.n_sectors {
+            let cell = layout.table_cell_extent(ring, sector);
+            for sr in 0..sub_r {
+                for sp in 0..sub_phi {
+                    let ext = AnnularSectorExtent {
+                        r_inner_m: lerp(cell.r_inner_m, cell.r_outer_m, sr, sub_r),
+                        r_outer_m: lerp(cell.r_inner_m, cell.r_outer_m, sr + 1, sub_r),
+                        phi_start_rad: lerp(cell.phi_start_rad, cell.phi_end_rad, sp, sub_phi),
+                        phi_end_rad: lerp(cell.phi_start_rad, cell.phi_end_rad, sp + 1, sub_phi),
+                        z_m: cell.z_m,
+                    };
+                    out.push(annular_sector_patch(
+                        format!("table_r{ring}_s{sector}_{sr}_{sp}"),
+                        (sector, ring, ring * sub_r + sr),
+                        ext,
+                        &cell_material,
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(rim) = layout.rim {
+        out.extend(build_rim_patches(
+            layout,
+            &rim,
+            &cell_material,
+            sub_r,
+            sub_phi,
+        ));
+    }
+    out
+}
+
+/// Flat-table patch with exact annular-sector area and representative point; `labels` is
+/// `(sector_idx, ring_idx, radial_idx)`.
+fn annular_sector_patch(
+    patch_id: String,
+    (sector_idx, ring_idx, radial_idx): (usize, usize, usize),
+    ext: AnnularSectorExtent,
+    material: &ReflectorMaterial,
+) -> SurfacePatch {
+    let corner = |r: f64, phi: f64| {
+        let (s, c) = phi.sin_cos();
+        [r * c, r * s, ext.z_m]
+    };
+    let center = ext.representative_point();
+    let area = ext.area_m2();
+    SurfacePatch {
+        patch_id,
+        surface_id: "flat_sector_table".into(),
+        sector_idx,
+        radial_idx,
+        pos_local: [center.x, center.y, center.z],
+        normal_local: [0.0, 0.0, 1.0],
+        area_m2: area,
+        radius_eq_m: (area / PI).sqrt(),
+        quad_vertices_local: [
+            corner(ext.r_inner_m, ext.phi_start_rad),
+            corner(ext.r_outer_m, ext.phi_start_rad),
+            corner(ext.r_outer_m, ext.phi_end_rad),
+            corner(ext.r_inner_m, ext.phi_end_rad),
+        ],
+        material: material.clone(),
+        is_direct_panel: true,
+        ring_idx,
+        annular_extent: Some(ext),
+    }
+}
+
+/// Quad patches of the inclined rim band (ring index `n_rings`), sectorized like the table.
+fn build_rim_patches(
+    layout: &FlatTableLayout,
+    rim: &RimBand,
+    material: &ReflectorMaterial,
+    sub_r: usize,
+    sub_phi: usize,
+) -> Vec<SurfacePatch> {
+    let ring = layout.n_rings;
+    let profile = |i: usize| {
+        let t = (i as f64) / (sub_r as f64);
+        (
+            rim.base_radius_m + (rim.top_radius_m - rim.base_radius_m) * t,
+            layout.z_m + rim.height_m * t,
+        )
+    };
+    let mut out = Vec::with_capacity(layout.n_sectors * sub_r * sub_phi);
+    for sector in 0..layout.n_sectors {
+        let phi_start = layout.sector_start_rad(sector);
+        let dphi = layout.sector_width_rad() / (sub_phi as f64);
+        for sr in 0..sub_r {
+            let ((r0, z0), (r1, z1)) = (profile(sr), profile(sr + 1));
+            for sp in 0..sub_phi {
+                let (s0, c0) = (phi_start + dphi * (sp as f64)).sin_cos();
+                let (s1, c1) = (phi_start + dphi * ((sp + 1) as f64)).sin_cos();
+                push_quad_patch(
+                    &mut out,
+                    format!("rim_s{sector}_{sr}_{sp}"),
+                    "flat_table_rim",
+                    sector,
+                    ring * sub_r + sr,
+                    Point3::new(r0 * c0, r0 * s0, z0),
+                    Point3::new(r1 * c0, r1 * s0, z1),
+                    Point3::new(r1 * c1, r1 * s1, z1),
+                    Point3::new(r0 * c1, r0 * s1, z0),
+                    material,
+                    true,
+                );
+            }
+        }
+    }
+    for patch in &mut out {
+        patch.ring_idx = ring;
+    }
+    out
+}
+
+/// One channel per flat-table cell in ring-major order (`j = ring * n_sectors + sector`), all
+/// driven by the first LED bank spec (power, efficiency, wavelength, LUT); the ring trim scales the
+/// channel's optical and electrical power.
+fn flat_table_channels(layout: &FlatTableLayout, array: &AnnularLedArray) -> Vec<LedChannel> {
+    let bank = array
+        .banks
+        .first()
+        .cloned()
+        .unwrap_or_else(|| AnnularLedArray::default().banks[0].clone());
+    let p_led = bank.max_optical_power_w_per_led.value.max(0.01);
+    let eff = bank
+        .electrical_efficiency_opt_per_elec
+        .value
+        .clamp(0.05, 0.95);
+    let mut out = Vec::with_capacity(layout.n_total_channels());
+    for ring in 0..layout.n_channel_rings() {
+        let p_opt = p_led * layout.ring_trim[ring];
+        for sector in 0..layout.n_sectors {
+            let Some((position, normal, area)) = layout.cell_frame(ring, sector) else {
+                continue;
+            };
+            out.push(LedChannel {
+                channel_id: flat_table_channel_id(sector, ring),
+                sector_idx: sector,
+                bank_idx: 0,
+                bank_id: bank.bank_id.clone(),
+                position_local: position,
+                aim_local: normal,
+                max_optical_power_w: p_opt,
+                electrical_w_per_unit_drive: p_opt / eff,
+                optical_w_per_unit_drive: p_opt,
+                wavelength_nm: bank.wavelength_nm,
+                beam: BeamProfile::CosinePower {
+                    fwhm_deg: LAMBERTIAN_FWHM_DEG,
+                },
+                polarization: bank.polarization,
+                emitter_radius_mm: (area / PI).sqrt() * 1e3,
+                ring_idx: ring,
+            });
+        }
+    }
+    if let Some(fill) = &layout.fill {
+        // Fill LEDs: one past the last channel ring, so no surface patch belongs to them.
+        let ring_idx = layout.n_channel_rings();
+        let p_opt = fill.optical_power_w_per_led;
+        for k in 0..fill.n_leds {
+            let (position_local, aim_local) = fill.led_frame(k, layout.rotate_rz_rad);
+            out.push(LedChannel {
+                channel_id: format!("fill_s{k}"),
+                sector_idx: k,
+                bank_idx: 0,
+                bank_id: bank.bank_id.clone(),
+                position_local,
+                aim_local,
+                max_optical_power_w: p_opt,
+                electrical_w_per_unit_drive: p_opt / fill.electrical_efficiency,
+                optical_w_per_unit_drive: p_opt,
+                wavelength_nm: bank.wavelength_nm,
+                beam: BeamProfile::CosinePower {
+                    fwhm_deg: fill.fwhm_deg,
+                },
+                polarization: PolarizationState::Unpolarized,
+                emitter_radius_mm: fill.emitter_radius_mm,
+                ring_idx,
+            });
+        }
+    }
+    out
+}
+
 /// Expand [`AnnularLedArray`] into concrete [`LedChannel`] emitters with stable sector/bank IDs.
+///
+/// For [`StationCandidateFamily::FlatSectorTable`] the channels are the table cells (see
+/// [`FlatTableLayout`]); the array's sector count and rotation are not used there.
 pub fn build_led_channels(
     family: &StationCandidateFamily,
     array: &AnnularLedArray,
 ) -> Vec<LedChannel> {
-    let n_sec = array.n_sectors.clamp(2, 32);
+    if let Some(layout) = family.flat_table_layout() {
+        return flat_table_channels(&layout, array);
+    }
+    let n_sec = array.sector_count();
     let rz_rad = array.rotate_rz_deg.to_radians();
     let mut out = Vec::with_capacity(n_sec * array.banks.len().max(1));
 
@@ -1135,6 +2050,7 @@ pub fn build_led_channels(
                     },
                     polarization: bank.polarization,
                     emitter_radius_mm: bank.emitter_radius_mm,
+                    ring_idx: 0,
                 });
             }
         }
@@ -1171,6 +2087,7 @@ pub fn build_led_channels(
                         },
                         polarization: bank.polarization,
                         emitter_radius_mm: bank.emitter_radius_mm,
+                        ring_idx: 0,
                     });
                 }
             }
@@ -1377,7 +2294,7 @@ pub fn check_station_feasibility(
             });
             break;
         }
-        if let StationCandidateFamily::DirectDiffusePanels { .. } = design.family {
+        if !design.family.has_point_led_emitters() {
             continue;
         }
         if !matches!(

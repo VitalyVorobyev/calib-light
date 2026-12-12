@@ -576,6 +576,7 @@ fn acceptance_constrained_lp_multishot_quantization_replay_and_determinism() {
         wavelength_nm: 405.0,
         secondary_wavelength_nm: None,
         n_sectors: 8,
+        flat_table_n_rings: 2,
         max_evaluations_per_family: 3,
         seed: 777,
         radiosity: RadiosityConfig::default(),

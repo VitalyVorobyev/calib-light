@@ -47,14 +47,7 @@ pub fn build_hardware_replay_table(
     settle_ms: f64,
     is_calibrated: bool,
 ) -> HardwareReplayTable {
-    let policy_label = match &solution.policy {
-        crate::control::ControlPolicy::Uniform => "uniform".to_string(),
-        crate::control::ControlPolicy::Static => "static".to_string(),
-        crate::control::ControlPolicy::Adaptive => "adaptive".to_string(),
-        crate::control::ControlPolicy::MultiShot { max_shots, .. } => {
-            format!("multi_shot_{max_shots}")
-        }
-    };
+    let policy_label = solution.policy.label();
 
     let mut records = Vec::new();
     let mut warnings = Vec::new();

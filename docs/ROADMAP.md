@@ -30,7 +30,7 @@ This roadmap tracks the incremental vertical slices from initial architecture th
 
 ## Phase 4 — Local Server & Headless CLI (`PR 5`)
 - [x] `calib-light-server` (Axum HTTP/JSON server with static SPA hosting and REST endpoints).
-- [x] `calib-light-cli` (`presets`, `dump-preset`, `render`, `sweep`, `compare`, `import-rig`).
+- [x] `calib-light-cli` (`presets`, `dump-preset`, `render`, `sweep`, `compare`, `import-rig`; later `suite`, `optimize`, `derive-volume`, `annular-study`, `volume-study`, `table-sizing`, `verify-calibration`).
 
 ## Phase 5 — Interactive 3D Studio Built on `lab-ui` (`PR 6` & `PR 7`)
 - [x] `web/` workspace using Bun, React 19, Vite 8, Tailwind v4, Zustand, and `@vitavision/*` packages (`ui`, `workbench`, `stage2d`, `overlays`, `charts`, `three`, `three-react`).

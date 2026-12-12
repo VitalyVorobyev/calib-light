@@ -30,7 +30,7 @@ import type {
   VolumeIlluminationField,
 } from "../types/api";
 
-export type WorkspaceTab = "studio" | "surface" | "sweep" | "fleet" | "optimize" | "compare";
+export type WorkspaceTab = "studio" | "station" | "surface" | "sweep" | "fleet" | "optimize" | "compare";
 export type AnalysisTab = "irradiance" | "camera";
 export type UiMode = "simple" | "expert";
 export type SurfacePolMode = "unpolarized" | "parallel" | "cross";

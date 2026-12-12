@@ -34,6 +34,9 @@ pub enum CandidateFamilyKind {
     BowlWithSideWall,
     DirectDiffusePanels,
     DirectRingReference,
+    /// Flat sectorized light table; sector count from `n_sectors`, ring count from
+    /// `flat_table_n_rings` of the request.
+    FlatSectorTable,
 }
 
 impl CandidateFamilyKind {
@@ -45,6 +48,7 @@ impl CandidateFamilyKind {
             Self::BowlWithSideWall,
             Self::DirectDiffusePanels,
             Self::DirectRingReference,
+            Self::FlatSectorTable,
         ]
     }
 }
@@ -70,6 +74,9 @@ pub struct StationOptimizationRequest {
     pub secondary_wavelength_nm: Option<f64>,
     #[serde(default = "default_n_sectors")]
     pub n_sectors: usize,
+    /// Ring count of [`CandidateFamilyKind::FlatSectorTable`] candidates (decoded range `1..=5`).
+    #[serde(default = "default_flat_table_n_rings")]
+    pub flat_table_n_rings: usize,
     #[serde(default = "default_max_evals")]
     pub max_evaluations_per_family: usize,
     #[serde(default = "default_seed")]
@@ -96,6 +103,9 @@ fn default_wl_405() -> f64 {
 }
 fn default_n_sectors() -> usize {
     8
+}
+fn default_flat_table_n_rings() -> usize {
+    2
 }
 fn default_max_evals() -> usize {
     24
@@ -185,6 +195,60 @@ pub struct StationOptimizationResult {
     pub infeasibility_summary: Option<String>,
 }
 
+/// Cell counts of decoded [`CandidateFamilyKind::FlatSectorTable`] candidates.
+#[derive(Debug, Clone, Copy)]
+struct FlatTableCounts {
+    n_sectors: usize,
+    n_rings: usize,
+}
+
+/// Decode a flat table from the continuous vector `u` (`[0, 1]` entries, missing = 0.5):
+///
+/// | index                  | parameter                                                     |
+/// |------------------------|---------------------------------------------------------------|
+/// | (shared) 0, 1          | inner / outer radius, as for the other families (`ri`, `ro`)  |
+/// | 2                      | `rotate_rz_deg` in `[0, 360 / n_sectors)`                      |
+/// | 3 .. 3 + M - 1         | interior ring split `m`, jittered within its equal-width slot |
+/// | 3 + M - 1 .. 3 + 2M - 1 | ring trim `m` in `[0.3, 1]`                                   |
+///
+/// `M = n_rings` is clamped to `1..=5` so these indices stay below the material selector (13).
+/// The table sits flush at `z = 0` with the default diffuser transmission and no rim.
+fn decode_flat_table(
+    u: &[f64],
+    ri: f64,
+    ro: f64,
+    counts: FlatTableCounts,
+) -> StationCandidateFamily {
+    let at = |idx: usize| u.get(idx).copied().unwrap_or(0.5).clamp(0.0, 1.0);
+    let n_rings = counts.n_rings.clamp(1, 5);
+    let n_sectors = counts.n_sectors.max(1);
+    // Split m (1..M) lies in ((m - 0.4) / M, (m + 0.4) / M) of the radial span: strictly increasing.
+    let ring_split_radii_m = (1..n_rings)
+        .map(|m| {
+            let frac = ((m as f64) + 0.8 * (at(2 + m) - 0.5)) / (n_rings as f64);
+            ri + (ro - ri) * frac
+        })
+        .collect();
+    let ring_trim = (0..n_rings)
+        .map(|m| 0.3 + 0.7 * at(2 + n_rings + m))
+        .collect();
+    StationCandidateFamily::FlatSectorTable {
+        inner_radius_m: ri,
+        outer_radius_m: ro,
+        z_m: 0.0,
+        n_sectors,
+        n_rings,
+        ring_split_radii_m,
+        rotate_rz_deg: at(2) * 360.0 / (n_sectors as f64),
+        ring_trim,
+        off_reflectance: 0.5,
+        transmission: 0.78,
+        rim_tilt_deg: 45.0,
+        rim_height_m: 0.0,
+        fill_ring: None,
+    }
+}
+
 /// Outer candidate parameters normalized in `[0, 1]^12`.
 #[allow(clippy::too_many_arguments)]
 fn decode_candidate_design(
@@ -194,9 +258,10 @@ fn decode_candidate_design(
     materials: &[ReflectorMaterial],
     wl1: f64,
     wl2: Option<f64>,
-    n_sectors: usize,
+    table_counts: FlatTableCounts,
     cand_idx: usize,
 ) -> AnnularStationDesign {
+    let n_sectors = table_counts.n_sectors;
     let lerp = |idx: usize, lo: f64, hi: f64| -> f64 {
         let t = u.get(idx).copied().unwrap_or(0.5).clamp(0.0, 1.0);
         lo + t * (hi - lo)
@@ -295,11 +360,19 @@ fn decode_candidate_design(
             z_m: lerp(2, 0.005, 0.055),
             aim_z_m: lerp(3, 0.16, 0.30),
         },
+        CandidateFamilyKind::FlatSectorTable => {
+            if u.get(14).copied().unwrap_or(0.5) > 0.5 {
+                material.output_polarizer = PolarizationState::LinearVertical;
+            }
+            decode_flat_table(u, ri, ro, table_counts)
+        }
     };
 
     let baffle_enabled = !matches!(
         family_kind,
-        CandidateFamilyKind::DirectRingReference | CandidateFamilyKind::DirectDiffusePanels
+        CandidateFamilyKind::DirectRingReference
+            | CandidateFamilyKind::DirectDiffusePanels
+            | CandidateFamilyKind::FlatSectorTable
     );
 
     let bank1_wl = wl2.unwrap_or(wl1);
@@ -359,6 +432,7 @@ fn decode_candidate_design(
         holder_z_min_m: -0.055,
         holder_z_max_m: -0.004,
         transport_mode: TransportMode::PhysicalVisibility,
+        cross_polarizer: None,
     }
 }
 
@@ -387,7 +461,10 @@ fn evaluate_candidate_coarse(
         &req.materials,
         req.wavelength_nm,
         req.secondary_wavelength_nm,
-        req.n_sectors,
+        FlatTableCounts {
+            n_sectors: req.n_sectors,
+            n_rings: req.flat_table_n_rings,
+        },
         cand_idx,
     );
     let feasibility = check_station_feasibility(&design, &req.envelope, None);

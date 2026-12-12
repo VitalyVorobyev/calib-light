@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::camera::{CameraSpec, PsfKernelKind};
 use crate::error::CoreError;
 use crate::geometry::Pose3;
+use crate::illumination_map::TargetIlluminationMap;
 use crate::pattern::CompiledPattern;
-use crate::radiometry::evaluate_surface_electrons_with_occluders;
+use crate::radiometry::{SurfaceRadianceSample, evaluate_surface_electrons_with_occluders};
 use crate::scene::SceneConfig;
 use crate::source::{ResolvedBaffle, ResolvedSource, resolve_world_lighting};
 use crate::visibility::PreparedOccluder;
@@ -366,6 +367,103 @@ pub fn render_camera_image_with_resolved(
     baffles: &[ResolvedBaffle],
     occluders: &[PreparedOccluder],
 ) -> Result<SyntheticImage, CoreError> {
+    let ambient_w_m2 = scene.lighting.ambient.irradiance_w_m2.value.max(0.0);
+    let ambient_nm = scene.lighting.ambient.wavelength_nm;
+    let (wl_weighted, power_sum) = sources.iter().fold((0.0, 0.0), |(ws, ps), s| {
+        (
+            ws + s.wavelength_nm * s.effective_power_w,
+            ps + s.effective_power_w,
+        )
+    });
+    let dom_wl_nm = if power_sum > 1.0e-9 {
+        wl_weighted / power_sum
+    } else {
+        ambient_nm
+    };
+    render_target_image(
+        scene,
+        compiled_pattern,
+        camera,
+        target_pose,
+        opts,
+        dom_wl_nm,
+        |hit| {
+            evaluate_surface_electrons_with_occluders(
+                hit.p_world,
+                hit.n_world,
+                hit.wo_world,
+                hit.cos_cam,
+                hit.z_cam_m,
+                hit.white_fraction,
+                sources,
+                baffles,
+                occluders,
+                ambient_w_m2,
+                ambient_nm,
+                &scene.target.material,
+                camera.polarizer,
+                |c, z, wl| camera.electrons_per_unit_radiance(c, z, wl),
+            )
+        },
+    )
+}
+
+/// Synthesize a camera frame whose target radiance comes from a precomputed
+/// [`TargetIlluminationMap`] (bilinear in target coordinates, converted to electrons with the
+/// pixel's own view geometry). The scene's ambient light reaches only the background; sources,
+/// baffles and occluders are already folded into the map.
+pub fn render_camera_image_with_illumination(
+    scene: &SceneConfig,
+    compiled_pattern: &CompiledPattern,
+    camera: &CameraSpec,
+    target_pose: &Pose3,
+    opts: &RenderOptions,
+    map: &TargetIlluminationMap,
+) -> Result<SyntheticImage, CoreError> {
+    render_target_image(
+        scene,
+        compiled_pattern,
+        camera,
+        target_pose,
+        opts,
+        map.dominant_wavelength_nm(),
+        |hit| {
+            map.surface_electrons(hit.p_local, hit.white_fraction, |wl| {
+                camera.electrons_per_unit_radiance(hit.cos_cam, hit.z_cam_m, wl)
+            })
+        },
+    )
+}
+
+/// Geometry of one camera ray hitting the target front face.
+struct SurfaceHit {
+    p_world: Point3<f64>,
+    /// Hit point in target coordinates (m).
+    p_local: [f64; 2],
+    n_world: Vector3<f64>,
+    /// Unit direction toward the camera (World).
+    wo_world: Vector3<f64>,
+    cos_cam: f64,
+    z_cam_m: f64,
+    white_fraction: f64,
+}
+
+/// Shared renderer: ray-casts the target, asks `surface` for the electrons of every hit, then
+/// applies PSF, noise, quantisation and metrics. `dom_wl_nm` sets the diffraction and background
+/// PSF wavelength.
+#[allow(clippy::too_many_arguments)]
+fn render_target_image<F>(
+    scene: &SceneConfig,
+    compiled_pattern: &CompiledPattern,
+    camera: &CameraSpec,
+    target_pose: &Pose3,
+    opts: &RenderOptions,
+    dom_wl_nm: f64,
+    surface: F,
+) -> Result<SyntheticImage, CoreError>
+where
+    F: Fn(&SurfaceHit) -> SurfaceRadianceSample + Sync,
+{
     let w = camera.width_px as usize;
     let h = camera.height_px as usize;
     if w == 0 || h == 0 {
@@ -387,17 +485,6 @@ pub fn render_camera_image_with_resolved(
 
     let ambient_w_m2 = scene.lighting.ambient.irradiance_w_m2.value.max(0.0);
     let ambient_nm = scene.lighting.ambient.wavelength_nm;
-    let (wl_weighted, power_sum) = sources.iter().fold((0.0, 0.0), |(ws, ps), s| {
-        (
-            ws + s.wavelength_nm * s.effective_power_w,
-            ps + s.effective_power_w,
-        )
-    });
-    let dom_wl_nm = if power_sum > 1.0e-9 {
-        wl_weighted / power_sum
-    } else {
-        ambient_nm
-    };
     let diffraction_sigma_px = if camera.enable_dof {
         camera.diffraction_sigma_px(dom_wl_nm)
     } else {
@@ -511,22 +598,15 @@ pub fn render_camera_image_with_resolved(
 
                         let cos_cam = dir_cam.z.clamp(0.0, 1.0);
                         let wo_world = -dir_world;
-                        let rad = evaluate_surface_electrons_with_occluders(
+                        let rad = surface(&SurfaceHit {
                             p_world,
+                            p_local: [p_local.x, p_local.y],
                             n_world,
                             wo_world,
                             cos_cam,
-                            p_cam_z,
-                            white_frac,
-                            sources,
-                            baffles,
-                            occluders,
-                            ambient_w_m2,
-                            ambient_nm,
-                            &scene.target.material,
-                            camera.polarizer,
-                            |c, z, wl| camera.electrons_per_unit_radiance(c, z, wl),
-                        );
+                            z_cam_m: p_cam_z,
+                            white_fraction: white_frac,
+                        });
 
                         let act = rad.active_diffuse_e + rad.active_specular_e;
                         total_active_e += act;

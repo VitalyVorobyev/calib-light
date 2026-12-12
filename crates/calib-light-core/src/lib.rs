@@ -1,14 +1,12 @@
+pub use calib_light_physics::{camera, error, geometry, material, sensor, source, units};
+
 pub mod annular_geom;
-pub mod camera;
 pub mod control;
-pub mod error;
 pub mod exclusion;
 pub mod flat_table_search;
-pub mod geometry;
 pub mod illumination_map;
 pub mod importer;
 pub mod mask_pose_error;
-pub mod material;
 pub mod metrics;
 pub mod optimize;
 pub mod patch_quadrature;
@@ -20,7 +18,6 @@ pub mod recommended_station;
 pub mod replay;
 pub mod scene;
 pub mod sector_mask;
-pub mod source;
 pub mod station_optimize;
 pub mod station_study;
 pub mod study_camera_kpi;
@@ -33,7 +30,6 @@ pub mod study_volume;
 pub mod suite;
 pub mod synth;
 pub mod transport;
-pub mod units;
 pub mod visibility;
 pub mod volume_field;
 pub mod work_volume;
@@ -77,9 +73,10 @@ pub use importer::{
 pub use mask_pose_error::{MaskPoseErrorRow, MaskPoseOffset, mask_pose_error_study};
 pub use material::{
     BrdfAngleSample, BrdfComponents, BrdfEvalReport, BrdfEvalRequest, BrdfPolarGrid,
-    BrdfSpectralSample, MaterialPreset, PolarizationComparisonRow, SurfaceModel, TargetMaterial,
-    fresnel_conductor_sp, fresnel_dielectric_sp, get_material_preset,
-    ggx_roughness_for_lobe_fwhm_deg, list_material_presets,
+    BrdfSpectralSample, DiffuseCoupling, DirectionalAlbedo, MaterialPreset,
+    PolarizationComparisonRow, SurfaceModel, TargetMaterial, fresnel_conductor_sp,
+    fresnel_dielectric_sp, get_material_preset, ggx_roughness_for_lobe_fwhm_deg,
+    list_material_presets,
 };
 pub use metrics::{
     ComparisonDeltas, LayoutComparison, PoseEvalResult, PoseSweepResult, SweepAggregateSummary,
@@ -712,9 +709,9 @@ mod tests {
         let (rs_m, rp_m) = fresnel_conductor_sp(1.0, 1.35, 6.2);
         assert!(rs_m > 0.85 && rp_m > 0.85);
 
-        // 3. Five built-in material presets serialize cleanly and produce valid goniometer reports
+        // 3. Six built-in material presets serialize cleanly and produce valid goniometer reports
         let presets = list_material_presets();
-        assert_eq!(presets.len(), 5);
+        assert_eq!(presets.len(), 6);
         for p in &presets {
             let report = p.material.evaluate_goniometer(&BrdfEvalRequest {
                 material: p.material.clone(),

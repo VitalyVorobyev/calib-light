@@ -290,7 +290,9 @@ fn specular_inside_uniform_cell_converges_to_radiance_times_albedo() {
         let (rates, tr, rig_in) = specular_levels(&family, &material, &[1.0]);
         let e_per_rad = row_e_per_radiance(&tr, &rig_in, 0, 405.0);
         let theta_v = row_view_angle(&tr, &rig_in, 0);
-        let albedo = material.specular_directional_albedo(theta_v, 405.0, 512, 256);
+        let albedo = material
+            .directional_albedo(1.0, theta_v, 405.0, 0.0)
+            .specular;
         let expected = e_per_rad * radiance * albedo;
         let d12 = rel(rates[0], rates[1]);
         let d23 = rel(rates[1], rates[2]);

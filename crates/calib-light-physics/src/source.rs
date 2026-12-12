@@ -474,7 +474,7 @@ pub struct ResolvedSource {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedBaffle {
     pub id: String,
-    pub world_to_local: Isometry3<f64>,
+    pub local_se3_world: Isometry3<f64>,
     pub z_min_m: f64,
     pub z_max_m: f64,
     pub inner_radius_m: f64,
@@ -729,11 +729,11 @@ fn raw_source_irradiance(src: &ResolvedSource, p_world: Point3<f64>, n_world: Ve
 /// into World coordinates for a given target pose.
 pub fn resolve_world_lighting(
     layout: &LightingLayout,
-    rig_se3_world: &Pose3,
+    world_se3_rig: &Pose3,
     cameras: &[CameraSpec],
     target_pose: &Pose3,
 ) -> ResolvedLighting {
-    let rig_iso = rig_se3_world.to_isometry();
+    let rig_iso = world_se3_rig.to_isometry();
     let target_iso = target_pose.to_isometry();
 
     let mut active_sources = resolve_primary_sources(layout, &rig_iso, cameras, &target_iso);
@@ -795,7 +795,7 @@ pub fn resolve_world_lighting(
                 if let Some(iso) = mount.to_world_isometry(&rig_iso, cameras, &target_iso) {
                     baffles.push(ResolvedBaffle {
                         id: id.clone(),
-                        world_to_local: iso.inverse(),
+                        local_se3_world: iso.inverse(),
                         z_min_m: z_min_m.min(*z_max_m),
                         z_max_m: z_min_m.max(*z_max_m),
                         inner_radius_m: inner_radius_m.max(0.005).min(*outer_radius_m),
@@ -921,11 +921,11 @@ pub fn resolve_world_lighting(
 /// only `MountFrame::Target` sources transform with `target_pose`.
 pub fn resolve_world_sources(
     layout: &LightingLayout,
-    rig_se3_world: &Pose3,
+    world_se3_rig: &Pose3,
     cameras: &[CameraSpec],
     target_pose: &Pose3,
 ) -> Vec<ResolvedSource> {
-    resolve_world_lighting(layout, rig_se3_world, cameras, target_pose).sources
+    resolve_world_lighting(layout, world_se3_rig, cameras, target_pose).sources
 }
 
 /// Parameters for generating standard symmetric lighting layouts with 3-axis symmetrical orientation.

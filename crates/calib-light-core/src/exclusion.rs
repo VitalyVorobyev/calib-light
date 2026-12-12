@@ -6,6 +6,7 @@ use crate::camera::CameraRig;
 use crate::geometry::Pose3;
 use crate::material::TargetMaterial;
 use crate::source::{BeamProfile, PolarizationState};
+use crate::target_frame::TARGET_FRONT_NORMAL;
 use crate::transport::StationTransport;
 use crate::visibility::{SegmentClass, build_pose_occluders, query_segment_visibility};
 use crate::work_volume::ToolEnvelopeSpec;
@@ -138,8 +139,8 @@ pub fn evaluate_exclusion_analysis(
 
     for &(pose_id, pose_idx, target_pose) in poses {
         let target_iso = target_pose.to_isometry();
-        let n_world = (target_iso.rotation * Vector3::new(0.0, 0.0, -1.0)).normalize();
-        let rig_iso = rig.rig_se3_world.to_isometry();
+        let n_world = (target_iso.rotation * Vector3::from(TARGET_FRONT_NORMAL)).normalize();
+        let rig_iso = rig.world_se3_rig.to_isometry();
         let mount_iso = design
             .mount
             .to_world_isometry(&rig_iso, &rig.cameras, &target_iso)
@@ -181,9 +182,9 @@ pub fn evaluate_exclusion_analysis(
         for cam in &rig.cameras {
             let mut unit_cam = cam.clone();
             unit_cam.exposure_ms = 1.0;
-            let w_se3_cam = cam.world_se3_cam(&rig.rig_se3_world);
+            let w_se3_cam = cam.world_se3_cam(&rig.world_se3_rig);
             let cam_rot_inv = w_se3_cam.rotation.inverse();
-            let pupil = cam.entrance_pupil_world(&rig.rig_se3_world);
+            let pupil = cam.entrance_pupil_world(&rig.world_se3_rig);
             let w_px = f64::from(cam.width_px);
             let h_px = f64::from(cam.height_px);
 
@@ -207,7 +208,7 @@ pub fn evaluate_exclusion_analysis(
                         continue;
                     };
                     let Some([u, v]) =
-                        cam.project_world([p_world.x, p_world.y, p_world.z], &rig.rig_se3_world)
+                        cam.project_world([p_world.x, p_world.y, p_world.z], &rig.world_se3_rig)
                     else {
                         continue;
                     };

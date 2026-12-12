@@ -105,7 +105,7 @@ fn rendered_pre_noise_image_matches_the_response_rows() {
             let [x, y] = row.sample_target_xy_m;
             let p = target_iso * nalgebra::Point3::new(x, y, 0.0);
             let [u, v] = cam
-                .project_world([p.x, p.y, p.z], &rig.rig_se3_world)
+                .project_world([p.x, p.y, p.z], &rig.world_se3_rig)
                 .expect("visible sample projects");
             let idx = (v.round() as usize) * image.width as usize + u.round() as usize;
             let rendered_e =

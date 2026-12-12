@@ -8,6 +8,7 @@ use crate::geometry::Pose3;
 use crate::material::TargetMaterial;
 use crate::scene::SceneConfig;
 use crate::source::{PolarizationState, ResolvedBaffle, ResolvedSource, resolve_world_lighting};
+use crate::target_frame::TARGET_FRONT_NORMAL;
 use crate::visibility::{PreparedOccluder, SegmentClass, query_segment_visibility};
 
 /// Compute target-plane direct active irradiance grid over `[-W/2, W/2] x [-H/2, H/2]` at `target_pose`.
@@ -21,12 +22,11 @@ pub fn compute_target_irradiance(
     let ny = ny.max(2);
     let (w_m, h_m) = scene.target_dimensions_m();
     let target_iso = target_pose.to_isometry();
-    // Front reflective normal of the target plane is (0, 0, -1) in Target frame.
-    let n_world = (target_iso.rotation * Vector3::new(0.0, 0.0, -1.0)).normalize();
+    let n_world = (target_iso.rotation * Vector3::from(TARGET_FRONT_NORMAL)).normalize();
 
     let resolved = resolve_world_lighting(
         &scene.lighting,
-        &scene.rig.rig_se3_world,
+        &scene.rig.world_se3_rig,
         &scene.rig.cameras,
         target_pose,
     );

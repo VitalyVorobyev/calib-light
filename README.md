@@ -45,7 +45,7 @@ Switch between **`Simple`** and **`Expert`** modes without leaving the workbench
 
 The physics derivations, explicit model boundaries, automated verification matrix, and step-by-step **Cobot & Camera Measurement Protocol** are published in the **CalibLight Handbook**:
 
-- **[CalibLight Handbook (GitHub Pages)](https://vitalyvorobyev.github.io/calib-light/)** *(source in [`book/`](book/))*
+- **[CalibLight Handbook (GitHub Pages)](https://vitalyvorobyev.github.io/calib-light/)** *(source in [`book/`](book/))*; frames, transform names (`a_se3_b`), units and wire formats are on its **[Conventions](https://vitalyvorobyev.github.io/calib-light/conventions.html)** page
 - **[System Architecture & Design](docs/SYSTEM_DESIGN.md)**
 - **[Development & Release Roadmap](docs/ROADMAP.md)**
 - **[Problem Scope](docs/PROBLEM.md)** · **[Research Notes](docs/RESEARCH.md)** · **[Architecture Decision Records](docs/adrs/)**
@@ -124,7 +124,8 @@ cargo run --release -p calib-light-cli -- import-rig /path/to/calib_export.json 
 
 | Path | Role |
 |---|---|
-| [`crates/calib-light-core`](crates/calib-light-core) | Radiometry, multi-layer BRDF, DoF/Scheimpflug optics, EMVA 1288 image synth, optimizers, importer |
+| [`crates/calib-light-physics`](crates/calib-light-physics) | Pure physics: poses, cameras (distortion, Scheimpflug, thin-lens DoF), LED sources, multi-layer BRDF and polarization, irradiance, EMVA 1288 readout |
+| [`crates/calib-light-core`](crates/calib-light-core) | Scenes and presets, target patterns, image synthesis, sweeps, optimizers, station studies, `vision-calibration` importer |
 | [`crates/calib-light-eval`](crates/calib-light-eval) | Production Rust detector evaluation (`ringgrid` photometric & `calib-targets` PuzzleBoard) |
 | [`crates/calib-light-server`](crates/calib-light-server) | Local Axum REST API and static SPA host |
 | [`crates/calib-light-cli`](crates/calib-light-cli) | Headless CLI for scripting sweeps, A/B comparisons, and CI regression checks |

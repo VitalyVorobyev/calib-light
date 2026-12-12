@@ -72,8 +72,8 @@ fn acceptance_coordinate_canonicalization_and_reverse_mirror_geometry() {
         Vector3::new(0.28, -0.41, 0.65),
     );
     let mut tricam_rot = tricam.clone();
-    tricam_rot.rig.rig_se3_world =
-        Pose3::from_isometry(&(world_shift * tricam.rig.rig_se3_world.to_isometry()));
+    tricam_rot.rig.world_se3_rig =
+        Pose3::from_isometry(&(world_shift * tricam.rig.world_se3_rig.to_isometry()));
     if let PoseSweepConfig::Explicit { poses } = &mut tricam_rot.pose_sweep {
         for np in poses {
             np.pose = Pose3::from_isometry(&(world_shift * np.pose.to_isometry()));
@@ -92,8 +92,8 @@ fn acceptance_coordinate_canonicalization_and_reverse_mirror_geometry() {
     );
 
     // Distinct pupils check on canonical rig
-    let p0 = wv_a.canonical_rig.cameras[0].entrance_pupil_world(&wv_a.canonical_rig.rig_se3_world);
-    let p1 = wv_a.canonical_rig.cameras[1].entrance_pupil_world(&wv_a.canonical_rig.rig_se3_world);
+    let p0 = wv_a.canonical_rig.cameras[0].entrance_pupil_world(&wv_a.canonical_rig.world_se3_rig);
+    let p1 = wv_a.canonical_rig.cameras[1].entrance_pupil_world(&wv_a.canonical_rig.world_se3_rig);
     assert!((p1 - p0).norm() > 0.02, "Distinct camera pupils expected");
 
     // 4. Multi-rig envelope & deterministic pose stratification
@@ -154,7 +154,7 @@ fn acceptance_5_class_visibility_endpoint_epsilon_and_baffle_leakage() {
         patch_to_target.blocking_occluder_id
     );
 
-    let pupil0 = scene.rig.cameras[0].entrance_pupil_world(&scene.rig.rig_se3_world);
+    let pupil0 = scene.rig.cameras[0].entrance_pupil_world(&scene.rig.world_se3_rig);
     let target_to_pupil = query_segment_visibility(
         SegmentClass::TargetToPupil,
         p_target_center,
@@ -309,7 +309,7 @@ fn acceptance_transport_materials_radiosity_superposition_and_convergence() {
     let cam0 = &rig_in.rig.cameras[0];
     let mut unit_cam = cam0.clone();
     unit_cam.exposure_ms = 1.0;
-    let w_se3_cam = cam0.world_se3_cam(&rig_in.rig.rig_se3_world);
+    let w_se3_cam = cam0.world_se3_cam(&rig_in.rig.world_se3_rig);
     let cam_origin = Point3::from(w_se3_cam.translation.vector);
     let cam_rot_inv = w_se3_cam.rotation.inverse();
     let target_pose = &rig_in.poses[0].pose;
@@ -348,7 +348,7 @@ fn acceptance_transport_materials_radiosity_superposition_and_convergence() {
         let (dw_m, _db_m, sp_m, aw_m, _dark_m) = lm.eval_row_electrons(row_idx, drv, 2.5);
         let fwd_srcs = tr_rad.to_resolved_sources_for_pose(
             &d_ptfe,
-            &rig_in.rig.rig_se3_world,
+            &rig_in.rig.world_se3_rig,
             &rig_in.rig.cameras,
             target_pose,
             drv,
@@ -514,7 +514,7 @@ fn acceptance_constrained_lp_multishot_quantization_replay_and_determinism() {
         weight: 1.0,
         rig: CameraRig {
             name: "2cam_oppose".into(),
-            rig_se3_world: hexcam.rig.rig_se3_world,
+            world_se3_rig: hexcam.rig.world_se3_rig,
             cameras: vec![hexcam.rig.cameras[0].clone(), hexcam.rig.cameras[3].clone()],
         },
         target: hexcam.target.clone(),

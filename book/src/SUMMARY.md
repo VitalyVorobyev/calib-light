@@ -4,6 +4,7 @@
 
 # Physical Simulation & Models
 
+- [Conventions](conventions.md)
 - [Coordinate Frames & Rigid Mounts](coordinates-and-mounts.md)
 - [Radiometry & LED Emission](radiometry-and-leds.md)
 - [Multi-Layer Surface BRDF & Polarization](surface-brdf-and-layers.md)

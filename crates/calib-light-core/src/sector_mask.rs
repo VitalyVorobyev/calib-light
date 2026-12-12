@@ -68,6 +68,7 @@ use serde::{Deserialize, Serialize};
 use crate::camera::CameraSpec;
 use crate::error::CoreError;
 use crate::geometry::Pose3;
+use crate::target_frame::TARGET_FRONT_NORMAL;
 
 /// Clearance reported for a cell that no specular cone constrains, in degrees.
 ///
@@ -493,15 +494,15 @@ impl MaskCamera {
 
     /// Adapter from the simulator camera model.
     ///
-    /// `rig_se3_world` follows [`crate::CameraRig::rig_se3_world`] (`T_world_from_rig`), with the
+    /// `world_se3_rig` follows [`crate::CameraRig::world_se3_rig`] (`T_world_from_rig`), with the
     /// world frame taken as the station frame. The pupil is
     /// [`CameraSpec::entrance_pupil_world`]; the frustum is the bounding box, in normalized image
     /// coordinates, of the unprojected image border ([`CameraSpec::border_rays_z1`]), which
     /// accounts for distortion and Scheimpflug tilt. The bounding box is a superset of the true
     /// field of view, so the resulting mask is conservative.
-    pub fn from_camera_spec(spec: &CameraSpec, rig_se3_world: &Pose3) -> Result<Self, CoreError> {
-        let pupil = spec.entrance_pupil_world(rig_se3_world);
-        let station_se3_camera = Pose3::from_isometry(&spec.world_se3_cam(rig_se3_world));
+    pub fn from_camera_spec(spec: &CameraSpec, world_se3_rig: &Pose3) -> Result<Self, CoreError> {
+        let pupil = spec.entrance_pupil_world(world_se3_rig);
+        let station_se3_camera = Pose3::from_isometry(&spec.world_se3_cam(world_se3_rig));
         let rays = spec.border_rays_z1(BORDER_SAMPLES_PER_EDGE);
         let mut tan_x_bounds = [f64::INFINITY, f64::NEG_INFINITY];
         let mut tan_y_bounds = [f64::INFINITY, f64::NEG_INFINITY];
@@ -584,9 +585,10 @@ impl MaskTarget {
             .collect()
     }
 
-    /// Unit front-face normal in the station frame (the image of target `(0, 0, −1)`).
+    /// Unit front-face normal in the station frame (the image of [`TARGET_FRONT_NORMAL`]).
     pub fn front_normal_station(&self) -> [f64; 3] {
-        self.station_se3_target.transform_vector([0.0, 0.0, -1.0])
+        self.station_se3_target
+            .transform_vector(TARGET_FRONT_NORMAL)
     }
 
     fn validate(&self) -> Result<(), CoreError> {

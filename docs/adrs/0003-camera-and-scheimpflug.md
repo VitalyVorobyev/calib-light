@@ -17,3 +17,7 @@ Real calibration setups span single upward-looking cameras, stereo pairs, tri-ca
 
 - **Positive**: Imported calibrated rigs project and unproject identically to `vision-calibration`; Scheimpflug keystoning and off-axis $\cos^4\theta$ falloff are captured accurately in both synthetic images and 3D frusta.
 - **Negative**: Forward synthetic rendering traces one primary ray (or supersample grid) per pixel with Newton undistortion, which is slightly slower than planar homography rasterization (mitigated by `rayon` parallelism).
+
+## Amendment (2026-12-12): transform names follow `a_se3_b`
+
+The rig pose of decision 1 was named `rig_se3_world` although it maps Rig coordinates to World ($T_{W \leftarrow R}$). Under the `a_se3_b` rule shared with calibration-rs (ADR 0009) and etendue, `a_se3_b` maps `b` to `a`, so the field is renamed `world_se3_rig`. The value is unchanged; scene files that carry `rig_se3_world` are still read (serde alias) and are written with the new name. `cam_se3_rig` already followed the rule. The book's Conventions chapter is the reference for frames and names.

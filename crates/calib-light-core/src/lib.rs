@@ -1,3 +1,16 @@
+//! CalibLight simulation: scenes and presets, analytic calibration-target patterns, image
+//! synthesis, pose sweeps and metrics, optimizers, the `vision-calibration` importer and the
+//! station studies, on top of the physics of `calib-light-physics` (re-exported below).
+//!
+//! # Conventions
+//!
+//! Transforms are named `a_se3_b` and map `b` coordinates to `a` (`world_se3_rig`,
+//! `cam_se3_rig`, `world_se3_target`, `station_se3_target`); poses serialize as
+//! `{"rotation": [qx, qy, qz, qw], "translation": [tx, ty, tz]}` in metres; cameras are OpenCV
+//! (`+X` right, `+Y` down, `+Z` forward). The planar target frame (centred, `+Y` print-down,
+//! front face `−Z`) and its conversion to the etendue/lab-ui target frame are in
+//! [`target_frame`]. The book's *Conventions* chapter is the full reference.
+
 pub use calib_light_physics::{camera, error, geometry, material, sensor, source, units};
 
 pub mod annular_geom;
@@ -29,6 +42,7 @@ pub mod study_sensor;
 pub mod study_volume;
 pub mod suite;
 pub mod synth;
+pub mod target_frame;
 pub mod transport;
 pub mod visibility;
 pub mod volume_field;
@@ -358,8 +372,8 @@ mod tests {
         let p1 = Pose3::from_xyz_deg_translation(0.0, 0.0, 0.0, [0.0, 0.0, 0.25]);
         let p2 = Pose3::from_xyz_deg_translation(15.0, -10.0, 20.0, [0.05, -0.03, 0.35]);
 
-        let r1 = resolve_world_sources(&s.lighting, &s.rig.rig_se3_world, &s.rig.cameras, &p1);
-        let r2 = resolve_world_sources(&s.lighting, &s.rig.rig_se3_world, &s.rig.cameras, &p2);
+        let r1 = resolve_world_sources(&s.lighting, &s.rig.world_se3_rig, &s.rig.cameras, &p1);
+        let r2 = resolve_world_sources(&s.lighting, &s.rig.world_se3_rig, &s.rig.cameras, &p2);
 
         assert_eq!(r1[0].position_world_m, r2[0].position_world_m);
         assert_eq!(r1[0].aim_world, r2[0].aim_world);
@@ -1049,7 +1063,7 @@ mod tests {
         }];
         let res_diff = resolve_world_lighting(
             &diff_scene.lighting,
-            &diff_scene.rig.rig_se3_world,
+            &diff_scene.rig.world_se3_rig,
             &diff_scene.rig.cameras,
             &diff_scene.active_pose,
         );
@@ -1103,7 +1117,7 @@ mod tests {
         }];
         let res_dome = resolve_world_lighting(
             &dome_scene.lighting,
-            &dome_scene.rig.rig_se3_world,
+            &dome_scene.rig.world_se3_rig,
             &dome_scene.rig.cameras,
             &dome_scene.active_pose,
         );
@@ -1115,7 +1129,7 @@ mod tests {
         // 3. Baffle ray occlusion blocks grazing rays through cylinder wall, passes axial rays
         let baffle = ResolvedBaffle {
             id: "baf".into(),
-            world_to_local: nalgebra::Isometry3::identity(),
+            local_se3_world: nalgebra::Isometry3::identity(),
             z_min_m: 0.01,
             z_max_m: 0.08,
             inner_radius_m: 0.05,

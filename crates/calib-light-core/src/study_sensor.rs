@@ -1,5 +1,5 @@
 //! Sensors of a station study: a parametric generic upward-looking multi-pupil sensor and imported
-//! real rigs, both expressed in the station frame (`rig_se3_world = identity`, `z = 0` near the
+//! real rigs, both expressed in the station frame (`world_se3_rig = identity`, `z = 0` near the
 //! pupils, `+Z` up toward the working volume, cameras in the OpenCV convention).
 
 use std::f64::consts::TAU;
@@ -126,7 +126,7 @@ impl GenericSensorSpec {
         }
         let mut rig = CameraRig {
             name: format!("Generic sensor {}", self.id),
-            rig_se3_world: Pose3::identity(),
+            world_se3_rig: Pose3::identity(),
             cameras,
         };
         tune_bandpass(&mut rig, wavelength_nm, &self.filter_peak_transmission);
@@ -184,7 +184,7 @@ pub fn tune_bandpass(
 pub struct StudyRig {
     pub id: String,
     pub name: String,
-    /// Station-frame rig (`rig_se3_world = identity`).
+    /// Station-frame rig (`world_se3_rig = identity`).
     pub rig: CameraRig,
 }
 
@@ -192,32 +192,32 @@ impl StudyRig {
     /// Station-frame copy of an imported or scene rig: an explicit `station_se3_rig_override` is
     /// applied as is; otherwise, with `canonicalize_rig`, the rig is moved to the canonical station
     /// frame of [`canonicalize_rig_to_station_frame`] (pupil centroid at the origin, mean optical
-    /// axis `+Z`); otherwise its `rig_se3_world` is taken as the station pose. The input's recorded
+    /// axis `+Z`); otherwise its `world_se3_rig` is taken as `station_se3_rig`. The input's recorded
     /// target poses are not used.
     pub fn from_rig_station_input(input: &RigStationInput) -> Self {
         let rig = match input.station_se3_rig_override {
             Some(station_se3_rig) => {
-                let rig_from_station = station_se3_rig.to_isometry().inverse();
+                let rig_se3_station = station_se3_rig.to_isometry().inverse();
                 let mut rig = input.rig.clone();
                 for cam in &mut rig.cameras {
                     cam.cam_se3_rig =
-                        Pose3::from_isometry(&(cam.cam_se3_rig.to_isometry() * rig_from_station));
+                        Pose3::from_isometry(&(cam.cam_se3_rig.to_isometry() * rig_se3_station));
                 }
-                rig.rig_se3_world = Pose3::identity();
+                rig.world_se3_rig = Pose3::identity();
                 rig
             }
             None if input.canonicalize_rig => {
                 canonicalize_rig_to_station_frame(&input.rig, &[]).rig
             }
             None => {
-                let station_from_rig = input.rig.rig_se3_world.to_isometry();
+                let station_se3_rig = input.rig.world_se3_rig.to_isometry();
                 let mut rig = input.rig.clone();
                 for cam in &mut rig.cameras {
                     cam.cam_se3_rig = Pose3::from_isometry(
-                        &(cam.cam_se3_rig.to_isometry() * station_from_rig.inverse()),
+                        &(cam.cam_se3_rig.to_isometry() * station_se3_rig.inverse()),
                     );
                 }
-                rig.rig_se3_world = Pose3::identity();
+                rig.world_se3_rig = Pose3::identity();
                 rig
             }
         };

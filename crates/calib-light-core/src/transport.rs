@@ -208,12 +208,12 @@ impl StationTransport {
     pub fn to_resolved_sources_for_pose(
         &self,
         design: &AnnularStationDesign,
-        rig_se3_world: &Pose3,
+        world_se3_rig: &Pose3,
         cameras: &[CameraSpec],
         target_pose: &Pose3,
         drives: &[f64],
     ) -> Vec<ResolvedSource> {
-        let rig_iso = rig_se3_world.to_isometry();
+        let rig_iso = world_se3_rig.to_isometry();
         let target_iso = target_pose.to_isometry();
         let mount_iso = design
             .mount
@@ -291,12 +291,12 @@ impl StationTransport {
     pub fn to_render_sources_for_pose(
         &self,
         design: &AnnularStationDesign,
-        rig_se3_world: &Pose3,
+        world_se3_rig: &Pose3,
         cameras: &[CameraSpec],
         target_pose: &Pose3,
         drives: &[f64],
     ) -> Vec<ResolvedSource> {
-        let rig_iso = rig_se3_world.to_isometry();
+        let rig_iso = world_se3_rig.to_isometry();
         let target_iso = target_pose.to_isometry();
         let mount_iso = design
             .mount
@@ -714,7 +714,7 @@ impl<'a> LightingContext<'a> {
         th: f64,
     ) -> PoseLighting<'_> {
         let target_iso = target_pose.to_isometry();
-        let rig_iso = rig_in.rig.rig_se3_world.to_isometry();
+        let rig_iso = rig_in.rig.world_se3_rig.to_isometry();
         let mount_iso = self
             .design
             .mount
@@ -749,7 +749,7 @@ impl<'a> LightingContext<'a> {
         PoseLighting {
             ctx: self,
             mount_iso,
-            station_from_world: mount_iso.inverse(),
+            station_se3_world: mount_iso.inverse(),
             occluders,
             patch_normals_world,
             led_world,
@@ -761,7 +761,7 @@ impl<'a> LightingContext<'a> {
 struct PoseLighting<'a> {
     ctx: &'a LightingContext<'a>,
     mount_iso: Isometry3<f64>,
-    station_from_world: Isometry3<f64>,
+    station_se3_world: Isometry3<f64>,
     occluders: Vec<PreparedOccluder>,
     patch_normals_world: Vec<Vector3<f64>>,
     led_world: Vec<(Point3<f64>, Vector3<f64>)>,
@@ -829,10 +829,10 @@ impl PoseLighting<'_> {
             out.specular_direct[j] += scale * white.specular_sr_inv;
         }
 
-        let rotation = self.station_from_world.rotation;
+        let rotation = self.station_se3_world.rotation;
         let receiver = RowReceiver {
             p_world: rx.p_world,
-            receiver_local: self.station_from_world.transform_point(&rx.p_world),
+            receiver_local: self.station_se3_world.transform_point(&rx.p_world),
             n_world: rx.n_world,
             wo_world: rx.wo_world,
             material: rx.material,
@@ -1081,15 +1081,15 @@ struct RowCamera<'a> {
 }
 
 impl<'a> RowCamera<'a> {
-    fn new(cam: &'a CameraSpec, rig_se3_world: &Pose3) -> Self {
+    fn new(cam: &'a CameraSpec, world_se3_rig: &Pose3) -> Self {
         let mut unit_cam = cam.clone();
         unit_cam.exposure_ms = 1.0;
-        let w_se3_cam = cam.world_se3_cam(rig_se3_world);
+        let w_se3_cam = cam.world_se3_cam(world_se3_rig);
         Self {
             cam,
             unit_cam,
             origin: Point3::from(w_se3_cam.translation.vector),
-            pupil_world: cam.entrance_pupil_world(rig_se3_world),
+            pupil_world: cam.entrance_pupil_world(world_se3_rig),
             rot_inv: w_se3_cam.rotation.inverse(),
             w_px: f64::from(cam.width_px),
             h_px: f64::from(cam.height_px),
@@ -1373,15 +1373,15 @@ pub fn build_station_transport(
             };
             let target_iso = np.pose.to_isometry();
             let n_world = (target_iso.rotation * Vector3::new(0.0, 0.0, -1.0)).normalize();
-            let rig_iso = rig_in.rig.rig_se3_world.to_isometry();
+            let rig_iso = rig_in.rig.world_se3_rig.to_isometry();
             let pose_lighting = lighting.for_pose(rig_in, &np.pose, tw, th);
-            let station_from_world = pose_lighting.station_from_world;
+            let station_se3_world = pose_lighting.station_se3_world;
             pose_frames.push(pose_frame(
                 rig_in,
                 p_idx,
                 &np.name,
-                &(station_from_world * target_iso),
-                &(station_from_world * rig_iso),
+                &(station_se3_world * target_iso),
+                &(station_se3_world * rig_iso),
             ));
 
             // Per (camera, sample) rows in parallel, collected in the fixed camera / iy / ix
@@ -1390,7 +1390,7 @@ pub fn build_station_transport(
                 .rig
                 .cameras
                 .iter()
-                .map(|cam| RowCamera::new(cam, &rig_in.rig.rig_se3_world))
+                .map(|cam| RowCamera::new(cam, &rig_in.rig.world_se3_rig))
                 .collect();
             let tasks: Vec<(usize, usize, usize)> = (0..cams.len())
                 .flat_map(|c| (0..ny).flat_map(move |iy| (0..nx).map(move |ix| (c, iy, ix))))
@@ -1409,7 +1409,7 @@ pub fn build_station_transport(
                     }
                     let Some([u, v]) = cam.project_world(
                         [p_world.x, p_world.y, p_world.z],
-                        &rig_in.rig.rig_se3_world,
+                        &rig_in.rig.world_se3_rig,
                     ) else {
                         return SampleOutcome::Skip;
                     };
@@ -1614,7 +1614,7 @@ pub fn evaluate_unit_irradiance_rows(
         rig_in.target.width_m.max(0.005),
         rig_in.target.height_m.max(0.005),
     );
-    let rig_iso = rig_in.rig.rig_se3_world.to_isometry();
+    let rig_iso = rig_in.rig.world_se3_rig.to_isometry();
     let mut node_buf = Vec::new();
     let mut out = Vec::with_capacity(pose_indices.len());
     for &p_idx in pose_indices {
@@ -1627,7 +1627,7 @@ pub fn evaluate_unit_irradiance_rows(
             .mount
             .to_world_isometry(&rig_iso, &rig_in.rig.cameras, &target_iso)
             .unwrap_or(rig_iso);
-        let station_from_world = mount_iso.inverse();
+        let station_se3_world = mount_iso.inverse();
         let occluders = build_pose_occluders(
             design,
             resolved,
@@ -1668,7 +1668,7 @@ pub fn evaluate_unit_irradiance_rows(
                         e[j] += e_inc;
                     }
                 }
-                let receiver_local = station_from_world.transform_point(&p_world);
+                let receiver_local = station_se3_world.transform_point(&p_world);
                 for (patch_idx, patch) in resolved.patches.iter().enumerate() {
                     let flux = &patch_flux[patch_idx];
                     if !flux.iter().any(|&f| f > 0.0) {
@@ -1822,7 +1822,7 @@ pub fn evaluate_quadrature_convergence(
 pub fn evaluate_station_target_irradiance(
     design: &AnnularStationDesign,
     transport: &StationTransport,
-    rig_se3_world: &Pose3,
+    world_se3_rig: &Pose3,
     cameras: &[CameraSpec],
     target_pose: &Pose3,
     target_spec: &TargetSpec,
@@ -1833,7 +1833,7 @@ pub fn evaluate_station_target_irradiance(
 ) -> Vec<f64> {
     let rig = crate::camera::CameraRig {
         name: "eval".into(),
-        rig_se3_world: *rig_se3_world,
+        world_se3_rig: *world_se3_rig,
         cameras: cameras.to_vec(),
     };
     let target_iso = target_pose.to_isometry();
@@ -1848,7 +1848,7 @@ pub fn evaluate_station_target_irradiance(
         tool,
     );
     let sources =
-        transport.to_resolved_sources_for_pose(design, rig_se3_world, cameras, target_pose, drives);
+        transport.to_resolved_sources_for_pose(design, world_se3_rig, cameras, target_pose, drives);
 
     let mut out = vec![0.0_f64; nx * ny];
     for iy in 0..ny {
@@ -1920,7 +1920,7 @@ pub fn evaluate_channel_illumination_map(
     let target_iso = np.pose.to_isometry();
     let n_world = (target_iso.rotation * Vector3::new(0.0, 0.0, -1.0)).normalize();
     let cam_origin = Point3::from(
-        cam.world_se3_cam(&rig_in.rig.rig_se3_world)
+        cam.world_se3_cam(&rig_in.rig.world_se3_rig)
             .translation
             .vector,
     );

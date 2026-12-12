@@ -7,8 +7,12 @@
 ```text
 calib-light/
 ├── crates/
-│   ├── calib-light-core/     # Radiometry, multi-layer BRDF, DoF/Scheimpflug optics, EMVA 1288 synth
-│   ├── calib-light-eval/     # Real ringgrid (photometric) & calib-targets PuzzleBoard evaluation
+│   ├── calib-light-physics/  # Pure physics: Pose3, cameras (BC5, Scheimpflug, thin-lens DoF), LED sources,
+│   │                         #   BRDF/Fresnel/polarization, irradiance, EMVA 1288 readout
+│   ├── calib-light-core/     # Scenes, presets, target patterns, image synthesis, sweeps, optimizers,
+│   │                         #   station studies, vision-calibration importer
+│   ├── calib-light-eval/     # Real ringgrid (photometric) & calib-targets PuzzleBoard evaluation,
+│   │                         #   calibration round-trip
 │   ├── calib-light-server/   # Axum REST + static SPA server (port 3030)
 │   └── calib-light-cli/      # Headless CLI for scripting, sweeps, and CI benchmarks
 ├── web/                      # React 19 + TypeScript + Vite + @vitavision/* / lab-ui workbench
@@ -41,6 +45,8 @@ cargo run --release -p calib-light-cli -- compare /tmp/base.json /tmp/cand.json
 # Import calibrated rig extrinsics, intrinsics, distortion, Scheimpflug tilt & views
 cargo run --release -p calib-light-cli -- import-rig /path/to/calib_export.json --sensor imx287 -o /tmp/rig.json
 ```
+
+Further commands: `suite` (one lighting scene across several rigs), `optimize` (LED geometry and beam), `verify-calibration` (synthetic calibration round-trip), and the station studies `derive-volume`, `annular-study`, `volume-study` and `table-sizing` ([Station illumination](station-illumination.md)). `calib-light <command> --help` lists every option.
 
 ---
 

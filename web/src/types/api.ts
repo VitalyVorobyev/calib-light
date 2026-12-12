@@ -379,7 +379,8 @@ export interface CameraSpec {
 
 export interface CameraRig {
   name: string;
-  rig_se3_world: Pose3;
+  /** Rig pose in World: maps rig coordinates to world (older files name it `rig_se3_world`, still read). */
+  world_se3_rig: Pose3;
   cameras: CameraSpec[];
 }
 

@@ -47,6 +47,7 @@ use crate::study_volume::{
     MechanicalGateReport, PoseSamplerSpec, PoseSplit, PoseStratum, StationHeightProfile, StudyPose,
     WorkVolumeShape, mechanical_gate, sample_study_poses,
 };
+use crate::target_frame::TARGET_FRONT_NORMAL;
 use crate::transport::{
     LinearResponseModel, PoseFrame, PoseIrradianceRows, RadiosityConfig, StationTransport,
     TransportBuildConfig, build_station_transport, evaluate_unit_irradiance_rows,
@@ -166,7 +167,7 @@ pub struct ResolvedStudyPose {
 
 /// Tilt, tilt azimuth and yaw (deg) of `rotation` (see [`ResolvedStudyPose`]).
 fn decompose_rotation(rotation: &UnitQuaternion<f64>) -> [f64; 3] {
-    let n = rotation * Vector3::new(0.0, 0.0, -1.0);
+    let n = rotation * Vector3::from(TARGET_FRONT_NORMAL);
     let tilt = (-n.z).clamp(-1.0, 1.0).acos();
     let azimuth = if n.x.hypot(n.y) > 1e-12 {
         n.y.atan2(n.x)
@@ -504,7 +505,7 @@ impl CameraGeometry {
     /// them (`T_station_from_rig = T_world_from_mount⁻¹ · T_world_from_rig`). A target-mounted
     /// design is drawn with the target at the station origin.
     fn of_rig(design: &AnnularStationDesign, rig: &CameraRig) -> Vec<Self> {
-        let rig_iso = rig.rig_se3_world.to_isometry();
+        let rig_iso = rig.world_se3_rig.to_isometry();
         let mount_iso = design
             .mount
             .to_world_isometry(&rig_iso, &rig.cameras, &Isometry3::identity())

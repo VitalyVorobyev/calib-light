@@ -585,26 +585,26 @@ impl CameraSpec {
         (near, far)
     }
 
-    /// World-to-camera isometry `T_cam_from_world = T_cam_from_rig * T_rig_from_world`.
-    pub fn cam_se3_world(&self, rig_se3_world: &Pose3) -> nalgebra::Isometry3<f64> {
-        self.cam_se3_rig.to_isometry() * rig_se3_world.to_isometry().inverse()
+    /// World-to-camera isometry `cam_se3_world = cam_se3_rig * world_se3_rig⁻¹`.
+    pub fn cam_se3_world(&self, world_se3_rig: &Pose3) -> nalgebra::Isometry3<f64> {
+        self.cam_se3_rig.to_isometry() * world_se3_rig.to_isometry().inverse()
     }
 
-    /// Camera-to-world isometry `T_world_from_cam`.
-    pub fn world_se3_cam(&self, rig_se3_world: &Pose3) -> nalgebra::Isometry3<f64> {
-        rig_se3_world.to_isometry() * self.cam_se3_rig.to_isometry().inverse()
+    /// Camera-to-world isometry `world_se3_cam = world_se3_rig * cam_se3_rig⁻¹`.
+    pub fn world_se3_cam(&self, world_se3_rig: &Pose3) -> nalgebra::Isometry3<f64> {
+        world_se3_rig.to_isometry() * self.cam_se3_rig.to_isometry().inverse()
     }
 
     /// Entrance-pupil center in World coordinates (accounting for `entrance_pupil_offset_z_m`).
-    pub fn entrance_pupil_world(&self, rig_se3_world: &Pose3) -> Point3<f64> {
-        self.world_se3_cam(rig_se3_world)
+    pub fn entrance_pupil_world(&self, world_se3_rig: &Pose3) -> Point3<f64> {
+        self.world_se3_cam(world_se3_rig)
             .transform_point(&Point3::new(0.0, 0.0, self.entrance_pupil_offset_z_m.value))
     }
 
     /// Project a 3D World point into pixel `(u, v)`. Returns `None` if behind the camera (`z <= 1e-6`).
-    pub fn project_world(&self, p_world: [f64; 3], rig_se3_world: &Pose3) -> Option<[f64; 2]> {
+    pub fn project_world(&self, p_world: [f64; 3], world_se3_rig: &Pose3) -> Option<[f64; 2]> {
         let p_cam = self
-            .cam_se3_world(rig_se3_world)
+            .cam_se3_world(world_se3_rig)
             .transform_point(&Point3::from(p_world));
         if p_cam.z <= 1e-6 {
             return None;
@@ -628,10 +628,10 @@ impl CameraSpec {
         &self,
         u: f64,
         v: f64,
-        rig_se3_world: &Pose3,
+        world_se3_rig: &Pose3,
     ) -> Result<([f64; 3], [f64; 3]), CoreError> {
         let dir_cam = self.unproject_pixel_cam_ray(u, v)?;
-        let w_c = self.world_se3_cam(rig_se3_world);
+        let w_c = self.world_se3_cam(world_se3_rig);
         let o = w_c.translation.vector;
         let dir_w = w_c.rotation * dir_cam;
         Ok(([o.x, o.y, o.z], [dir_w.x, dir_w.y, dir_w.z]))
@@ -710,9 +710,11 @@ impl CameraSpec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CameraRig {
     pub name: String,
-    /// Rig pose in World frame (`T_world_from_rig`).
-    #[serde(default)]
-    pub rig_se3_world: Pose3,
+    /// Rig pose in the World frame: `world_se3_rig` maps Rig coordinates to World
+    /// (`T_world_from_rig`). Files written before the rename carry it as `rig_se3_world`, which
+    /// is still read (same value, same meaning); it is always written as `world_se3_rig`.
+    #[serde(default, alias = "rig_se3_world")]
+    pub world_se3_rig: Pose3,
     pub cameras: Vec<CameraSpec>,
 }
 

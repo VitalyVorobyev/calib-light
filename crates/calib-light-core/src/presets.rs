@@ -182,7 +182,7 @@ pub fn generate_camera_rig(params: &RigGeneratorParams) -> CameraRig {
 
     CameraRig {
         name: params.name.clone(),
-        rig_se3_world: Pose3::identity(),
+        world_se3_rig: Pose3::identity(),
         cameras,
     }
 }
@@ -364,7 +364,7 @@ pub fn upward_eink_mono() -> SceneConfig {
         description: "Single upward-looking IMX287 (8 mm S-mount) with 4-quadrant 525 nm LED ring and reflective E Ink cobot pose sweep.".into(),
         rig: CameraRig {
             name: "Mono Upward Bench".into(),
-            rig_se3_world: Pose3::identity(),
+            world_se3_rig: Pose3::identity(),
             cameras: vec![cam],
         },
         target: TargetSpec {
@@ -464,7 +464,7 @@ pub fn stereo_highres_cmount() -> SceneConfig {
         description: "Stereo IMX265 pair with 50 mm C-mount lenses (120 mm baseline), opposing 630 nm LED bars, and plain origin-dots RingGrid on ceramic matte target.".into(),
         rig: CameraRig {
             name: "Stereo 50mm Rig".into(),
-            rig_se3_world: Pose3::identity(),
+            world_se3_rig: Pose3::identity(),
             cameras: vec![cam_l, cam_r],
         },
         target: TargetSpec {
@@ -560,7 +560,7 @@ pub fn tricam_compact_rig() -> SceneConfig {
         description: "Three-camera IMX287 (8 mm S-mount) symmetric rig with 405 nm ring illumination and 405 nm bandpass filters.".into(),
         rig: CameraRig {
             name: "Tri-Camera Rig".into(),
-            rig_se3_world: Pose3::identity(),
+            world_se3_rig: Pose3::identity(),
             cameras,
         },
         target: TargetSpec {
@@ -679,7 +679,7 @@ pub fn scheimpflug_hex_rig() -> SceneConfig {
         description: "Six-camera IMX287 Scheimpflug rig (tau_x = 0°, tau_y = 14.83°, 32.2° x 24.43° FOV) for 115–132 mm working distance with 405 nm LED illumination.".into(),
         rig: CameraRig {
             name: "6-Camera Scheimpflug Rig".into(),
-            rig_se3_world: Pose3::identity(),
+            world_se3_rig: Pose3::identity(),
             cameras,
         },
         target: TargetSpec {

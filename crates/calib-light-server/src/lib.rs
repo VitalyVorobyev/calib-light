@@ -323,7 +323,7 @@ async fn irradiance_eval(
 
     let resolved_lighting = resolve_world_lighting(
         &req.scene.lighting,
-        &req.scene.rig.rig_se3_world,
+        &req.scene.rig.world_se3_rig,
         &req.scene.rig.cameras,
         &pose,
     );
@@ -359,7 +359,7 @@ async fn irradiance_eval(
         .iter()
         .map(|cam| {
             let world_se3_cam =
-                Pose3::from_isometry(&cam.world_se3_cam(&req.scene.rig.rig_se3_world));
+                Pose3::from_isometry(&cam.world_se3_cam(&req.scene.rig.world_se3_rig));
             let (has_scheimpflug, tilt_x_deg, tilt_y_deg) = match cam.sensor_tilt {
                 SensorTilt::Identity => (false, 0.0, 0.0),
                 SensorTilt::Scheimpflug {

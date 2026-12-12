@@ -38,18 +38,24 @@ CalibLight is a local-first radiometric illumination design and calibration-driv
                 └───────────────┬───────────────┘
                                 ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  crates/calib-light-core (Pure Rust physics, camera, synth & metrics)   │
+│  crates/calib-light-core (scenes, synthesis, metrics, studies)          │
+│   • scene, presets (SceneConfig, public datasheet & generic rigs)       │
+│   • pattern, target_frame (analytic RingGrid & PuzzleBoard + GT;        │
+│     target frame and its Rx(π) conversion to etendue/lab-ui)            │
+│   • synth (multisampled ray-plane synth, PSF, Poisson/read noise)       │
+│   • metrics, suite, optimize (pose sweeps, fleets, optimizers)          │
+│   • importer (vision-calibration JSON importer)                         │
+│   • station studies (sector_mask, transport, study_*, flat_table_*)     │
+└───────────────────────────────┬─────────────────────────────────────────┘
+                                ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│  crates/calib-light-physics (pure physics; also used by vision-guidance)│
 │   • units (Provenance, Tagged<T>, SpectralCurve)                        │
 │   • geometry (Pose3, PoseSweepConfig)                                   │
-│   • source (CosinePower, TabulatedPolar, MountFrame, Layout builders)   │
-│   • material (Lambertian + GGX specular + polarization BRDF)            │
-│   • camera (Pinhole, BrownConrady5, Scheimpflug, EMVA 1288, CameraRig)  │
-│   • radiometry (IrradianceGrid, per-group superposition, radiance)      │
-│   • pattern (Analytic RingGrid & PuzzleBoard + GT features)             │
-│   • synth (Multisampled ray-plane synth, PSF, Poisson/read noise)       │
-│   • metrics (Rayon pose sweeps, worst-case stats, A/B compare, CSV)     │
-│   • importer (vision-calibration JSON schema importer)                  │
-│   • presets (Public datasheet & generic rig presets)                    │
+│   • source (CosinePower, TabulatedPolar, MountFrame, modifiers, layouts)│
+│   • material (Lambertian/GGX, dielectric, layered, conductor BRDFs)     │
+│   • camera (Pinhole, BrownConrady5, Scheimpflug, DoF, CameraRig)        │
+│   • radiometry, sensor (irradiance, EMVA 1288 readout, PSF convolution) │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -57,13 +63,12 @@ CalibLight is a local-first radiometric illumination design and calibration-driv
 
 ## 3. Coordinate Frame Conventions
 
-All 3D quantities use SI units (`meters`, `radians`, `watts`, `seconds`) unless explicitly suffixed (e.g., `_mm`, `_deg`, `_nm`, `_um`, `_ms`).
+Frames, transform names, units and wire formats are specified once, in the book's [Conventions](../book/src/conventions.md) chapter. The invariants code must keep:
 
-1. **World Frame (`W`)**: Right-handed, `+Z` up (matching `@vitavision/three`'s `Z_UP`). For an upward-looking bench sensor at the origin, the camera looks roughly along `+Z`.
-2. **Rig Frame (`R`)**: Located in World via `rig_se3_world` ($T_{W \leftarrow R}$ mapping Rig points to World, or equivalently rig pose in world). Each camera $i$ has extrinsics `cam_se3_rig` ($T_{C_i \leftarrow R}$, matching `vision-calibration` export schemas). Thus for a point $\mathbf{p}_R$ in Rig frame:
-   $$\mathbf{p}_{C_i} = T_{C_i \leftarrow R}\,\mathbf{p}_R, \qquad T_{W \leftarrow C_i} = T_{W \leftarrow R} \cdot T_{C_i \leftarrow R}^{-1}.$$
-3. **Camera Frame (`C`, OpenCV convention)**: `+X` right, `+Y` down, `+Z` forward along the optical axis.
-4. **Target Frame (`T`)**: Planar board on $z_T = 0$, with board axes `+X` right and `+Y` down (image/pattern convention). The **front reflective normal** is $\hat{\mathbf{n}}_T = (0, 0, -1)^T$, so when the target sits in front of an upward-looking camera at $z_C = d > 0$ with `cam_se3_target = (I, [0, 0, d])` (identity rotation), the board's `+X/+Y` aligns with camera `+X/+Y` (un-mirrored) and its front normal points toward the camera ($-\hat{\mathbf{z}}_C$).
+- transforms are named `a_se3_b` and map `b` to `a` (`world_se3_rig`, `cam_se3_rig`, `world_se3_target`, `station_se3_target`);
+- poses serialize as `{"rotation": [qx, qy, qz, qw], "translation": [tx, ty, tz]}` in metres;
+- world `+Z` up; cameras OpenCV (`+X` right, `+Y` down, `+Z` forward);
+- the target frame is centred, `+Y` print-down, front normal `(0, 0, -1)`; it is `Rx(π)` from etendue's and lab-ui's, and converts only through `calib_light_core::target_frame`.
 
 ---
 

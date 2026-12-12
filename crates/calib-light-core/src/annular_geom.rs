@@ -2337,11 +2337,11 @@ pub fn check_station_feasibility(
 }
 
 /// Build camera housing occluders for a rig in Station coordinates.
-pub fn camera_housing_occluders(rig: &CameraRig, rig_se3_world: &Pose3) -> Vec<StationOccluder> {
+pub fn camera_housing_occluders(rig: &CameraRig, world_se3_rig: &Pose3) -> Vec<StationOccluder> {
     rig.cameras
         .iter()
         .map(|cam| {
-            let w_c = cam.world_se3_cam(rig_se3_world);
+            let w_c = cam.world_se3_cam(world_se3_rig);
             StationOccluder::SolidCylinder {
                 id: format!("cam_housing_{}", cam.id),
                 world_pose: Pose3::from_isometry(&w_c),

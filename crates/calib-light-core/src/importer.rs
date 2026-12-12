@@ -340,7 +340,7 @@ pub fn canonicalize_rig_to_station_frame(rig: &CameraRig, poses: &[NamedPose]) -
     let station_se3_rig = Pose3::from_isometry(&iso_st_rig);
 
     let mut out_rig = rig.clone();
-    out_rig.rig_se3_world = Pose3::identity();
+    out_rig.world_se3_rig = Pose3::identity();
     let mut radii = Vec::with_capacity(rig.cameras.len());
     let mut zs = Vec::with_capacity(rig.cameras.len());
     let mut conv_degs = Vec::with_capacity(rig.cameras.len());
@@ -809,7 +809,7 @@ pub fn import_vision_calibration_json(
     Ok(ImportedCalibration {
         rig: CameraRig {
             name: format!("Imported ({kind_label})"),
-            rig_se3_world: Pose3::identity(),
+            world_se3_rig: Pose3::identity(),
             cameras,
         },
         poses,

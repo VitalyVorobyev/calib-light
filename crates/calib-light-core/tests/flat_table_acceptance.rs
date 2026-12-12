@@ -114,7 +114,7 @@ fn upward_rig_input(
         weight: 1.0,
         rig: CameraRig {
             name: "upward".into(),
-            rig_se3_world: Pose3::identity(),
+            world_se3_rig: Pose3::identity(),
             cameras: vec![cam],
         },
         target: TargetSpec {
@@ -183,7 +183,7 @@ fn row_irradiance(
 ) -> f64 {
     let (p, _) = row_receiver(tr, rig_in, row);
     let cam = &rig_in.rig.cameras[0];
-    let w_se3_cam = cam.world_se3_cam(&rig_in.rig.rig_se3_world);
+    let w_se3_cam = cam.world_se3_cam(&rig_in.rig.world_se3_rig);
     let to_cam = Point3::from(w_se3_cam.translation.vector) - p;
     let dist = to_cam.norm();
     let dir_cam = (w_se3_cam.rotation.inverse() * (-to_cam / dist)).normalize();

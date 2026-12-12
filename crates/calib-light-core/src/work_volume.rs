@@ -392,7 +392,7 @@ pub fn derive_rig_work_volume(
             let iso_st_rig = override_pose.to_isometry();
             let iso_rig_st = iso_st_rig.inverse();
             let mut rig = input.rig.clone();
-            rig.rig_se3_world = Pose3::identity();
+            rig.world_se3_rig = Pose3::identity();
             let mut r_sum = 0.0;
             let mut c_sum = 0.0;
             for cam in &mut rig.cameras {
@@ -423,7 +423,7 @@ pub fn derive_rig_work_volume(
             )
         } else {
             let mut rig = input.rig.clone();
-            rig.rig_se3_world = Pose3::identity();
+            rig.world_se3_rig = Pose3::identity();
             let n = rig.cameras.len() as f64;
             let mut r_sum = 0.0;
             let mut c_sum = 0.0;

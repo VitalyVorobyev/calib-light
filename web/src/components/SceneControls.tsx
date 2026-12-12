@@ -231,7 +231,7 @@ type ModifierChoice = "none" | "diffuser" | "reflector" | "baffle";
 
 const DEFAULT_DOF_MODEL: DofModelConfig = {
   psf_kernel: "pillbox_disk",
-  coc_blur_scale: 1.0,
+  detector_ratio: 1.0,
   field_aberration_px: 0.25,
   oblique_tilt_blur_gain: 1.0,
   coc_criterion_px: 1.5,
@@ -2492,6 +2492,37 @@ export function SceneControls() {
                         }}
                       />
                     </Field>
+                    <Field label="Pupil mag. m_p">
+                      <NumberInput
+                        value={Number((activeCam.pupil_magnification?.value ?? 1).toFixed(2))}
+                        min={0.3}
+                        max={4}
+                        step={0.1}
+                        onValueChange={(v) => {
+                          if (v === null || v <= 0) return;
+                          updateScene(
+                            (prev) => ({
+                              ...prev,
+                              rig: {
+                                ...prev.rig,
+                                cameras: prev.rig.cameras.map((c) =>
+                                  c.id === activeCam.id
+                                    ? {
+                                        ...c,
+                                        pupil_magnification: {
+                                          ...(c.pupil_magnification ?? { provenance: "assumed" as const }),
+                                          value: v,
+                                        },
+                                      }
+                                    : c,
+                                ),
+                              },
+                            }),
+                            true,
+                          );
+                        }}
+                      />
+                    </Field>
                     <Field label="Pitch (µm)">
                       <NumberInput
                         value={Number(activeCam.pixel_pitch_um.value.toFixed(2))}
@@ -2522,7 +2553,7 @@ export function SceneControls() {
                         }}
                       />
                     </Field>
-                    <Field label="Base PSF σ">
+                    <Field label="Floor σ (px)">
                       <NumberInput
                         value={Number(activeCam.psf_sigma_px.value.toFixed(2))}
                         min={0}
@@ -2737,13 +2768,13 @@ export function SceneControls() {
                             />
                           </Field>
                           <div className="grid grid-cols-2 gap-1.5">
-                            <Field label="CoC Scale">
+                            <Field label="Detector Ratio k_d">
                               <NumberInput
-                                value={Number(dof.coc_blur_scale.toFixed(2))}
+                                value={Number(dof.detector_ratio.toFixed(2))}
                                 min={0.2}
                                 max={3.0}
-                                step={0.1}
-                                onValueChange={(v) => v !== null && updateDof({ coc_blur_scale: v }, true)}
+                                step={0.02}
+                                onValueChange={(v) => v !== null && updateDof({ detector_ratio: v }, true)}
                               />
                             </Field>
                             <Field label="Tilt Blur Gain">

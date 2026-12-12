@@ -22,7 +22,7 @@ Calibration targets behave very differently at oblique angles: an E Ink display 
 ![CalibLight Surface Lab — 3D Optical Goniometer and Angular BRDF Analysis](docs/assets/surface-brdf-lab.png)
 *Virtual optical goniometer inspecting `E Ink AG` (`LayeredDielectric`) at `30°` incidence: live diffuse/specular BRDF lobes, `157 µm` cover-glass refraction parallax readout, and specular contrast-collapse plot.*
 
-### Configurable Optics, Thin-Lens DoF & Scheimpflug Focus Planes
+### Configurable Optics, Depth of Field & Scheimpflug Focus Planes
 
 Switch between **`Simple`** and **`Expert`** modes without leaving the workbench: adjust working distance, focal length, aperture (`f/2`–`f/11`), focus distance (`Focus Z`), pixel pitch, bandpass filters, polarizer orientation, Scheimpflug sensor tilts $(\tau_x, \tau_y)$, and preview the tilted **3D Plane of Sharp Focus** alongside spatially varying Circle-of-Confusion blur and cover-glass refraction shifts.
 
@@ -35,7 +35,7 @@ Switch between **`Simple`** and **`Expert`** modes without leaving the workbench
 
 - **True SI Radiometry & Multi-Wavelength LED Emission**: Exact hemispherical normalization of $\cos^m\theta$ and tabulated polar curves, inverse-square falloff, $\cos\theta_i$ incidence, linear group superposition, finite emitter area GGX highlight softening, symmetrical per-axis `(Rx, Ry, Rz)` LED aim tilting, **Dual-Bank** alternating wavelength LEDs ($\lambda_1 + \lambda_2$), and optical modifiers (diffusers, indirect reflectors, glare baffles) with strict `World` / `Rig` / `Camera` / `Target` mount frames.
 - **Explicit Multi-Layer BRDF & Polarization**: Exact $(R_s, R_p)$ Fresnel for dielectrics (Brewster extinction) and complex $(n, k)$ conductors, double-pass cover transmission, depolarizing subsurface substrates vs. polarized first-surface glare, and Snell's law cover-glass refraction parallax.
-- **Thin-Lens DoF, Oblique Tilt Blur & Scheimpflug Optics**: Brown–Conrady 5 distortion with analytic-Jacobian undistortion, OpenCV Scheimpflug homography, $\cos^4\theta$ & $f/\#$ radiometric throughput, Airy diffraction limit, Scheimpflug Plane of Sharp Focus geometry, configurable DoF kernels (`Gaussian` / `PillboxDisk`) + oblique tilted-sensor aberration blur, and 1D DoF Wedge profiling.
+- **Depth of Field, Blur & Scheimpflug Optics**: Brown–Conrady 5 distortion with analytic-Jacobian undistortion, OpenCV Scheimpflug homography, $\cos^4\theta$ & $f/\#$ radiometric throughput; focus, plane of best focus, exact defocus footprint, diffraction and the blur budget from the ecosystem's lens model [`etendue-optics`](https://github.com/VitalyVorobyev/etendue/tree/main/crates/etendue-optics) (pupil magnification included), configurable image kernels (`Gaussian` / `PillboxDisk`), and 1D DoF Wedge profiling.
 - **EMVA 1288 Sensor Pipeline & Detector Evaluation**: Spectral QE ($\text{e}^-/\gamma$), dark current, deterministic Poisson shot + Gaussian read noise, full-well clipping, CRLB edge-localization noise floor proxy, and automated matching with `ringgrid` (`CircleRefinementMethod::Photometric`) and `calib-targets` (`PuzzleBoard`).
 - **Multi-Device Fleet Evaluation & System Optimizer**: Integral pass-rate and worst-case metrics across heterogeneous camera/target rigs (with one-click Dual-Bank filter conflict fix), Nelder–Mead / coordinate-descent lighting & exposure optimization with live **Pareto frontier** trade-offs, before/after **Rust detector verification**, provenance tagging (`Measured`, `Datasheet`, `Assumed`), and `vision-calibration` JSON rig/pose import.
 
@@ -124,7 +124,7 @@ cargo run --release -p calib-light-cli -- import-rig /path/to/calib_export.json 
 
 | Path | Role |
 |---|---|
-| [`crates/calib-light-physics`](crates/calib-light-physics) | Pure physics: poses, cameras (distortion, Scheimpflug, thin-lens DoF), LED sources, multi-layer BRDF and polarization, irradiance, EMVA 1288 readout |
+| [`crates/calib-light-physics`](crates/calib-light-physics) | Pure physics: poses, cameras (distortion, Scheimpflug; focus and blur through `etendue-optics`), LED sources, multi-layer BRDF and polarization, irradiance, EMVA 1288 readout |
 | [`crates/calib-light-core`](crates/calib-light-core) | Scenes and presets, target patterns, image synthesis, sweeps, optimizers, station studies, `vision-calibration` importer |
 | [`crates/calib-light-eval`](crates/calib-light-eval) | Production Rust detector evaluation (`ringgrid` photometric & `calib-targets` PuzzleBoard) |
 | [`crates/calib-light-server`](crates/calib-light-server) | Local Axum REST API and static SPA host |

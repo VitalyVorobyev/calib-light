@@ -1,6 +1,6 @@
 # Camera Optics, DoF & Scheimpflug
 
-*Implementation: `crates/calib-light-core/src/camera.rs`, `crates/calib-light-core/src/synth.rs`*
+*Implementation: `crates/calib-light-physics/src/camera.rs` (projection), `crates/calib-light-physics/src/optics.rs` (focus and blur, through [`etendue-optics`](https://github.com/VitalyVorobyev/etendue/tree/main/crates/etendue-optics)), `crates/calib-light-core/src/synth.rs` (the image).*
 
 ---
 
@@ -37,41 +37,88 @@ where paraxial lateral magnification is $M = f / (z_C - f)$. Bandpass filters us
 
 ---
 
-## Thin-Lens Circle of Confusion & Scheimpflug Plane of Sharp Focus
+## Focus, Depth of Field and Blur: `etendue-optics`
 
-When **Depth of Field (`enable_dof`)** is active with nominal on-axis focus distance $s_0$, let the conjugate image distances be $s'_0 = \frac{f s_0}{s_0 - f}$ and $z' = \frac{f z}{z - f}$, and entrance-pupil diameter $D = f/N$.
+CalibLight has no lens, focus or blur formulas of its own. They come from the ecosystem's lens and
+blur model, the crate `etendue-optics` (ADR 0006), and the derivations are on etendue's
+[Defocus and the blur budget](https://vitalyvorobyev.github.io/etendue/models/blur.html) page.
+`calib_light_physics::optics` builds the crate's camera from a `CameraSpec` and adds only what the
+crate does not own.
 
-From row 2 of $R_{xy}$, the tilted sensor plane normal in camera coordinates has slopes:
+### The camera as the crate sees it
+
+| `CameraSpec` | etendue-optics |
+|---|---|
+| `focal_length_mm`, `f_number` | `Lens::new(f, N)`: an ideal thin lens (no principal-plane gap) |
+| `pupil_magnification` (default 1) | `.with_pupil_magnification(m_p)`: the entrance pupil at `e = f (1 − 1/m_p)` |
+| `focus_distance_m` | measured from the entrance pupil: `FocusReference::EntrancePupil` |
+| `sensor_tilt` (calibrated tilt τ′) | physical tilt `physical_tilt_from_model(τ′, m_p)` |
+| `pixel_pitch_um`, `cx`, `cy` | the sensor |
+| `psf_sigma_px` | the blur floor `σ_floor` |
+| `dof_model.detector_ratio` | the detector constant `k_d` |
+
+The camera frame's origin is the centre of projection, which is the entrance pupil; the crate's
+mechanical frame has the same axes and its origin at the image plane, so a point moves by the
+pupil's axial position and nothing else. With `m_p = 1` the pupils are at the lens and the focus
+distance is the thin lens's object distance, as before.
+
+### What it gives
+
+- **The circle of confusion** `c` (px): `4σ` of the exact geometric defocus footprint, the exit pupil
+  projected through the point's image onto the (tilted) sensor. On an untilted sensor it is the
+  thin-lens disc `(f/N) |z′ − s′₀| / z′`, unchanged from the old model to about 1e-12 px. On a tilted
+  sensor it replaces the old first-order form and its empirical oblique factor, which overstated it.
+  `in_focus_fraction`, the CoC maps and the work-volume focus masks use it against
+  `coc_criterion_px`.
+- **The plane of best focus**: the conjugate of the sensor plane (Scheimpflug and hinge rule). With
+  `m_p = 1` it is the old plane of sharp focus. Pupil magnification tilts it further: a real
+  Scheimpflug camera needs `m_p ≈ 2.2–3` to put it where its blur shows it.
+- **The depth of field**: along the axis, from the exact disc, and the 3D near and far limits. On a
+  tilted sensor these are the planes through the points where the crate's CoC meets the limit on the
+  axis and on two off-axis rays.
+- **Diffraction**: the Airy pattern's best-fit Gaussian, `σ_airy = 0.42 λ N_w / p`, with the working
+  f-number `N_w = N (1 + M / m_p)`.
+
+### The blur of a point
+
+A point's blur is a covariance Σ (px²) in calibration-rs's detector vocabulary (`PointBlur`: the
+pixel's `1/12` included, `σ = √(tr Σ / 2)`):
 
 $$
-t_x = \frac{\sin\tau_y}{\cos\tau_x\cos\tau_y}, \qquad t_y = -\tan\tau_x, \qquad n_{s,z} = \cos\tau_x\cos\tau_y.
+\Sigma = \underbrace{k_d^2\,\Sigma_{\text{defocus}} + \left(\sigma_{\text{airy}}^2 + \sigma_{\text{floor}}^2 + \tfrac{1}{12}\right) I}_{\text{etendue-optics' blur budget}} \;+\; \underbrace{\left(\sigma_{\text{field}}^2 + \sigma_{\text{cra}}^2\right) I}_{\text{CalibLight's additions}}.
 $$
 
-Along normalized ray $(x_n, y_n, 1)$, the tilted sensor sits at image distance $z'_s = s'_0 / (1 + t_x x_n + t_y y_n)$. The thin-lens Circle-of-Confusion (CoC) diameter on the sensor in pixels is therefore:
+- $\Sigma_{\text{defocus}}$ is the footprint's second moment. A uniform disc of diameter $c$ has
+  $\sigma = c/4$. The old model used $\kappa c$ with $\kappa = 0.38$ (pillbox) or $0.30$ (Gaussian);
+  $\kappa$ is gone.
+- $k_d$ (`detector_ratio`, default 1) is the ratio of the σ a detector reads off a defocused
+  feature to the footprint's second-moment σ. An edge fit on a uniform disc reads about $0.27c$
+  ($k_d \approx 1.08$). The ratio depends on the target and the detector, so it is a setting, not a
+  constant.
+- $\sigma_{\text{field}} = $ `field_aberration_px` $\cdot\, r^2$ ($r$ the image radius over the half
+  diagonal) is an empirical off-axis aberration; the crate's lens is ideal.
+- $\sigma_{\text{cra}} = 0.55\,g\,\sqrt{1 - n_z}\,\tan\alpha$ is an empirical softness of a tilted
+  sensor at oblique chief-ray angles (microlenses, cover glass), with $g$ the
+  `oblique_tilt_blur_gain`, $n$ the sensor normal and $\alpha$ the chief ray's angle to it.
 
-$$
-c_{\text{px}}(x_n, y_n, z) = \frac{D}{p \, n_{s,z}} \, \frac{|z' - z'_s|}{z'}.
-$$
+`mean_psf_sigma_px` and `max_psf_sigma_px` in the image metrics are this σ. `diffraction_sigma_px`
+is $\sigma_{\text{airy}}$. With DoF disabled a point has only the floor and the pixel.
 
-Setting $z' = z'_s$ directly yields the exact **3D Plane of Sharp Focus (PoSF)** in camera coordinates:
+### The image kernel, and how far it is from the model
 
-$$
-\frac{z}{s_0} - \frac{t_x}{s'_0}\,x - \frac{t_y}{s'_0}\,y = 1, \qquad
-\tan\psi = \frac{\sqrt{t_x^2 + t_y^2}}{M}.
-$$
+The renderer integrates each pixel over its area (supersampling), so the pixel's `1/12` is already in
+the image. The convolution therefore takes the optical part $\Sigma - I/12$, as σ along $u$ and
+along $v$. It is an approximation of the PSF until etendue-synth's shared image operator replaces it:
 
-Because $M \ll 1$ for close-range calibration (e.g., $M \approx 0.068$ at $134\text{ mm}$ with $f = 8.6\text{ mm}$), a moderate sensor tilt $\tau_y = 14.8^\circ$ tilts the 3D PoSF by $\psi \approx 75.5^\circ$ (the hinge rule), aligning sharp focus across angled ring cameras!
+| Approximation | Size on the presets |
+|---|---|
+| **Shape.** `PillboxDisk` is a super-Gaussian $e^{-x^4 / (2 (1.2 σ)^4)}$ per axis, separable. Its second moment is $0.83\,σ$ for $σ ≥ 1$ px, and smaller below that (0.40 σ at 0.5 px; at 0.3 px it is a single sample). `Gaussian` is within 1–1.3 % of $σ$ for $σ ≥ 0.75$ px. | the pillbox image is 17 % sharper than the model |
+| **Separable, axis-aligned.** The off-diagonal term of Σ is dropped. | $\lvert ρ \rvert ≤ 0.055$ on the Scheimpflug preset, 0 untilted |
+| **One anisotropy per image.** The multi-level stack blends per pixel on the mean σ and applies one $σ_u/σ_v$ ratio to the whole image. | $σ_u/σ_v$ 0.96–1.11 on the Scheimpflug preset |
+| **Cap.** σ is capped at 24 px per axis (`MAX_KERNEL_SIGMA_PX`). A point the lens cannot image gets the cap. | not reached on the presets |
 
----
+The parity measurement (`docs/etendue_optics_parity.md`) has the per-preset numbers.
 
-## Diffraction, Oblique Tilt Blur & Spatially Varying PSF Stack
-
-At every target pixel, CalibLight combines baseline lens/sampling blur $\sigma_0$, Airy disk diffraction $\sigma_{\text{diff}} \approx 0.42\,\lambda_{\mu\text{m}}\,N / p_{\mu\text{m}}$, uniform CoC second-moment $\sigma_{\text{CoC}} = c_{\text{px}} / 4$, and optional oblique-incidence distortion/aberration blur $\sigma_{\text{oblique}}$ (configured via `DofModelConfig`, choosing between `Gaussian` vs. `PillboxDisk` CoC kernel and scaling off-axis/tilted-plane defocus degradation) in quadrature:
-
-$$
-\sigma_{\text{eff}}(u, v) = \sqrt{\sigma_0^2 + \sigma_{\text{diff}}^2 + \left(\kappa_{\text{CoC}}\,c_{\text{px}}(u, v)\right)^2 + \sigma_{\text{oblique}}^2(u, v)}.
-$$
-
-In addition to per-pose metrics (`coc_p95_px`, `dof_pass`), CalibLight evaluates focus depth across a swept 1D target depth/tilt profile (**DoF Wedge**) and across multi-device calibration fleets.
-
-To apply spatially varying defocus quickly without artifact seams, the PSF stack builds multi-scale blur levels using the semigroup property ($\sigma_{\Delta,k} = \sqrt{\sigma_k^2 - \sigma_{k-1}^2}$) and linearly interpolates each pixel between its bracketing blur levels.
+To apply spatially varying defocus without seams, the stack builds blur levels using the semigroup
+property ($\sigma_{\Delta,k} = \sqrt{\sigma_k^2 - \sigma_{k-1}^2}$) and interpolates each pixel
+linearly between its bracketing levels.

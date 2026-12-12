@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { toast } from "@vitavision/ui";
 import { api } from "../api/client";
+import { upgradeLegacyScene } from "../api/legacy";
 import type {
   AnnularStationDesign,
   BrdfEvalReport,
@@ -56,7 +57,8 @@ function readCustomPresets(): CustomPresetRecord[] {
     const raw = localStorage.getItem(CUSTOM_PRESETS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as CustomPresetRecord[];
-    return Array.isArray(parsed) ? parsed : [];
+    // Presets saved by older Studio builds carry pre-version-2 names.
+    return Array.isArray(parsed) ? parsed.map((p) => ({ ...p, scene: upgradeLegacyScene(p.scene) })) : [];
   } catch {
     return [];
   }
@@ -253,7 +255,7 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
   stationDesign: {
     id: "annular_bowl_405",
     name: "Indirect Annular Bowl (405 nm, 8x2)",
-    mount: { frame: "rig" },
+    mount: { kind: "rig" },
     family: {
       kind: "annular_bowl",
       inner_radius_m: 0.134,
@@ -1089,7 +1091,7 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
           name: `S${s} B${b}`,
           group_id: `s${s}_b${b}`,
           enabled: d > 0.001,
-          mount: { frame: "rig" as const },
+          mount: { kind: "rig" as const },
           position_m: [bank.radius_m * Math.cos(phi), bank.radius_m * Math.sin(phi), bank.z_m] as [
             number,
             number,
@@ -1139,7 +1141,7 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
               kind: "baffle" as const,
               id: "annular_lip",
               enabled: true,
-              mount: { frame: "rig" as const },
+              mount: { kind: "rig" as const },
               z_min_m: design.baffle.z_bottom_m,
               z_max_m: design.baffle.z_top_m,
               inner_radius_m: design.baffle.inner_radius_m,
@@ -1151,7 +1153,7 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
         kind: "reflector" as const,
         id: "annular_reflector",
         enabled: fam.kind !== "direct_ring_reference",
-        mount: { frame: "rig" as const },
+        mount: { kind: "rig" as const },
         shape: "dome_canopy" as const,
         radius_m: rOut,
         z_m: reflZ,

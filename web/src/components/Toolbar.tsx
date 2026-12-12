@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Button, Dialog, Field, SegmentedControl, ThemeToggle, toast } from "@vitavision/ui";
 import { Download, FolderOpen, Upload } from "lucide-react";
 import { api } from "../api/client";
+import { upgradeLegacyScene } from "../api/legacy";
 import { useCalibLightStore } from "../store/useCalibLightStore";
 import type { SceneConfig } from "../types/api";
 
@@ -29,10 +30,11 @@ export function Toolbar() {
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as SceneConfig;
-      if (!parsed.rig?.cameras || !parsed.lighting?.sources) {
+      const raw = JSON.parse(text) as SceneConfig;
+      if (!raw.rig?.cameras || !raw.lighting?.sources) {
         throw new Error("File does not look like a CalibLight SceneConfig");
       }
+      const parsed = upgradeLegacyScene(raw);
       setScene(parsed, true);
       toast({ title: `Loaded scene: ${parsed.name}`, tone: "success" });
     } catch (err) {

@@ -57,8 +57,8 @@ export function PresetManagerDialog({ open, onOpenChange }: PresetManagerDialogP
       setFocalMm(Number(c0.focal_length_mm.value.toFixed(1)));
       setFNum(Number(c0.f_number.value.toFixed(1)));
       setTiltDeg(
-        c0.sensor_tilt.kind === "scheimpflug"
-          ? Number(((c0.sensor_tilt.tilt_y_rad * 180) / Math.PI).toFixed(1))
+        c0.sensor_tilt.type === "scheimpflug"
+          ? Number(((c0.sensor_tilt.tilt_y * 180) / Math.PI).toFixed(1))
           : 0,
       );
       setBandpassChoice(c0.filter.kind === "bandpass" ? String(c0.filter.center_nm) : "none");

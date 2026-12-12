@@ -269,7 +269,7 @@ fn acceptance_calibration_roundtrip_noiseless_and_bias_detection() {
             for feat in compiled.ground_truth_features() {
                 let p_w = p_iso.transform_point(&Point3::from(feat.position_target_m));
                 if let Some([u, v]) =
-                    cam.project_world([p_w.x, p_w.y, p_w.z], &gt_rig.rig_se3_world)
+                    cam.project_world([p_w.x, p_w.y, p_w.z], &gt_rig.world_se3_rig)
                     && u >= 4.0
                     && v >= 4.0
                     && u <= f64::from(cam.width_px) - 4.0

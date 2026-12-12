@@ -540,7 +540,7 @@ fn reference_light(
         .to_isometry()
         .translation
         .vector;
-    let cam_iso = camera.world_se3_cam(&rig_in.rig.rig_se3_world);
+    let cam_iso = camera.world_se3_cam(&rig_in.rig.world_se3_rig);
     let p_cam = cam_iso.inverse_transform_point(&nalgebra::Point3::from(centre));
     let mut unit = camera.clone();
     unit.exposure_ms = 1.0;

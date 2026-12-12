@@ -95,8 +95,8 @@ pub fn ray_hits_baffle_with_eps(
     baffle: &ResolvedBaffle,
     t_eps: f64,
 ) -> bool {
-    let a = baffle.world_to_local.transform_point(&p0_world);
-    let b = baffle.world_to_local.transform_point(&p1_world);
+    let a = baffle.local_se3_world.transform_point(&p0_world);
+    let b = baffle.local_se3_world.transform_point(&p1_world);
     let d = b - a;
     let z0 = baffle.z_min_m;
     let z1 = baffle.z_max_m;

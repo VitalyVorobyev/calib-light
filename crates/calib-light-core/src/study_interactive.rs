@@ -504,7 +504,7 @@ impl CameraGeometry {
     /// them (`T_station_from_rig = T_world_from_mount⁻¹ · T_world_from_rig`). A target-mounted
     /// design is drawn with the target at the station origin.
     fn of_rig(design: &AnnularStationDesign, rig: &CameraRig) -> Vec<Self> {
-        let rig_iso = rig.rig_se3_world.to_isometry();
+        let rig_iso = rig.world_se3_rig.to_isometry();
         let mount_iso = design
             .mount
             .to_world_isometry(&rig_iso, &rig.cameras, &Isometry3::identity())

@@ -119,12 +119,12 @@ fn check_roi_saturated_and_glare(synth: &SyntheticImage, uv: [f64; 2]) -> (bool,
 fn filter_visible_gt_features(
     synth: &SyntheticImage,
     cam: &CameraSpec,
-    rig_se3_world: &Pose3,
+    world_se3_rig: &Pose3,
     target_pose: &Pose3,
     occluders: &[PreparedOccluder],
 ) -> Vec<TargetFeatureGt> {
     let target_iso = target_pose.to_isometry();
-    let pupil = cam.entrance_pupil_world(rig_se3_world);
+    let pupil = cam.entrance_pupil_world(world_se3_rig);
     let w = f64::from(cam.width_px);
     let h = f64::from(cam.height_px);
     let mut out = Vec::new();
@@ -263,7 +263,7 @@ pub fn verify_station_detectors(
                     );
                     let sources = transport.to_render_sources_for_pose(
                         design,
-                        &rig_in.rig.rig_se3_world,
+                        &rig_in.rig.world_se3_rig,
                         &rig_in.rig.cameras,
                         pose,
                         &vec![0.5; transport.linear_model.n_channels()],
@@ -293,7 +293,7 @@ pub fn verify_station_detectors(
                         );
                         let sources = transport.to_render_sources_for_pose(
                             design,
-                            &rig_in.rig.rig_se3_world,
+                            &rig_in.rig.world_se3_rig,
                             &rig_in.rig.cameras,
                             pose,
                             &sc.quantized_drives,
@@ -317,7 +317,7 @@ pub fn verify_station_detectors(
                     let vis_gt = filter_visible_gt_features(
                         &shot_reports[0].1,
                         base_cam,
-                        &rig_in.rig.rig_se3_world,
+                        &rig_in.rig.world_se3_rig,
                         pose,
                         &occluders,
                     );

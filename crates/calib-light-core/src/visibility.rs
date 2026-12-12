@@ -38,14 +38,14 @@ pub enum PreparedOccluder {
     AnnularCylinder(ResolvedBaffle),
     SolidCylinder {
         id: String,
-        world_to_local: Isometry3<f64>,
+        local_se3_world: Isometry3<f64>,
         z_min_m: f64,
         z_max_m: f64,
         radius_m: f64,
     },
     TriangleMesh {
         id: String,
-        world_to_local: Isometry3<f64>,
+        local_se3_world: Isometry3<f64>,
         aabb_min: [f64; 3],
         aabb_max: [f64; 3],
         triangles: Vec<OccluderTriangle>,
@@ -72,7 +72,7 @@ impl PreparedOccluder {
                 outer_radius_m,
             } => PreparedOccluder::AnnularCylinder(ResolvedBaffle {
                 id: id.clone(),
-                world_to_local: world_pose.to_isometry().inverse(),
+                local_se3_world: world_pose.to_isometry().inverse(),
                 z_min_m: z_min_m.min(*z_max_m),
                 z_max_m: z_min_m.max(*z_max_m),
                 inner_radius_m: inner_radius_m.min(*outer_radius_m).max(0.001),
@@ -86,7 +86,7 @@ impl PreparedOccluder {
                 radius_m,
             } => PreparedOccluder::SolidCylinder {
                 id: id.clone(),
-                world_to_local: world_pose.to_isometry().inverse(),
+                local_se3_world: world_pose.to_isometry().inverse(),
                 z_min_m: z_min_m.min(*z_max_m),
                 z_max_m: z_min_m.max(*z_max_m),
                 radius_m: radius_m.max(0.001),
@@ -112,7 +112,7 @@ impl PreparedOccluder {
                 }
                 PreparedOccluder::TriangleMesh {
                     id: id.clone(),
-                    world_to_local: world_pose.to_isometry().inverse(),
+                    local_se3_world: world_pose.to_isometry().inverse(),
                     aabb_min,
                     aabb_max,
                     triangles: triangles.clone(),
@@ -214,14 +214,14 @@ fn segment_hits_aabb(
 fn segment_hits_solid_cylinder(
     p0_world: Point3<f64>,
     p1_world: Point3<f64>,
-    world_to_local: &Isometry3<f64>,
+    local_se3_world: &Isometry3<f64>,
     z_min_m: f64,
     z_max_m: f64,
     radius_m: f64,
     t_eps: f64,
 ) -> bool {
-    let a = world_to_local.transform_point(&p0_world);
-    let b = world_to_local.transform_point(&p1_world);
+    let a = local_se3_world.transform_point(&p0_world);
+    let b = local_se3_world.transform_point(&p1_world);
     let d = b - a;
 
     // Lateral cylinder surface x^2 + y^2 = r^2
@@ -274,7 +274,7 @@ pub fn segment_hits_prepared_occluder(
             crate::radiometry::ray_hits_baffle_with_eps(p0_world, p1_world, b, t_eps)
         }
         PreparedOccluder::SolidCylinder {
-            world_to_local,
+            local_se3_world,
             z_min_m,
             z_max_m,
             radius_m,
@@ -282,21 +282,21 @@ pub fn segment_hits_prepared_occluder(
         } => segment_hits_solid_cylinder(
             p0_world,
             p1_world,
-            world_to_local,
+            local_se3_world,
             *z_min_m,
             *z_max_m,
             *radius_m,
             t_eps,
         ),
         PreparedOccluder::TriangleMesh {
-            world_to_local,
+            local_se3_world,
             aabb_min,
             aabb_max,
             triangles,
             ..
         } => {
-            let a = world_to_local.transform_point(&p0_world);
-            let b = world_to_local.transform_point(&p1_world);
+            let a = local_se3_world.transform_point(&p0_world);
+            let b = local_se3_world.transform_point(&p1_world);
             let d = b - a;
             if !segment_hits_aabb(a, d, *aabb_min, *aabb_max, t_eps) {
                 return false;
@@ -452,7 +452,7 @@ pub fn build_pose_occluders(
     target_h_m: f64,
     tool: &ToolEnvelopeSpec,
 ) -> Vec<PreparedOccluder> {
-    let rig_iso = rig.rig_se3_world.to_isometry();
+    let rig_iso = rig.world_se3_rig.to_isometry();
     let target_iso = target_pose.to_isometry();
     let mount_iso = design
         .mount
@@ -463,7 +463,7 @@ pub fn build_pose_occluders(
     for occ in &resolved.local_occluders {
         out.push(PreparedOccluder::from_local_occluder(occ, &mount_iso));
     }
-    for occ in camera_housing_occluders(rig, &rig.rig_se3_world) {
+    for occ in camera_housing_occluders(rig, &rig.world_se3_rig) {
         out.push(PreparedOccluder::from_occluder(&occ));
     }
     for occ in target_and_tool_occluders(target_pose, target_w_m, target_h_m, tool) {
@@ -511,7 +511,7 @@ pub fn evaluate_station_visibility_diagnostics(
     target_h_m: f64,
     tool: &ToolEnvelopeSpec,
 ) -> StationVisibilityDiagnostics {
-    let rig_iso = rig.rig_se3_world.to_isometry();
+    let rig_iso = rig.world_se3_rig.to_isometry();
     let target_iso = target_pose.to_isometry();
     let mount_iso = design
         .mount
@@ -599,8 +599,8 @@ pub fn evaluate_station_visibility_diagnostics(
     let mut max_stray = 0.0_f64;
 
     for cam in &rig.cameras {
-        let pupil = cam.entrance_pupil_world(&rig.rig_se3_world);
-        let w_c = cam.world_se3_cam(&rig.rig_se3_world);
+        let pupil = cam.entrance_pupil_world(&rig.world_se3_rig);
+        let w_c = cam.world_se3_cam(&rig.world_se3_rig);
         let cam_z = (w_c.rotation * Vector3::z()).normalize();
 
         let mut pupil_hits = 0_usize;
@@ -651,7 +651,7 @@ pub fn evaluate_station_visibility_diagnostics(
                 let fx = ((ix as f64) + 0.5) / 4.0 - 0.5;
                 let p_t =
                     target_iso.transform_point(&Point3::new(fx * target_w_m, fy * target_h_m, 0.0));
-                if let Some([u, v]) = cam.project_world([p_t.x, p_t.y, p_t.z], &rig.rig_se3_world)
+                if let Some([u, v]) = cam.project_world([p_t.x, p_t.y, p_t.z], &rig.world_se3_rig)
                     && u >= 1.0
                     && u <= f64::from(cam.width_px) - 1.0
                     && v >= 1.0

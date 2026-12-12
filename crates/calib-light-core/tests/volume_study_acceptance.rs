@@ -93,7 +93,7 @@ fn upward_rig_input(
         weight: 1.0,
         rig: CameraRig {
             name: "upward".into(),
-            rig_se3_world: Pose3::identity(),
+            world_se3_rig: Pose3::identity(),
             cameras: vec![cam],
         },
         target: TargetSpec {
@@ -128,7 +128,7 @@ fn row_e_per_radiance(tr: &StationTransport, rig_in: &RigStationInput, row: usiz
     let [x, y] = id.sample_target_xy_m;
     let p = pose.transform_point(&Point3::new(x, y, 0.0));
     let cam = &rig_in.rig.cameras[0];
-    let w_se3_cam = cam.world_se3_cam(&rig_in.rig.rig_se3_world);
+    let w_se3_cam = cam.world_se3_cam(&rig_in.rig.world_se3_rig);
     let to_cam = Point3::from(w_se3_cam.translation.vector) - p;
     let dist = to_cam.norm();
     let dir_cam = (w_se3_cam.rotation.inverse() * (-to_cam / dist)).normalize();
@@ -149,7 +149,7 @@ fn row_view_angle(tr: &StationTransport, rig_in: &RigStationInput, row: usize) -
     let p = pose.transform_point(&Point3::new(x, y, 0.0));
     let n = pose.rotation * Vector3::new(0.0, 0.0, -1.0);
     let cam_origin = rig_in.rig.cameras[0]
-        .world_se3_cam(&rig_in.rig.rig_se3_world)
+        .world_se3_cam(&rig_in.rig.world_se3_rig)
         .translation
         .vector;
     let wo = (Point3::from(cam_origin) - p).normalize();

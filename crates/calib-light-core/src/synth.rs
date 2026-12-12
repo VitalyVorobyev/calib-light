@@ -286,7 +286,7 @@ pub fn render_camera_image(
 ) -> Result<SyntheticImage, CoreError> {
     let resolved = resolve_world_lighting(
         &scene.lighting,
-        &scene.rig.rig_se3_world,
+        &scene.rig.world_se3_rig,
         &scene.rig.cameras,
         target_pose,
     );
@@ -427,7 +427,7 @@ where
     let target_origin = target_iso.translation.vector;
     let n_world = (target_iso.rotation * Vector3::new(0.0, 0.0, -1.0)).normalize();
 
-    let world_se3_cam = camera.world_se3_cam(&scene.rig.rig_se3_world);
+    let world_se3_cam = camera.world_se3_cam(&scene.rig.world_se3_rig);
     let cam_origin = Point3::from(world_se3_cam.translation.vector);
 
     let ambient_w_m2 = scene.lighting.ambient.irradiance_w_m2.value.max(0.0);
@@ -701,7 +701,7 @@ where
             continue;
         }
         if let Some([u, v]) =
-            camera.project_world([p_world.x, p_world.y, p_world.z], &scene.rig.rig_se3_world)
+            camera.project_world([p_world.x, p_world.y, p_world.z], &scene.rig.world_se3_rig)
             && u >= 2.0
             && u <= (w as f64 - 2.0)
             && v >= 2.0

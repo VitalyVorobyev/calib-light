@@ -212,7 +212,7 @@ fn eval_camera_pose_samples(
     let (w_m, h_m) = scene.target_dimensions_m();
     let target_iso = named_pose.pose.to_isometry();
     let n_world = (target_iso.rotation * Vector3::new(0.0, 0.0, -1.0)).normalize();
-    let world_se3_cam = cam.world_se3_cam(&scene.rig.rig_se3_world);
+    let world_se3_cam = cam.world_se3_cam(&scene.rig.world_se3_rig);
     let cam_origin = Point3::from(world_se3_cam.translation.vector);
     let cam_rot_inv = world_se3_cam.rotation.inverse();
     let ambient_w_m2 = scene.lighting.ambient.irradiance_w_m2.value.max(0.0);
@@ -247,7 +247,7 @@ fn eval_camera_pose_samples(
                 continue;
             }
             let Some([u, v]) =
-                cam.project_world([p_world.x, p_world.y, p_world.z], &scene.rig.rig_se3_world)
+                cam.project_world([p_world.x, p_world.y, p_world.z], &scene.rig.world_se3_rig)
             else {
                 continue;
             };
@@ -353,7 +353,7 @@ pub fn evaluate_scene_fast_proxy(
     for np in &poses {
         let resolved = resolve_world_lighting(
             &scene.lighting,
-            &scene.rig.rig_se3_world,
+            &scene.rig.world_se3_rig,
             &scene.rig.cameras,
             &np.pose,
         );

@@ -26,7 +26,7 @@ pub fn compute_target_irradiance(
 
     let resolved = resolve_world_lighting(
         &scene.lighting,
-        &scene.rig.rig_se3_world,
+        &scene.rig.world_se3_rig,
         &scene.rig.cameras,
         target_pose,
     );

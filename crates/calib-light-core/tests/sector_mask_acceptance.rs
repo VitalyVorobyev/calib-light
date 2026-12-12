@@ -1061,10 +1061,10 @@ fn frustum_culls_target_points_outside_the_view() {
 #[test]
 fn camera_spec_adapter_builds_pupil_and_conservative_frustum() {
     let spec = imx287_with_8mm_smount("cam0", "IMX287");
-    let rig_se3_world = Pose3::identity(); // camera +Z (forward) = station +Z (up)
-    let cam = MaskCamera::from_camera_spec(&spec, &rig_se3_world).unwrap();
+    let world_se3_rig = Pose3::identity(); // camera +Z (forward) = station +Z (up)
+    let cam = MaskCamera::from_camera_spec(&spec, &world_se3_rig).unwrap();
     assert_eq!(cam.id, "cam0");
-    let pupil = spec.entrance_pupil_world(&rig_se3_world);
+    let pupil = spec.entrance_pupil_world(&world_se3_rig);
     assert_eq!(cam.pupil_station_m, [pupil.x, pupil.y, pupil.z]);
     let MaskFov::Frustum {
         tan_x_bounds,
@@ -1084,7 +1084,7 @@ fn camera_spec_adapter_builds_pupil_and_conservative_frustum() {
         (spec.width_px as f64 - 1.0, spec.height_px as f64 - 1.0),
     ] {
         let (o, d) = spec
-            .unproject_pixel_world_ray(u, v, &rig_se3_world)
+            .unproject_pixel_world_ray(u, v, &world_se3_rig)
             .unwrap();
         let p = [o[0] + 0.3 * d[0], o[1] + 0.3 * d[1], o[2] + 0.3 * d[2]];
         assert!(cam.fov.contains(p), "pixel ({u}, {v})");

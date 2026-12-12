@@ -108,6 +108,24 @@ mod tests {
     }
 
     #[test]
+    fn camera_rig_reads_the_old_rig_pose_name_and_writes_the_new_one() {
+        let pose = Pose3::from_xyz_deg_translation(10.0, -20.0, 30.0, [0.1, -0.2, 0.3]);
+        let old = serde_json::json!({
+            "name": "r",
+            "rig_se3_world": pose,
+            "cameras": [],
+        });
+        let rig: CameraRig = serde_json::from_value(old).expect("old field name parses");
+        assert_eq!(rig.world_se3_rig, pose);
+        let written = serde_json::to_value(&rig).expect("serializes");
+        assert!(written.get("rig_se3_world").is_none());
+        assert_eq!(
+            serde_json::from_value::<Pose3>(written["world_se3_rig"].clone()).expect("pose"),
+            pose
+        );
+    }
+
+    #[test]
     fn emva1288_readout_respects_linearity_and_saturation() {
         let cam = imx287_with_8mm_smount("c0", "Test Cam");
         let mut rng = StdRng::seed_from_u64(42);

@@ -21,3 +21,7 @@ Real calibration setups span single upward-looking cameras, stereo pairs, tri-ca
 ## Amendment (2026-12-12): transform names follow `a_se3_b`
 
 The rig pose of decision 1 was named `rig_se3_world` although it maps Rig coordinates to World ($T_{W \leftarrow R}$). Under the `a_se3_b` rule shared with calibration-rs (ADR 0009) and etendue, `a_se3_b` maps `b` to `a`, so the field is renamed `world_se3_rig`. The value is unchanged; scene files that carry `rig_se3_world` are still read (serde alias) and are written with the new name. `cam_se3_rig` already followed the rule. The book's Conventions chapter is the reference for frames and names.
+
+## Amendment (2026-12-12): camera parameters serialize like calibration-rs's
+
+`DistortionModel` and `SensorTilt` serialize like calibration-rs's `DistortionParams` and `SensorParams`: tagged on `type` (was `kind`), and the Scheimpflug tilts of decision 2 are `tilt_x`/`tilt_y` in radians (were `tilt_x_rad`/`tilt_y_rad`; OpenCV's `tau_x`/`tau_y` are read too). A calibration-rs camera's `distortion` and `sensor` blocks therefore paste into a `CameraSpec`. Scene schema version 2; version-1 files are still read and are written in the new form. The book's Conventions chapter lists the renamed names and what still differs from a calibration-rs camera block.

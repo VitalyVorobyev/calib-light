@@ -1,3 +1,16 @@
+//! CalibLight simulation: scenes and presets, analytic calibration-target patterns, image
+//! synthesis, pose sweeps and metrics, optimizers, the `vision-calibration` importer and the
+//! station studies, on top of the physics of `calib-light-physics` (re-exported below).
+//!
+//! # Conventions
+//!
+//! Transforms are named `a_se3_b` and map `b` coordinates to `a` (`world_se3_rig`,
+//! `cam_se3_rig`, `world_se3_target`, `station_se3_target`); poses serialize as
+//! `{"rotation": [qx, qy, qz, qw], "translation": [tx, ty, tz]}` in metres; cameras are OpenCV
+//! (`+X` right, `+Y` down, `+Z` forward). The planar target frame (centred, `+Y` print-down,
+//! front face `−Z`) and its conversion to the etendue/lab-ui target frame are in
+//! [`target_frame`]. The book's *Conventions* chapter is the full reference.
+
 pub use calib_light_physics::{camera, error, geometry, material, sensor, source, units};
 
 pub mod annular_geom;
@@ -29,6 +42,7 @@ pub mod study_sensor;
 pub mod study_volume;
 pub mod suite;
 pub mod synth;
+pub mod target_frame;
 pub mod transport;
 pub mod visibility;
 pub mod volume_field;

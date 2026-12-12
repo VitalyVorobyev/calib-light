@@ -68,6 +68,7 @@ use serde::{Deserialize, Serialize};
 use crate::camera::CameraSpec;
 use crate::error::CoreError;
 use crate::geometry::Pose3;
+use crate::target_frame::TARGET_FRONT_NORMAL;
 
 /// Clearance reported for a cell that no specular cone constrains, in degrees.
 ///
@@ -584,9 +585,10 @@ impl MaskTarget {
             .collect()
     }
 
-    /// Unit front-face normal in the station frame (the image of target `(0, 0, −1)`).
+    /// Unit front-face normal in the station frame (the image of [`TARGET_FRONT_NORMAL`]).
     pub fn front_normal_station(&self) -> [f64; 3] {
-        self.station_se3_target.transform_vector([0.0, 0.0, -1.0])
+        self.station_se3_target
+            .transform_vector(TARGET_FRONT_NORMAL)
     }
 
     fn validate(&self) -> Result<(), CoreError> {

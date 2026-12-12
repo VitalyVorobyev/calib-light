@@ -6,6 +6,7 @@ use crate::camera::CameraRig;
 use crate::geometry::Pose3;
 use crate::material::TargetMaterial;
 use crate::source::{BeamProfile, PolarizationState};
+use crate::target_frame::TARGET_FRONT_NORMAL;
 use crate::transport::StationTransport;
 use crate::visibility::{SegmentClass, build_pose_occluders, query_segment_visibility};
 use crate::work_volume::ToolEnvelopeSpec;
@@ -138,7 +139,7 @@ pub fn evaluate_exclusion_analysis(
 
     for &(pose_id, pose_idx, target_pose) in poses {
         let target_iso = target_pose.to_isometry();
-        let n_world = (target_iso.rotation * Vector3::new(0.0, 0.0, -1.0)).normalize();
+        let n_world = (target_iso.rotation * Vector3::from(TARGET_FRONT_NORMAL)).normalize();
         let rig_iso = rig.world_se3_rig.to_isometry();
         let mount_iso = design
             .mount

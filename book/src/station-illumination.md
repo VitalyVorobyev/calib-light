@@ -15,7 +15,7 @@ Everything in a station study is expressed in the **station frame** (metres, deg
 - The station $Z$ axis is the axis of the table. It points away from the sensor, toward the working volume ("up" in `study_volume.rs` and `study_sensor.rs`). The sensor looks along $+Z$ and its pupils lie near $z = 0$, inside the central hole.
 - Azimuth is measured from $+X$ toward $+Y$.
 - Cameras use the OpenCV convention ($+X$ right, $+Y$ down, $+Z$ forward). A camera's placement in the station frame is `station_se3_camera` = $T_{\text{station}\leftarrow\text{camera}}$.
-- The target's active area is a `width × height` rectangle centred on the origin of the target $XY$ plane. Its front (reflective) face normal is $(0, 0, -1)$ in the target frame, so an untilted target faces the sensor. `station_se3_target` = $T_{\text{station}\leftarrow\text{target}}$ maps target points into the station frame.
+- The target's active area is a `width × height` rectangle centred on the origin of the target $XY$ plane. Its front (reflective) face normal is $(0, 0, -1)$ in the target frame, so an untilted target faces the sensor. `station_se3_target` = $T_{\text{station}\leftarrow\text{target}}$ maps target points into the station frame. Frames and names follow [Conventions](conventions.md).
 
 ### The flat sector table
 
@@ -176,7 +176,7 @@ pub fn compute_sector_mask(
 |---|---|---|
 | `SectorTableLayout` | `inner_radius_m`, `outer_radius_m`, `z_m`, `n_sectors`, `n_rings`, `ring_split_radii_m`, `rotate_rz_deg` | Usually taken from `design.family.sector_table_layout()`. Helpers: `n_cells`, `cell_index`, `cell_sector_ring`, `cell_of_point`, `cell_area_m2`, `ring_boundaries_m`. |
 | `MaskTarget` | `station_se3_target: Pose3`, `width_m`, `height_m`, `grid: [nx, ny]` | Sample points are the uniform grid together with $\{-\tfrac12, 0, +\tfrac12\}\cdot$extent on each axis, so corners, edge midpoints and the centre are always included. The default is the ED103TC2 active area with `[5, 5]`, which gives 25 points. |
-| `MaskCamera` | `id`, `pupil_station_m: [f64; 3]`, `fov: MaskFov` | `MaskCamera::new(id, pupil)` has an unbounded field of view. `.with_fov(..)` replaces it. `MaskCamera::from_camera_spec(&spec, &rig_se3_world)` adapts a simulator `CameraSpec`, using the bounding box of the unprojected image border (distortion and Scheimpflug included, conservative). |
+| `MaskCamera` | `id`, `pupil_station_m: [f64; 3]`, `fov: MaskFov` | `MaskCamera::new(id, pupil)` has an unbounded field of view. `.with_fov(..)` replaces it. `MaskCamera::from_camera_spec(&spec, &world_se3_rig)` adapts a simulator `CameraSpec`, using the bounding box of the unprojected image border (distortion and Scheimpflug included, conservative). |
 | `MaskFov` | `Unbounded` \| `Frustum { station_se3_camera, tan_x_bounds, tan_y_bounds }` | A point is visible iff, in the camera frame, $z > 0$, $x/z \in$ `tan_x_bounds` and $y/z \in$ `tan_y_bounds`. `MaskFov::symmetric_deg(pose, hx_deg, hy_deg)` builds a symmetric frustum. |
 | `SectorMaskParams` | `margin_deg` (default 15), `min_on_fraction` (default 0.25), `outline_samples` (default 64) | `outline_samples` affects only the displayed footprint polylines. The ON/OFF decision is exact. |
 

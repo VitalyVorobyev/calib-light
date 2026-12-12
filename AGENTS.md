@@ -2,10 +2,11 @@
 
 ## Workspace Layout
 
-- `crates/calib-light-core`: Core physics & simulation library — SI radiometry, multi-layer BRDF (`EmpiricalDielectric`, `LayeredDielectric`, `Conductor`), symmetric LED layouts, optical modifiers (diffusers, indirect reflectors, glare baffles), thin-lens & Scheimpflug optics + DoF, EMVA 1288 camera synthesis, multi-device fleet evaluation (`suite.rs`), system optimization (`optimize.rs`), presets/rig generator (`presets.rs`), and `vision-calibration` importer.
-- `crates/calib-light-eval`: Production Rust calibration target detector evaluation (`ringgrid` photometric refinement and `calib-targets` `PuzzleBoard`) matched against analytical ground-truth projections.
+- `crates/calib-light-physics`: Pure physics, no I/O and no `getrandom` (consumed by vision-guidance by git rev): `Pose3`, `CameraSpec`/`CameraRig` (pinhole + Brown-Conrady 5, OpenCV Scheimpflug, thin-lens DoF), LED sources, optical modifiers and mount frames, BRDF/Fresnel/polarization (`EmpiricalDielectric`, `LayeredDielectric`, `Conductor`), irradiance, EMVA 1288 readout and PSF convolution, `Tagged<T>` provenance.
+- `crates/calib-light-core`: Simulation on top of the physics: scenes and presets, target patterns and the target frame (`target_frame`), image synthesis, pose sweeps and metrics, fleet evaluation (`suite.rs`), optimizers, the `vision-calibration` importer, and the station studies (sector masks, transport, volume fields, KPIs, flat-table search).
+- `crates/calib-light-eval`: Detector evaluation (`ringgrid` photometric refinement and `calib-targets` `PuzzleBoard`) against analytic ground truth, the calibration round-trip, and the station-study detector checks.
 - `crates/calib-light-server`: Local Axum HTTP/JSON server (`/api/*`) and static SPA host.
-- `crates/calib-light-cli`: Headless CLI (`presets`, `dump-preset`, `render`, `sweep`, `compare`, `suite`, `optimize`, `import-rig`).
+- `crates/calib-light-cli`: Headless CLI `calib-light` (`presets`, `dump-preset`, `render`, `sweep`, `compare`, `import-rig`, `suite`, `optimize`, `derive-volume`, `annular-study`, `volume-study`, `table-sizing`, `verify-calibration`).
 - `web/`: React 19 + TypeScript + Vite 8 + Tailwind v4 + Zustand + `@vitavision/*` (`ui`, `workbench`, `stage2d`, `overlays`, `charts`, `three`, `three-react`).
 - `book/`: KaTeX-enabled `mdBook` technical handbook & cobot measurement protocol.
 - `docs/`: Architecture docs, ADRs, roadmap, and screenshots.
@@ -13,10 +14,11 @@
 ## Physics, Coordinates & Schema Invariants
 
 1. **SI Units**: Internal computation uses meters (`m`), Watts (`W`), irradiance (`W/m^2`), radiance (`W/(m^2 sr)`), wavelengths (`nm`), exposure (`ms`), and micrometers (`um`) / millimeters (`mm`) / degrees (`deg`) only where explicitly suffixed in field names.
-2. **Coordinate Frames**:
-   - Camera frame follows OpenCV (`+X` right, `+Y` down, `+Z` forward).
-   - Planar target front reflective face normal is `(0, 0, -1)` in Target frame.
-   - `Pose3` stores quaternion `[qx, qy, qz, qw]` and translation `[tx, ty, tz]` in meters (`world_se3_target`, `rig_se3_world`, `cam_se3_rig`).
+2. **Coordinate Frames** (reference: `book/src/conventions.md`):
+   - Transforms are named `a_se3_b` and map `b` coordinates to `a` (calibration-rs ADR 0009): `world_se3_rig`, `cam_se3_rig`, `world_se3_target`, `station_se3_target`. Never name a transform by its inverse. A renamed serialized field keeps its old name as `#[serde(alias = …)]`.
+   - `Pose3` is `{"rotation": [qx, qy, qz, qw], "translation": [tx, ty, tz]}` in meters (nalgebra `Isometry3` serde).
+   - World is right-handed, `+Z` up. Camera frame follows OpenCV (`+X` right, `+Y` down, `+Z` forward).
+   - Target frame: centred, `+X` print-right, `+Y` print-down, front face normal `(0, 0, -1)` (`target_frame::TARGET_FRONT_NORMAL`). etendue and lab-ui use `Rx(π)` of it (front `+Z`, print-down `-Y`); convert only through `calib_light_core::target_frame`.
 3. **MountFrame Strictness**: `World`, `Rig`, and `Camera` mounted sources & modifiers stay stationary as the calibration target sweeps through poses; only `MountFrame::Target` moves with `target_pose`.
 4. **Provenance Discipline**: `Tagged<T>` carries `Measured | Datasheet | Assumed`. Never silently promote `Assumed` values to `Measured` or `Datasheet`.
 5. **JSON Backwards Compatibility**: Any new field added to serialized core structs (`SceneConfig`, `CameraSpec`, `LightingLayout`, `LayoutGeneratorParams`, `CameraImageMetrics`, `SyntheticImage`, etc.) **must** carry `#[serde(default)]` (and `skip_serializing_if` where appropriate) so older `.scene.json` files deserialize cleanly.
@@ -33,7 +35,13 @@
 Always run these after changes before concluding:
 
 ```bash
-cargo test --workspace
+cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 cd web && bun run typecheck && bun run build
+mdbook build book   # mdbook 0.4.52 + mdbook-katex 0.9.4, as in CI
 ```
+
+## Privacy
+
+Never commit private datasets, their paths or their folder names, or local absolute paths (`/Users/…`, `/home/…`). Private rig exports are referred to by placeholders such as `<rig_3cam_export.json>`; `data/` and `privatedata/` are git-ignored (ADR 0004).

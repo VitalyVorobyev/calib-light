@@ -1,29 +1,29 @@
 # Coordinate Frames & Rigid Mounts
 
-*Implementation: `crates/calib-light-core/src/geometry.rs`, `crates/calib-light-core/src/source.rs`*
+*Implementation: `crates/calib-light-physics/src/geometry.rs` (`Pose3`, pose sweeps), `crates/calib-light-physics/src/camera.rs` (`CameraRig`, `CameraSpec`), `crates/calib-light-physics/src/source.rs` (`MountFrame`, source resolution)*
 
 ---
 
-## Frame Conventions
+## Frames in Brief
 
-CalibLight strictly follows **OpenCV right-handed camera conventions** (`+X` right, `+Y` down, `+Z` forward along the optical axis) paired with `nalgebra::Isometry3<f64>`:
+The frames, the `a_se3_b` naming rule, the pose wire format and the comparison with calibration-rs and etendue are defined once, in [Conventions](conventions.md). In short:
 
-1. **World Frame ($\text{W}$)**: Fixed bench coordinate system (`+Z` typically upward from the bench toward the cobot, or matching the rig base frame).
-2. **Rig Frame ($\text{R}$)**: Rigid chassis carrying all cameras and rig-mounted LEDs, positioned in World by `rig_se3_world` ($T_{W \leftarrow R}$).
-3. **Camera Frame ($\text{C}_i$)**: Each camera's optical center, positioned relative to the Rig by OpenCV extrinsics `cam_se3_rig` ($T_{C_i \leftarrow R}$), directly matching `vision-calibration` JSON exports. World-to-camera and camera-to-world transforms are:
+1. **World ($\text{W}$)**: right-handed, metres, $+Z$ up.
+2. **Rig ($\text{R}$)**: the chassis carrying the cameras and rig-mounted LEDs, placed in the world by `world_se3_rig` ($T_{W \leftarrow R}$).
+3. **Camera ($\text{C}_i$)**: OpenCV ($+X$ right, $+Y$ down, $+Z$ forward), placed on the rig by `cam_se3_rig` ($T_{C_i \leftarrow R}$), as `vision-calibration` exports it. Hence
 
 $$
 T_{C_i \leftarrow W} = T_{C_i \leftarrow R} \, T_{W \leftarrow R}^{-1}, \qquad
 T_{W \leftarrow C_i} = T_{W \leftarrow R} \, T_{C_i \leftarrow R}^{-1}.
 $$
 
-4. **Target Frame ($\text{T}$)**: Centered on the planar calibration board (`[-W/2, W/2] x [-H/2, H/2]`). By convention, the target's active patterned face points along **$(0, 0, -1)_T$** so that when a target is placed at `[0, 0, +Z]` with identity rotation above a camera at `[0, 0, 0]` looking along `+Z`, the patterned face directly faces the camera:
+4. **Target ($\text{T}$)**: the planar board in its $z = 0$ plane, centred on its feature lattice, $+X$ print-right, $+Y$ print-down; the patterned face points along **$(0, 0, -1)_T$**, so a target at `[0, 0, +Z]` with identity rotation in front of a camera at the origin looking along $+Z$ faces the camera and reads un-mirrored:
 
 $$
 \mathbf{n}_W = R_{W \leftarrow T} \begin{bmatrix} 0 \\ 0 \\ -1 \end{bmatrix}.
 $$
 
-All 3D pose inputs are serialized as unit quaternions `[qx, qy, qz, qw]` and metric translations `[x, y, z]` (`Pose3`), preserving exact roundtrips with `vision-calibration`.
+This target frame is a half-turn $R_x(\pi)$ from etendue's and lab-ui's (front face $+Z$, print-down $-Y$); [Conventions](conventions.md#how-the-frames-map-to-calibration-rs-and-etendue) gives the conversion.
 
 ---
 

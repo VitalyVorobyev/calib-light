@@ -745,8 +745,8 @@ dependencies = [
 
 [[package]]
 name = "etendue-optics"
-version = "0.3.0"
-source = "git+https://github.com/VitalyVorobyev/etendue?rev=e2e61ce9f15359751dc9f0db371cf82247aecd89#e2e61ce9f15359751dc9f0db371cf82247aecd89"
+version = "0.4.0"
+source = "git+https://github.com/VitalyVorobyev/etendue?tag=v0.4.0#86806fa12bd7fdd6aae8ecfc4854ebc167a13837"
 dependencies = [
  "libm",
  "nalgebra 0.34.2",

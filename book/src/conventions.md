@@ -55,6 +55,8 @@ The rigid chassis that carries the cameras and any rig-mounted LEDs. `CameraRig:
 
 OpenCV: $+X$ right, $+Y$ down, $+Z$ forward along the optical axis, origin at the projection centre. `CameraSpec::cam_se3_rig` is the camera's extrinsic transform exactly as calibration-rs exports it. The entrance pupil sits `entrance_pupil_offset_z_m` along $+Z$ from the projection centre. Pixel coordinates are `(u, v)`, `u` to the right and `v` down, with $(u, v) = (f_x s_x + c_x,\ f_y s_y + c_y)$ where $s$ is the normalized coordinate after distortion and the Scheimpflug tilt.
 
+**Focus and pupils.** For focus and blur the camera is etendue-optics' (ADR 0006). The centre of projection is the lens's entrance pupil, and `focus_distance_m` is measured from it along $+Z$ to the in-focus point on the axis (`FocusReference::EntrancePupil`). `pupil_magnification` ($m_p$, default 1) places the entrance pupil relative to the lens; with $m_p = 1$ the pupils are at the lens and the focus distance is the thin lens's object distance. `sensor_tilt` is the calibrated (calibration-rs model) tilt. The physical tilt that places the plane of best focus is the crate's `physical_tilt_from_model(τ′, m_p)`, and the two are equal when $m_p = 1$. `entrance_pupil_offset_z_m` only places the aperture used by the glare and visibility checks; it does not move the centre of projection.
+
 ### Target
 
 A planar target lies in its own $z = 0$ plane and is **centred** on its pattern:
@@ -126,6 +128,7 @@ The camera-model enums carry calibration-rs's names too: `DistortionModel` is `{
 
 | Scene version | Change | Old name, still read |
 |---|---|---|
+| 3 | `DofModelConfig::detector_ratio` (the detector constant `k_d`); new optional `CameraSpec::pupil_magnification` (default 1) | `coc_blur_scale` |
 | 2 | `CameraRig::world_se3_rig` | `rig_se3_world` |
 | 2 | `DistortionModel` tag `type` | `kind` |
 | 2 | `SensorTilt` tag `type`; `tilt_x`, `tilt_y` | `kind`; `tilt_x_rad`, `tilt_y_rad` |

@@ -83,19 +83,20 @@ pub struct CameraImageMetrics {
     pub visible_gt_features: usize,
     /// Cramér–Rao-inspired edge localization noise floor proxy (pixels).
     pub crlb_proxy_px: f64,
-    /// Mean effective optical PSF sigma in pixels across target pixels.
+    /// Mean blur σ (px) across target pixels, in the detectors' vocabulary (`PointBlur::sigma_px`:
+    /// the pixel's `1/12` included).
     #[serde(default)]
     pub mean_psf_sigma_px: f64,
-    /// Maximum effective optical PSF sigma in pixels across target pixels.
+    /// Maximum blur σ (px) across target pixels, as `mean_psf_sigma_px`.
     #[serde(default)]
     pub max_psf_sigma_px: f64,
-    /// Airy disk diffraction sigma in pixels at dominant wavelength.
+    /// Diffraction's best-fit Gaussian σ (px) at the dominant wavelength, `0.42 λ N_w`.
     #[serde(default)]
     pub diffraction_sigma_px: f64,
     /// Mean cover-glass Snell refraction parallax shift in pixels across target pixels.
     #[serde(default)]
     pub mean_cover_parallax_px: f64,
-    /// Mean Circle-of-Confusion diameter in pixels across target pixels.
+    /// Mean circle-of-confusion diameter (px) across target pixels: `4σ` of the defocus footprint.
     #[serde(default)]
     pub mean_coc_px: f64,
     /// Maximum Circle-of-Confusion diameter in pixels across target pixels.
@@ -432,13 +433,12 @@ where
 
     let ambient_w_m2 = scene.lighting.ambient.irradiance_w_m2.value.max(0.0);
     let ambient_nm = scene.lighting.ambient.wavelength_nm;
-    let diffraction_sigma_px = if camera.enable_dof {
-        camera.diffraction_sigma_px(dom_wl_nm)
-    } else {
-        0.0
-    };
-    let (bg_sx, bg_sy, _) =
-        camera.effective_psf_aniso_px(Vector3::z(), camera.focus_distance_m, dom_wl_nm);
+    let blur = camera.blur_model()?;
+    let diffraction_sigma_px = blur.airy_sigma_px(dom_wl_nm);
+    // Background pixels get the blur of the in-focus point on the axis.
+    let (bg_sx, bg_sy) = blur
+        .point_blur_or_unresolved(&Point3::new(0.0, 0.0, camera.focus_distance_m), dom_wl_nm)
+        .kernel_sigmas_px();
     let bg_psf_sigma_x = bg_sx as f32;
     let bg_psf_sigma_y = bg_sy as f32;
 
@@ -464,6 +464,7 @@ where
         ambient_e: f64,
         psf_sigma_x_px: f32,
         psf_sigma_y_px: f32,
+        detector_sigma_px: f32,
         coc_px: f32,
         parallax_px: f64,
     }
@@ -480,6 +481,7 @@ where
                 let mut total_white = 0.0;
                 let mut total_sigma_x = 0.0;
                 let mut total_sigma_y = 0.0;
+                let mut total_detector_sigma = 0.0;
                 let mut total_coc = 0.0;
                 let mut total_parallax_px = 0.0;
                 let mut hit_count = 0_usize;
@@ -536,11 +538,13 @@ where
                         total_white += white_frac;
 
                         let p_cam_z = (dir_cam.z * t).max(1e-3);
-                        let (ps_x, ps_y, coc_v) =
-                            camera.effective_psf_aniso_px(dir_cam, p_cam_z, dom_wl_nm);
+                        let point_blur =
+                            blur.point_blur_or_unresolved(&Point3::from(dir_cam * t), dom_wl_nm);
+                        let (ps_x, ps_y) = point_blur.kernel_sigmas_px();
                         total_sigma_x += ps_x;
                         total_sigma_y += ps_y;
-                        total_coc += coc_v;
+                        total_detector_sigma += point_blur.sigma_px();
+                        total_coc += point_blur.coc_px;
                         total_parallax_px += shift_m * camera.fx / p_cam_z;
 
                         let cos_cam = dir_cam.z.clamp(0.0, 1.0);
@@ -591,6 +595,11 @@ where
                         (total_sigma_y / (hit_count as f64)) as f32
                     } else {
                         bg_psf_sigma_y
+                    },
+                    detector_sigma_px: if hit_count > 0 {
+                        (total_detector_sigma / (hit_count as f64)) as f32
+                    } else {
+                        0.0
                     },
                     coc_px: if hit_count > 0 {
                         (total_coc / (hit_count as f64)) as f32
@@ -666,7 +675,7 @@ where
 
         if acc.hit_target {
             target_pixels += 1;
-            let psf_s = 0.5 * (f64::from(acc.psf_sigma_x_px) + f64::from(acc.psf_sigma_y_px));
+            let psf_s = f64::from(acc.detector_sigma_px);
             target_sigma_sum += psf_s;
             max_psf_sigma_px = max_psf_sigma_px.max(psf_s);
             let coc_v = f64::from(acc.coc_px);

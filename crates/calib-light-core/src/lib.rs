@@ -11,7 +11,7 @@
 //! front face `−Z`) and its conversion to the etendue/lab-ui target frame are in
 //! [`target_frame`]. The book's *Conventions* chapter is the full reference.
 
-pub use calib_light_physics::{camera, error, geometry, material, sensor, source, units};
+pub use calib_light_physics::{camera, error, geometry, material, optics, sensor, source, units};
 
 pub mod annular_geom;
 pub mod control;
@@ -96,6 +96,7 @@ pub use metrics::{
     ComparisonDeltas, LayoutComparison, PoseEvalResult, PoseSweepResult, SweepAggregateSummary,
     compare_layouts, evaluate_pose_sweep, sweep_to_csv,
 };
+pub use optics::{CameraBlur, FocusPlaneCam, PointBlur};
 pub use optimize::{
     AutoExposeResult, FastMetricSnapshot, GroupOptimizationResult, ObjectivePreset,
     OptHistoryPoint, OptimizationObjective, OptimizationTarget, OptimizationVariables,
@@ -817,18 +818,22 @@ mod tests {
         cam.f_number.value = 2.0;
 
         // 1. Exact zero CoC at focus plane on axis
-        let coc_at_focus = cam.defocus_coc_px(Vector3::z(), 0.50);
+        let coc_at_focus = cam
+            .blur_model()
+            .unwrap()
+            .coc_px(&Point3::new(0.0, 0.0, 0.50));
         assert!(
             coc_at_focus < 1e-12,
             "CoC at focus plane must be 0, got {coc_at_focus}"
         );
 
         // 2. Stopping down f/2 -> f/8 quarters CoC and quadruples diffraction sigma
-        let coc_f2 = cam.defocus_coc_px(Vector3::z(), 0.54);
-        let diff_f2 = cam.diffraction_sigma_px(525.0);
+        let off_focus = Point3::new(0.0, 0.0, 0.54);
+        let f2 = cam.blur_model().unwrap();
+        let (coc_f2, diff_f2) = (f2.coc_px(&off_focus), f2.airy_sigma_px(525.0));
         cam.f_number.value = 8.0;
-        let coc_f8 = cam.defocus_coc_px(Vector3::z(), 0.54);
-        let diff_f8 = cam.diffraction_sigma_px(525.0);
+        let f8 = cam.blur_model().unwrap();
+        let (coc_f8, diff_f8) = (f8.coc_px(&off_focus), f8.airy_sigma_px(525.0));
         assert!(coc_f2 > 1.0);
         assert!((coc_f8 - coc_f2 * 0.25).abs() < 1e-9);
         assert!((diff_f8 - diff_f2 * 4.0).abs() < 1e-12);
@@ -841,7 +846,9 @@ mod tests {
             tilt_x: 0.0,
             tilt_y: 10.0_f64.to_radians(),
         };
-        let (center, norm_arr, tilt_deg) = scam.posf_plane_cam();
+        let smodel = scam.blur_model().unwrap();
+        let posf = smodel.plane_of_best_focus_cam().unwrap();
+        let (center, norm_arr, tilt_deg) = (posf.point, posf.normal, posf.tilt_deg);
         assert!(tilt_deg > 45.0, "expected steep PoSF tilt, got {tilt_deg}");
         let n_posf = Vector3::from(norm_arr);
         let c_posf = Vector3::from(center);
@@ -850,12 +857,12 @@ mod tests {
         // Ray lambda * [xn, yn, 1] intersects PoSF where (lambda * ray) . n == c . n
         let ray = Vector3::new(xn, yn, 1.0);
         let z_on_posf = c_posf.dot(&n_posf) / ray.dot(&n_posf);
-        let coc_on_posf = scam.defocus_coc_px(ray.normalize(), z_on_posf);
+        let coc_on_posf = smodel.coc_px(&Point3::from(ray * z_on_posf));
         assert!(
             coc_on_posf < 1e-9,
             "CoC on Scheimpflug PoSF must vanish, got {coc_on_posf}"
         );
-        let coc_flat = scam.defocus_coc_px(ray.normalize(), scam.focus_distance_m);
+        let coc_flat = smodel.coc_px(&Point3::from(ray * scam.focus_distance_m));
         assert!(
             coc_flat > 0.5,
             "Off-axis point at z=s0 should be defocused under Scheimpflug tilt, got {coc_flat}"
@@ -1153,17 +1160,28 @@ mod tests {
             tilt_x: 0.0,
             tilt_y: 14.83_f64.to_radians(),
         };
-        let ((c_near, _), (c_far, _)) = cam.dof_wedge_planes_cam();
+        let model = cam.blur_model().unwrap();
+        let ((c_near, _), (c_far, _)) = model
+            .dof_wedge_planes_cam(cam.dof_model.coc_criterion_px)
+            .unwrap();
         assert!(c_near[2] < cam.focus_distance_m);
         assert!(c_far[2] > cam.focus_distance_m);
 
-        // Off-axis oblique ray onto tilted sensor has stronger anisotropic blur than flat sensor
-        let ray = Vector3::new(0.28, 0.0, 1.0).normalize();
-        let (sx_tilt, sy_tilt, _) = cam.effective_psf_aniso_px(ray, 0.24, 525.0);
-        let (sx_flat, _, _) = flat_cam.effective_psf_aniso_px(ray, 0.24, 525.0);
+        // Off the plane of best focus, an off-axis point blurs more on the tilted sensor than on
+        // the flat one.
+        let p = Point3::new(0.28 * 0.24, 0.0, 0.24);
+        let (sx_tilt, sy_tilt) = model.point_blur(&p, 525.0).unwrap().kernel_sigmas_px();
+        let flat = flat_cam
+            .blur_model()
+            .unwrap()
+            .point_blur(&p, 525.0)
+            .unwrap();
+        let (sx_flat, _) = flat.kernel_sigmas_px();
+        // The exact footprint on the tilted sensor is anisotropic (which axis is longer depends
+        // on the point: etendue-optics' second moments, not a fixed stretch along the tilt).
         assert!(
-            sx_tilt > sy_tilt,
-            "expected anisotropic elongation along tilt axis"
+            (sx_tilt - sy_tilt).abs() > 0.01 * sx_tilt,
+            "expected an anisotropic footprint on the tilted sensor ({sx_tilt} vs {sy_tilt})"
         );
         assert!(
             sx_tilt > sx_flat,

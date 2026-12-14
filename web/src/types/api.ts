@@ -337,11 +337,13 @@ export type OpticalFilter =
     }
   | { kind: "curve"; points: [number, number][] };
 
+/** Shape of the image convolution kernel; its σ is the blur model's either way. */
 export type PsfKernelKind = "pillbox_disk" | "gaussian";
 
 export interface DofModelConfig {
   psf_kernel: PsfKernelKind;
-  coc_blur_scale: number;
+  /** Detector constant k_d on the defocus term (was `coc_blur_scale` before scene version 3). */
+  detector_ratio: number;
   field_aberration_px: number;
   oblique_tilt_blur_gain: number;
   coc_criterion_px: number;
@@ -361,6 +363,8 @@ export interface CameraSpec {
   sensor_tilt: SensorTilt;
   f_number: Tagged<number>;
   focal_length_mm: Tagged<number>;
+  /** Pupil magnification m_p (exit / entrance pupil diameter); 1 when absent. */
+  pupil_magnification?: Tagged<number>;
   lens_transmission: Tagged<SpectralCurve>;
   filter: OpticalFilter;
   polarizer: PolarizationState;
@@ -372,8 +376,10 @@ export interface CameraSpec {
   bit_depth: number;
   gain_dn_per_e: Tagged<number>;
   black_level_dn: number;
+  /** Blur floor σ (px), added in quadrature (etendue-optics' floor). */
   psf_sigma_px: Tagged<number>;
   enable_vignetting: boolean;
+  /** From the entrance pupil (the centre of projection) to the in-focus point on the axis. */
   focus_distance_m: number;
   enable_dof: boolean;
   dof_model?: DofModelConfig;

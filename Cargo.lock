@@ -369,6 +369,7 @@ dependencies = [
 name = "calib-light-physics"
 version = "0.2.0"
 dependencies = [
+ "etendue-optics",
  "nalgebra 0.34.2",
  "rand 0.10.4",
  "serde",
@@ -740,6 +741,15 @@ checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "etendue-optics"
+version = "0.4.0"
+source = "git+https://github.com/VitalyVorobyev/etendue?tag=v0.4.0#86806fa12bd7fdd6aae8ecfc4854ebc167a13837"
+dependencies = [
+ "libm",
+ "nalgebra 0.34.2",
 ]
 
 [[package]]

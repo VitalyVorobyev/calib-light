@@ -7,7 +7,7 @@
 ```text
 calib-light/
 ├── crates/
-│   ├── calib-light-physics/  # Pure physics: Pose3, cameras (BC5, Scheimpflug, thin-lens DoF), LED sources,
+│   ├── calib-light-physics/  # Pure physics: Pose3, cameras (BC5, Scheimpflug; DoF via etendue-optics), LED sources,
 │   │                         #   BRDF/Fresnel/polarization, irradiance, EMVA 1288 readout
 │   ├── calib-light-core/     # Scenes, presets, target patterns, image synthesis, sweeps, optimizers,
 │   │                         #   station studies, vision-calibration importer

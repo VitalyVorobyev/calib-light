@@ -1,14 +1,15 @@
 import type { SceneConfig } from "../types/api";
 
 /**
- * Upgrades a scene written before scene schema version 2 to the current serialized names, the
+ * Upgrades a scene written before the current scene schema version to the current serialized names, the
  * way the server reads it (`calib_light_core::scene::SCENE_SCHEMA_VERSION`, book: Conventions):
  *
  * - `rig.rig_se3_world` → `rig.world_se3_rig`;
  * - every `mount` (a `MountFrame`): tag `frame` → `kind`;
  * - every `distortion` (a `DistortionModel`): tag `kind` → `type`;
  * - every `sensor_tilt` (a `SensorTilt`): tag `kind` → `type`, `tilt_x_rad`/`tilt_y_rad` →
- *   `tilt_x`/`tilt_y`.
+ *   `tilt_x`/`tilt_y`;
+ * - (version 3) every `dof_model`: `coc_blur_scale` → `detector_ratio`.
  *
  * In a scene those keys hold only those types, so the rename is keyed by field name. A key is
  * renamed only when its new name is absent, so a current scene passes through unchanged. Used
@@ -28,7 +29,7 @@ export function upgradeLegacyScene(scene: SceneConfig): SceneConfig {
 }
 
 /** `calib_light_core::SCENE_SCHEMA_VERSION`. */
-export const CURRENT_SCENE_SCHEMA_VERSION = 2;
+export const CURRENT_SCENE_SCHEMA_VERSION = 3;
 
 type Json = Record<string, unknown>;
 
@@ -53,6 +54,7 @@ function upgrade(value: unknown): void {
     if (isObject(child)) {
       if (key === "mount") renameKey(child, "frame", "kind");
       if (key === "distortion") renameKey(child, "kind", "type");
+      if (key === "dof_model") renameKey(child, "coc_blur_scale", "detector_ratio");
       if (key === "sensor_tilt") {
         renameKey(child, "kind", "type");
         renameKey(child, "tilt_x_rad", "tilt_x");

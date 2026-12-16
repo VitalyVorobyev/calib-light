@@ -1,5 +1,5 @@
-//! Design of one static light station for the upward-looking camera rigs and the display target
-//! (`docs/station_design_report.md`).
+//! Design of one static light station for several upward-looking camera rigs, each in its own
+//! working range, and the display target (`docs/station_design_report.md`).
 //!
 //! The station is a set of emitters in the station frame (`+Z` up, table plane `z = 0`, the rig's
 //! pupil centroid at the origin). For a target pose and a camera the model gives the radiance of
@@ -16,10 +16,13 @@ pub mod export;
 pub mod gates;
 pub mod laser;
 pub mod light_map;
+pub mod mirror;
 pub mod panel;
 pub mod polarization;
 pub mod poses;
+pub mod profile;
 pub mod rigs;
+pub mod sensors;
 
 pub use annulus_lights::{AnnulusLight, annulus_lights};
 pub use candidates::{HEAD_RADIUS_M, candidate_stations, panel_variants, wavelength_variants};
@@ -38,13 +41,16 @@ pub use light_map::{
     LightMapOptions, PointRadiance, StationViewMap, ViewLevels, probe_point, station_irradiance,
     station_view_map,
 };
+pub use mirror::{fixed_sector_pattern, mirror_hit_radii_m};
 pub use panel::{
     CoverCoupling, CoverFinish, DisplayPanel, PanelCover, SpecularLayer, feature_radius_m,
     fresnel_hemispherical, fresnel_unpolarized, ring_grid_16x10, ring_grid_25x15, ring_grid_33x19,
 };
 pub use polarization::{FilmPair, SOURCE_AXIS, fresnel_amplitudes};
 pub use poses::{
-    DesignPose, PoseGroup, border_weight, real_envelope_rig3, real_envelope_rig6, volume_poses,
-    volume_sampler,
+    DesignPose, LATERAL_LIMIT_RADIUS_M, PoseGroup, WorkingRange, range_poses, real_envelope_rig3,
+    real_envelope_rig6,
 };
+pub use profile::{AzimuthSectors, RadialWindow};
 pub use rigs::{DesignRig, NamedPattern, RigKind, nominal_rig, prepare_imported_rig};
+pub use sensors::{SensorSpec, StudySensors};

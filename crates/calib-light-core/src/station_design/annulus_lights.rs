@@ -25,7 +25,8 @@ pub struct AnnulusLight {
 
 /// `station` (drive included) as concentric uniform rings, a tapered edge as a staircase of
 /// 5 mm rings. `None` when the station is not a set of upward-facing flat tables without
-/// polarisers: a wall, a cone, discrete LEDs and crossed films have no such form.
+/// polarisers: a wall, a cone, discrete LEDs, sector patterns and crossed films have no such
+/// form.
 pub fn annulus_lights(station: &StationDesign) -> Option<Vec<AnnulusLight>> {
     if station.polarizers.is_some() {
         return None;
@@ -35,6 +36,10 @@ pub fn annulus_lights(station: &StationDesign) -> Option<Vec<AnnulusLight>> {
         let StationEmitter::Revolved(e) = emitter else {
             return None;
         };
+        // A sector pattern is not a ring; a radial window is only written for curved surfaces.
+        if e.sectors.is_some() || e.radial_window.is_some() {
+            return None;
+        }
         let ([r0, z0], [r1, z1]) = (e.start_rz_m, e.end_rz_m);
         // Flat, and written inside-out (which is what emits upward).
         if (z1 - z0).abs() > 1e-9 || r1 <= r0 {

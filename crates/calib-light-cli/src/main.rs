@@ -24,6 +24,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 mod station_check;
 mod station_design;
+mod station_design_sectors;
 mod station_design_tables;
 mod table_sizing;
 mod volume_study;
@@ -175,8 +176,9 @@ enum Commands {
     /// Sizing search of the flat sector table under the severity objective (radius, sectors,
     /// rings, trims, rotation), finalist sensitivity, detector check, recommended design.
     TableSizing(table_sizing::TableSizingArgs),
-    /// Static light stations for the two real rigs and the display target, judged by the
-    /// ring-grid detector on rendered images; writes station documents.
+    /// One static light station for several sensors, each judged by the ring-grid detector on
+    /// rendered images inside its own working range; ranks by the worst sensor and writes
+    /// station documents.
     StationDesign(station_design::StationDesignArgs),
     /// Run standalone synthetic calibration round-trip on a SceneConfig file.
     VerifyCalibration {

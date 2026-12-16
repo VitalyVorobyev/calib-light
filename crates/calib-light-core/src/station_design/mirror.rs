@@ -62,8 +62,9 @@ pub fn mirror_hit_radii_m(
 
 /// A fixed pattern of `n_sectors` sectors on a flat table `r_m` for one sensor: the geometric
 /// mask of the volume study (cells within `margin_deg` of a mirror ray switched off,
-/// [`compute_sector_mask`]) for every pose, and off in the pattern the sectors that the masks
-/// switch off in at least `threshold` of the poses' weight. At least one sector stays on.
+/// [`compute_sector_mask`]) for every pose, and off in the pattern the `n_off` sectors that the
+/// masks switch off in the largest share of the poses' weight (ties: the lower index). At least
+/// one sector stays on.
 ///
 /// # Errors
 /// An invalid layout or camera.
@@ -74,7 +75,7 @@ pub fn fixed_sector_pattern(
     poses: &[DesignPose],
     active_m: [f64; 2],
     margin_deg: f64,
-    threshold: f64,
+    n_off: usize,
 ) -> Result<AzimuthSectors, CoreError> {
     let layout = SectorTableLayout {
         inner_radius_m: r_m[0],
@@ -97,7 +98,6 @@ pub fn fixed_sector_pattern(
         .map(|c| MaskCamera::from_camera_spec(c, &rig.rig.world_se3_rig))
         .collect::<Result<_, _>>()?;
     let mut off_weight = vec![0.0; n_sectors];
-    let mut total = 0.0;
     for pose in poses {
         let target = MaskTarget {
             station_se3_target: pose.station_se3_target,
@@ -111,19 +111,12 @@ pub fn fixed_sector_pattern(
                 off_weight[k] += pose.weight;
             }
         }
-        total += pose.weight;
     }
-    let mut on: Vec<bool> = off_weight
-        .iter()
-        .map(|w| total <= 0.0 || *w < threshold * total)
-        .collect();
-    if on.iter().all(|o| !o) {
-        let least = off_weight
-            .iter()
-            .enumerate()
-            .min_by(|a, b| a.1.total_cmp(b.1))
-            .map_or(0, |(k, _)| k);
-        on[least] = true;
+    let mut order: Vec<usize> = (0..n_sectors).collect();
+    order.sort_by(|a, b| off_weight[*b].total_cmp(&off_weight[*a]).then(a.cmp(b)));
+    let mut on = vec![true; n_sectors];
+    for &k in order.iter().take(n_off.min(n_sectors.saturating_sub(1))) {
+        on[k] = false;
     }
     Ok(AzimuthSectors {
         on,
@@ -167,12 +160,15 @@ mod tests {
         let rig = nominal_rig(RigKind::SixCamera);
         let active = [0.139425, 0.2028];
         let poses = range_poses("rig6", &WorkingRange::new(0.1, 0.15, 0.14, 2), active).unwrap();
-        let strict =
-            fixed_sector_pattern([0.09, 0.35], 16, &rig, &poses, active, 15.0, 0.25).unwrap();
-        let loose =
-            fixed_sector_pattern([0.09, 0.35], 16, &rig, &poses, active, 15.0, 0.75).unwrap();
         let n_on = |s: &AzimuthSectors| s.on.iter().filter(|o| **o).count();
-        assert_eq!(strict.on.len(), 16);
-        assert!(n_on(&strict) >= 1 && n_on(&strict) <= n_on(&loose));
+        let pattern = |n_off| {
+            fixed_sector_pattern([0.09, 0.35], 16, &rig, &poses, active, 15.0, n_off).unwrap()
+        };
+        let (two, four) = (pattern(2), pattern(4));
+        assert_eq!(two.on.len(), 16);
+        assert_eq!((n_on(&two), n_on(&four)), (14, 12));
+        // The sectors off with two are off with four.
+        assert!(two.on.iter().zip(&four.on).all(|(a, b)| *a || !*b));
+        assert_eq!(n_on(&pattern(99)), 1);
     }
 }

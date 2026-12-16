@@ -375,10 +375,10 @@ fn sectors_md(sectors: &SectorStudy) -> String {
     for p in &sectors.patterns {
         let _ = writeln!(
             md,
-            "| {} | `{}` (off where masked in ≥ {:.0} % of the weight) | {} | {} | {} |",
+            "| {} | `{}` ({} most-masked sectors off) | {} | {} | {} |",
             p.sensor,
             p.station_id,
-            100.0 * p.threshold,
+            p.n_off,
             p.n_on,
             if p.edge_taper_deg > 0.0 {
                 format!("soft ({:.2}°)", p.edge_taper_deg)

@@ -63,6 +63,9 @@ pub struct StationDesignArgs {
     /// Noise realisations per view.
     #[arg(long, default_value_t = 1)]
     pub trials: usize,
+    /// Seed of the noise (the same for a station and its clean-light reference).
+    #[arg(long, default_value_t = 11)]
+    pub seed: u64,
     /// Exposure (ms) of the first sensor's target frame; the station's drive follows from it.
     #[arg(long, default_value_t = 10.0)]
     pub target_exposure_ms: f64,
@@ -417,6 +420,7 @@ pub fn run(args: StationDesignArgs) -> Result<()> {
         rigs,
         opts: DesignEvalOptions {
             noise_trials: args.trials.max(1),
+            seed: args.seed,
             ..DesignEvalOptions::default()
         },
         poses: args.poses,

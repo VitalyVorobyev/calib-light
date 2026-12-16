@@ -13,16 +13,16 @@ use crate::station_design::{StationResult, Study};
 
 /// Margin (deg) of the geometric masks the patterns are derived from: the volume study's.
 pub const PATTERN_MARGIN_DEG: f64 = 15.0;
-/// A sector is off in a pattern when the masks switch it off in at least this share of the
-/// sensor's pose weight.
-pub const PATTERN_THRESHOLDS: [f64; 2] = [0.25, 0.5];
+/// Patterns tried per sensor: the number of sectors off (those the masks switch off most often)
+/// and whether the sector edges are soft (a raised cosine half a sector wide) or hard.
+pub const PATTERNS: [(usize, bool); 4] = [(2, true), (4, true), (6, true), (4, false)];
 
 /// One pattern on one sensor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PatternOutcome {
     pub sensor: String,
     pub station_id: String,
-    pub threshold: f64,
+    pub n_off: usize,
     pub edge_taper_deg: f64,
     pub n_on: usize,
     pub summary: OutcomeSummary,
@@ -94,9 +94,8 @@ pub fn sector_study(
     let mut choices = Vec::new();
     for (index, rig) in study.rigs.iter().enumerate() {
         let poses = study.sensor_poses(index, panel)?;
-        let mut seen: Vec<Vec<bool>> = Vec::new();
         let mut mine: Vec<PatternOutcome> = Vec::new();
-        for threshold in PATTERN_THRESHOLDS {
+        for (n_off, soft) in PATTERNS {
             let pattern = fixed_sector_pattern(
                 r_m,
                 n_sectors,
@@ -104,30 +103,25 @@ pub fn sector_study(
                 &poses,
                 panel.active_m,
                 PATTERN_MARGIN_DEG,
-                threshold,
+                n_off,
             )?;
-            if pattern.on.iter().all(|o| *o) || seen.contains(&pattern.on) {
-                continue;
-            }
-            seen.push(pattern.on.clone());
-            for edge_taper_deg in [0.0, soft_edge_deg] {
-                let sectors = AzimuthSectors {
-                    edge_taper_deg,
-                    ..pattern.clone()
-                };
-                let station = base.station.clone().with_sectors(sectors);
-                let evaluation = study.evaluate_on_sensor(&station, index, label, panel)?;
-                let summary = summarize(&evaluation, |_| true);
-                mine.push(PatternOutcome {
-                    sensor: rig.id.clone(),
-                    station_id: station.id.clone(),
-                    threshold,
-                    edge_taper_deg,
-                    n_on: pattern.on.iter().filter(|o| **o).count(),
-                    loss_pct: loss_pct(&summary),
-                    summary,
-                });
-            }
+            let sectors = AzimuthSectors {
+                edge_taper_deg: if soft { soft_edge_deg } else { 0.0 },
+                ..pattern
+            };
+            let n_on = sectors.on.iter().filter(|o| **o).count();
+            let station = base.station.clone().with_sectors(sectors);
+            let evaluation = study.evaluate_on_sensor(&station, index, label, panel)?;
+            let summary = summarize(&evaluation, |_| true);
+            mine.push(PatternOutcome {
+                sensor: rig.id.clone(),
+                station_id: station.id.clone(),
+                n_off,
+                edge_taper_deg: if soft { soft_edge_deg } else { 0.0 },
+                n_on,
+                loss_pct: loss_pct(&summary),
+                summary,
+            });
         }
         let static_loss_pct = base
             .scores

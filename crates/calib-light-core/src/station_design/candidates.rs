@@ -56,6 +56,7 @@ pub fn candidate_stations() -> Vec<StationDesign> {
         // (g) bowl reflectors over the recommended table's extent, with its roll-offs.
         StationDesign::bowl_reflector(HEAD_RADIUS_M, 0.350, 0.075, ROLL_OFF_M, 8),
         StationDesign::bowl_reflector(HEAD_RADIUS_M, 0.350, 0.150, ROLL_OFF_M, 8),
+        StationDesign::bowl_reflector(HEAD_RADIUS_M, 0.350, 0.040, ROLL_OFF_M, 8),
     ]
 }
 

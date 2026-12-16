@@ -1,0 +1,40 @@
+{
+  "sensors": [
+    {
+      "id": "rig6",
+      "kind": "six_camera",
+      "working_range": {
+        "z_min_m": 0.075,
+        "z_max_m": 0.175,
+        "focus_m": 0.14,
+        "z_levels": 5,
+        "max_tilt_deg": 24.0,
+        "border_fraction": 0.2
+      }
+    },
+    {
+      "id": "rig3",
+      "kind": "three_camera",
+      "working_range": {
+        "z_min_m": 0.155,
+        "z_max_m": 0.2,
+        "focus_m": 0.175,
+        "z_levels": 4,
+        "max_tilt_deg": 24.0,
+        "border_fraction": 0.2
+      }
+    },
+    {
+      "id": "long6",
+      "kind": "long_six_camera",
+      "working_range": {
+        "z_min_m": 0.175,
+        "z_max_m": 0.275,
+        "focus_m": 0.25,
+        "z_levels": 5,
+        "max_tilt_deg": 24.0,
+        "border_fraction": 0.2
+      }
+    }
+  ]
+}

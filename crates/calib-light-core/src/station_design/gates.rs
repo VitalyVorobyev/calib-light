@@ -165,19 +165,33 @@ pub fn evaluate_gates(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::station_design::poses::{real_envelope_rig6, volume_poses};
+    use crate::station_design::poses::{DesignPose, WorkingRange, range_poses, real_envelope_rig6};
     use crate::station_design::rigs::{RigKind, nominal_rig};
 
     const HOUSING: [f64; 2] = [0.173, 0.2362];
 
+    /// The six-camera ring's working range, 75…175 mm.
+    fn rig6_poses() -> Vec<DesignPose> {
+        range_poses(
+            "rig6",
+            &WorkingRange::new(0.075, 0.175, 0.14, 5),
+            [0.139425, 0.2028],
+        )
+        .unwrap()
+    }
+
     #[test]
     fn flat_table_clears_the_volume_and_faces_no_pupil() {
         let table = StationDesign::diffuser_table(0.125, 0.350, 0.0, 0.0);
-        let poses = volume_poses([0.139425, 0.2028]).unwrap();
+        let poses = rig6_poses();
         let rig = nominal_rig(RigKind::SixCamera);
         let gates = evaluate_gates(&table, HOUSING, &poses, &[&rig.rig]);
-        // The active area's lowest corner sits on the 50 mm floor; the housing reaches lower.
-        assert!(gates.clearance_m > 0.030 && gates.clearance_m < 0.050);
+        // At 75 mm, 24° and the lateral limit the housing's lowest corner comes down to 16 mm.
+        assert!(
+            gates.clearance_m > 0.012 && gates.clearance_m < 0.025,
+            "{}",
+            gates.clearance_m
+        );
         assert_eq!(gates.direct_margin_deg, None);
         assert!(gates.pass());
     }
@@ -185,7 +199,7 @@ mod tests {
     #[test]
     fn a_tall_cone_inside_the_sweep_fails_the_clearance_gate() {
         let cone = StationDesign::indirect_cone(0.13, 0.22, 0.15);
-        let poses = volume_poses([0.139425, 0.2028]).unwrap();
+        let poses = rig6_poses();
         let in_volume = housing_clearance_m(&cone, HOUSING, &poses);
         assert!(in_volume < MIN_CLEARANCE_M, "{in_volume}");
         // The six-camera procedure keeps the target on the axis and higher: more room.

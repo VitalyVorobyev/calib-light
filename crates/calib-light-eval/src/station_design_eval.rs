@@ -48,8 +48,8 @@ impl Default for DesignEvalOptions {
     }
 }
 
-/// Rigs and poses of a study. Volume poses are seen by every rig, the envelope of a real
-/// procedure by its own rig only.
+/// Rigs and poses of a study. A working-range pose is seen by its own sensor only, the envelope
+/// of a real procedure by the rigs of its kind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignStudyInputs {
     pub rigs: Vec<DesignRig>,
@@ -72,7 +72,11 @@ impl DesignStudyInputs {
         for (rig, r) in self.rigs.iter().enumerate() {
             for pattern in 0..r.patterns.len() {
                 for (pose, p) in self.poses.iter().enumerate() {
-                    if p.group != PoseGroup::Volume && p.group != r.kind.real_pose_group() {
+                    let seen = match p.group {
+                        PoseGroup::WorkingRange => p.sensor.as_deref() == Some(r.id.as_str()),
+                        group => r.kind.real_pose_group() == Some(group),
+                    };
+                    if !seen {
                         continue;
                     }
                     for camera in 0..r.rig.cameras.len() {
@@ -373,11 +377,36 @@ mod tests {
         let views = inputs.views();
         // Six cameras on two poses with one pattern, three on one pose with two patterns.
         assert_eq!(views.len(), 6 * 2 + 3 * 2);
-        assert!(
-            views.iter().all(|v| {
-                inputs.poses[v.pose].group == inputs.rigs[v.rig].kind.real_pose_group()
-            })
-        );
+        assert!(views.iter().all(|v| {
+            Some(inputs.poses[v.pose].group) == inputs.rigs[v.rig].kind.real_pose_group()
+        }));
+    }
+
+    #[test]
+    fn a_working_range_is_seen_by_its_own_sensor_only() {
+        use calib_light_core::station_design::{WorkingRange, range_poses};
+        let active = DisplayPanel::inkpad_lite_nominal().active_m;
+        let mut poses =
+            range_poses("long6", &WorkingRange::new(0.25, 0.25, 0.25, 1), active).unwrap();
+        poses.truncate(2);
+        poses.extend(real_envelope_rig6().into_iter().take(1));
+        let inputs = DesignStudyInputs {
+            rigs: vec![
+                nominal_rig(RigKind::SixCamera),
+                nominal_rig(RigKind::LongSixCamera),
+            ],
+            poses,
+        };
+        let views = inputs.views();
+        // rig6 sees its procedure's pose, long6 its two range poses and no procedure.
+        assert_eq!(views.len(), 6 + 6 * 2);
+        for v in &views {
+            let pose = &inputs.poses[v.pose];
+            match inputs.rigs[v.rig].id.as_str() {
+                "rig6" => assert_eq!(pose.group, PoseGroup::RealRig6),
+                _ => assert_eq!(pose.sensor.as_deref(), Some("long6")),
+            }
+        }
     }
 
     #[test]

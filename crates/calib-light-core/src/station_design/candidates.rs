@@ -9,10 +9,19 @@ use crate::polarizer::PolarizerFilm;
 /// barrels, lasers) fits inside 90 mm; 125 mm is the volume study's value.
 pub const HEAD_RADIUS_M: f64 = 0.090;
 
+/// Radius (m) of the pupil plane inside which the cover mirrors 95 % of the views of the three
+/// sensors with the target tilted 20° (nominal rigs, `station-design`'s footprint table): the
+/// flat part of the large table reaches it; covering every view would take 1.1 m.
+pub const FOOTPRINT_RADIUS_M: f64 = 0.640;
+
+/// Width (m) of the soft roll-offs of the recommended table.
+pub const ROLL_OFF_M: f64 = 0.100;
+
 /// Static, all-on candidates at 405 nm, at unit drive. The first is the volume study's
 /// recommendation (optically a single-channel table).
 pub fn candidate_stations() -> Vec<StationDesign> {
     let table = StationDesign::diffuser_table;
+    let large = FOOTPRINT_RADIUS_M + ROLL_OFF_M;
     vec![
         // (a) flat diffuser tables: size, inner radius, height, edge softness.
         table(0.125, 0.350, 0.0, 0.0),
@@ -37,7 +46,22 @@ pub fn candidate_stations() -> Vec<StationDesign> {
         StationDesign::direct_ring(0.200, 24, 0.150, 60.0).cross_polarized(wire_grid_film()),
         // (e) a table with a low emitting wall, as much of a dome as clears the cameras' view.
         StationDesign::diffuser_canopy(0.125, 0.350, 0.100),
+        // (f) a larger dark centre on the recommended table, and a table whose flat part covers
+        // the mirror footprint at 20° tilt, with dark centres of growing size.
+        soft(0.150, 0.350),
+        soft(0.200, 0.350),
+        soft(HEAD_RADIUS_M, large),
+        soft(0.150, large),
+        soft(0.250, large),
+        // (g) bowl reflectors over the recommended table's extent, with its roll-offs.
+        StationDesign::bowl_reflector(HEAD_RADIUS_M, 0.350, 0.075, ROLL_OFF_M, 8),
+        StationDesign::bowl_reflector(HEAD_RADIUS_M, 0.350, 0.150, ROLL_OFF_M, 8),
     ]
+}
+
+/// A table with the recommended roll-offs at both edges.
+fn soft(r_in: f64, r_out: f64) -> StationDesign {
+    StationDesign::diffuser_table_tapered(r_in, r_out, 0.0, [ROLL_OFF_M, ROLL_OFF_M])
 }
 
 /// A direct ring whose LEDs sit behind opal windows of radius `window_radius`: the same beam
@@ -64,8 +88,9 @@ fn diffused_ring(
     station
 }
 
-/// Wavelength and film variants of the finalists: the table at 525 nm, plain and with crossed
-/// dichroic film, and dichroic film at 405 nm (where it polarises poorly).
+/// Wavelength and film variants of the finalists: the tables at 525 nm (the recommended one, the
+/// large one, and the hard one plain and with crossed dichroic film), and dichroic film at 405 nm
+/// (where it polarises poorly).
 pub fn wavelength_variants() -> Vec<StationDesign> {
     let table = || StationDesign::diffuser_table(HEAD_RADIUS_M, 0.250, 0.0, 0.0);
     let mut dichroic_405 = table().cross_polarized(PolarizerFilm::assumed_dichroic_film());
@@ -76,7 +101,13 @@ pub fn wavelength_variants() -> Vec<StationDesign> {
         .at_wavelength(525.0);
     dichroic_525.id.push_str("_dichroic");
     dichroic_525.name.push_str(" (dichroic film)");
-    vec![table().at_wavelength(525.0), dichroic_405, dichroic_525]
+    vec![
+        table().at_wavelength(525.0),
+        dichroic_405,
+        dichroic_525,
+        StationDesign::diffuser_table(HEAD_RADIUS_M, 0.350, 0.0, ROLL_OFF_M).at_wavelength(525.0),
+        soft(HEAD_RADIUS_M, FOOTPRINT_RADIUS_M + ROLL_OFF_M).at_wavelength(525.0),
+    ]
 }
 
 /// The nominal panel and its sensitivity variants: `(label, panel)`.

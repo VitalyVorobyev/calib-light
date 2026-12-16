@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::emitter::{LedRingEmitter, RevolvedEmitter, StationEmitter};
 use super::polarization::FilmPair;
+use super::profile::{AzimuthSectors, RadialWindow};
 use crate::polarizer::{CrossPolarizerSpec, PolarizerFilm};
 use crate::units::{SpectralCurve, Tagged};
 
@@ -80,16 +81,38 @@ impl StationDesign {
     /// `taper` (0 = hard edges).
     pub fn diffuser_table(r_in: f64, r_out: f64, z: f64, taper: f64) -> Self {
         let soft = if taper > 0.0 { "soft" } else { "hard" };
-        let id = format!(
+        let mut station = Self::diffuser_table_tapered(r_in, r_out, z, [taper, taper]);
+        station.id = format!(
             "table_r{:.0}_{:.0}_z{:.0}_{soft}",
             r_in * 1e3,
             r_out * 1e3,
             z * 1e3
         );
-        let name = format!(
+        station.name = format!(
             "Diffuser table r {:.0}–{:.0} mm, {soft} edges",
             r_in * 1e3,
             r_out * 1e3
+        );
+        station
+    }
+
+    /// Flat diffuser annulus with raised-cosine edges of widths `taper` (inner, outer); the id
+    /// names both widths.
+    pub fn diffuser_table_tapered(r_in: f64, r_out: f64, z: f64, taper: [f64; 2]) -> Self {
+        let id = format!(
+            "table_r{:.0}_{:.0}_z{:.0}_soft{:.0}_{:.0}",
+            r_in * 1e3,
+            r_out * 1e3,
+            z * 1e3,
+            taper[0] * 1e3,
+            taper[1] * 1e3
+        );
+        let name = format!(
+            "Diffuser table r {:.0}–{:.0} mm, {:.0} mm inner and {:.0} mm outer roll-off",
+            r_in * 1e3,
+            r_out * 1e3,
+            taper[0] * 1e3,
+            taper[1] * 1e3
         );
         Self::new(
             &id,
@@ -100,10 +123,83 @@ impl StationDesign {
                 start_rz_m: [r_in, z],
                 end_rz_m: [r_out, z],
                 radiance_w_m2_sr: 1.0,
-                edge_taper_m: [taper, taper],
+                edge_taper_m: taper,
                 optical_efficiency: 0.5,
+                radial_window: None,
+                sectors: None,
             })],
         )
+    }
+
+    /// Bowl reflector: a diffuse surface of revolution rising as a parabola,
+    /// `z = rise ((r − r_in) / (r_out − r_in))²`, lit evenly by hidden LEDs (uniform Lambertian,
+    /// throughput 0.4 as the cone), cut into `segments` conical pieces that share one radial window
+    /// with raised-cosine edges of width `taper`.
+    pub fn bowl_reflector(r_in: f64, r_out: f64, rise: f64, taper: f64, segments: usize) -> Self {
+        let n = segments.max(1);
+        let rz = |i: usize| {
+            let u = i as f64 / n as f64;
+            [r_in + u * (r_out - r_in), rise * u * u]
+        };
+        let window = RadialWindow {
+            r_m: [r_in, r_out],
+            taper_m: [taper, taper],
+        };
+        let soft = if taper > 0.0 { "soft" } else { "hard" };
+        Self::new(
+            &format!(
+                "bowl_r{:.0}_{:.0}_h{:.0}_{soft}",
+                r_in * 1e3,
+                r_out * 1e3,
+                rise * 1e3
+            ),
+            &format!(
+                "Bowl reflector r {:.0}–{:.0} mm, rising {:.0} mm (parabola), {soft} edges",
+                r_in * 1e3,
+                r_out * 1e3,
+                rise * 1e3
+            ),
+            StationFamily::IndirectReflector,
+            (0..n)
+                .map(|i| {
+                    StationEmitter::Revolved(RevolvedEmitter {
+                        id: format!("bowl_{i}"),
+                        start_rz_m: rz(i),
+                        end_rz_m: rz(i + 1),
+                        radiance_w_m2_sr: 1.0,
+                        edge_taper_m: [0.0, 0.0],
+                        optical_efficiency: 0.4,
+                        radial_window: Some(window),
+                        sectors: None,
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    /// The same station with a fixed sector pattern on every surface emitter.
+    pub fn with_sectors(mut self, sectors: AzimuthSectors) -> Self {
+        let edge = if sectors.edge_taper_deg > 0.0 {
+            "soft"
+        } else {
+            "hard"
+        };
+        self.id.push_str(&format!(
+            "_s{}_{}_{edge}",
+            sectors.on.len(),
+            sectors.label()
+        ));
+        self.name.push_str(&format!(
+            ", {} of {} sectors on ({edge} sector edges)",
+            sectors.on.iter().filter(|on| **on).count(),
+            sectors.on.len()
+        ));
+        for emitter in &mut self.emitters {
+            if let StationEmitter::Revolved(e) = emitter {
+                e.sectors = Some(sectors.clone());
+            }
+        }
+        self
     }
 
     /// Diffuser table plus an emitting cylindrical wall of height `wall_height` at its rim.
@@ -126,6 +222,8 @@ impl StationDesign {
                 radiance_w_m2_sr: 1.0,
                 edge_taper_m: [0.0, 0.0],
                 optical_efficiency: 0.5,
+                radial_window: None,
+                sectors: None,
             }));
         station
     }
@@ -154,6 +252,8 @@ impl StationDesign {
                 radiance_w_m2_sr: 1.0,
                 edge_taper_m: [0.0, 0.0],
                 optical_efficiency: 0.4,
+                radial_window: None,
+                sectors: None,
             })],
         )
     }
@@ -269,6 +369,44 @@ mod tests {
         assert!(
             (green.electrical_power_w() / table.electrical_power_w() - 0.35 / 0.30).abs() < 1e-9
         );
+    }
+
+    #[test]
+    fn a_bowl_is_a_continuous_parabola_with_one_window() {
+        let bowl = StationDesign::bowl_reflector(0.09, 0.35, 0.1, 0.1, 8);
+        assert_eq!(bowl.id, "bowl_r90_350_h100_soft");
+        assert_eq!(bowl.emitters.len(), 8);
+        let segs: Vec<&RevolvedEmitter> = bowl
+            .emitters
+            .iter()
+            .map(|e| match e {
+                StationEmitter::Revolved(r) => r,
+                StationEmitter::LedRing(_) => panic!("a surface"),
+            })
+            .collect();
+        for w in segs.windows(2) {
+            assert_eq!(w[0].end_rz_m, w[1].start_rz_m);
+        }
+        assert_eq!(segs[7].end_rz_m, [0.35, 0.1]);
+        // The window is continuous across the joints: the radiance at the end of one segment
+        // equals the start of the next.
+        assert!((segs[0].taper(1.0) - segs[1].taper(0.0)).abs() < 1e-12);
+        assert!(segs[0].taper(0.0) < 1e-12 && (segs[4].taper(0.0) - 1.0).abs() < 1e-12);
+        // A hard sector pattern with a quarter of the table off keeps three quarters of the flux.
+        let table = StationDesign::diffuser_table(0.09, 0.35, 0.0, 0.0);
+        let mut on = vec![true; 16];
+        on[..4].fill(false);
+        let sectored = table.clone().with_sectors(AzimuthSectors {
+            on,
+            phase_deg: 0.0,
+            edge_taper_deg: 0.0,
+        });
+        assert_eq!(sectored.id, "table_r90_350_z0_hard_s16_off_0_1_2_3_hard");
+        assert!((sectored.emitted_flux_w() / table.emitted_flux_w() - 0.75).abs() < 1e-6);
+        let asym = StationDesign::diffuser_table_tapered(0.15, 0.35, 0.0, [0.05, 0.1]);
+        assert_eq!(asym.id, "table_r150_350_z0_soft50_100");
+        let legacy = StationDesign::diffuser_table(0.09, 0.35, 0.0, 0.1);
+        assert_eq!(legacy.id, "table_r90_350_z0_soft");
     }
 
     #[test]

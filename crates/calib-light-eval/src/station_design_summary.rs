@@ -80,3 +80,108 @@ pub fn summarize(
             .fold(0.0, f64::max),
     }
 }
+
+/// Weight of the degraded share in a sensor's loss: a degraded view counts a quarter of a severe
+/// one.
+pub const DEGRADED_WEIGHT: f64 = 0.25;
+
+/// Loss of a set of views in percent: the weighted severe share plus [`DEGRADED_WEIGHT`] times the
+/// weighted degraded share (0 is as good as clean light everywhere). `None` without informative
+/// views.
+pub fn loss_pct(summary: &OutcomeSummary) -> Option<f64> {
+    (summary.n_informative > 0)
+        .then_some(100.0 * (summary.severe_share + DEGRADED_WEIGHT * summary.degraded_share))
+}
+
+/// One sensor's aggregate under a station.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorScore {
+    pub sensor: String,
+    pub summary: OutcomeSummary,
+    pub loss_pct: Option<f64>,
+}
+
+/// The aggregate of every sensor in `sensors` over its own views of `evaluation`.
+pub fn sensor_scores(evaluation: &StationEvaluation, sensors: &[&str]) -> Vec<SensorScore> {
+    sensors
+        .iter()
+        .map(|id| {
+            let summary = summarize(evaluation, |v| v.rig_id == *id);
+            SensorScore {
+                sensor: (*id).to_string(),
+                loss_pct: loss_pct(&summary),
+                summary,
+            }
+        })
+        .collect()
+}
+
+/// The joint score of a station: its worst sensor's loss and that sensor. `None` when a sensor
+/// has no informative view (the station cannot be judged for it).
+pub fn joint_loss(scores: &[SensorScore]) -> Option<(f64, String)> {
+    let mut worst: Option<(f64, String)> = None;
+    for s in scores {
+        let loss = s.loss_pct?;
+        if worst.as_ref().is_none_or(|(w, _)| loss > *w) {
+            worst = Some((loss, s.sensor.clone()));
+        }
+    }
+    worst
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::station_design_eval::{DetectionStats, ViewIndex};
+    use calib_light_core::station_design::{PoseGroup, ViewLevels};
+
+    fn view(rig: &str, class: ViewClass, weight: f64) -> ViewOutcome {
+        ViewOutcome {
+            view: ViewIndex {
+                rig: 0,
+                pattern: 0,
+                pose: 0,
+                camera: 0,
+            },
+            rig_id: rig.into(),
+            pattern_id: "p".into(),
+            pose_id: "z".into(),
+            camera_id: "c".into(),
+            group: PoseGroup::WorkingRange,
+            z_m: 0.1,
+            tilt_deg: 0.0,
+            lateral_m: 0.0,
+            weight,
+            levels: ViewLevels::default(),
+            white_well_fraction: 0.5,
+            reference: DetectionStats::default(),
+            station: DetectionStats::default(),
+            retained: 1.0,
+            excess_rms_px: 0.0,
+            bias_shift_px: 0.0,
+            class,
+        }
+    }
+
+    #[test]
+    fn the_joint_score_is_the_worst_sensor_s_loss() {
+        let evaluation = StationEvaluation {
+            station_id: "s".into(),
+            panel_id: "p".into(),
+            exposure_ms_at_unit_drive: Vec::new(),
+            views: vec![
+                view("a", ViewClass::Ok, 1.0),
+                view("a", ViewClass::Degraded, 1.0),
+                view("b", ViewClass::Severe, 1.0),
+                view("b", ViewClass::Ok, 3.0),
+                view("b", ViewClass::Uninformative, 5.0),
+            ],
+        };
+        let scores = sensor_scores(&evaluation, &["a", "b"]);
+        assert!((scores[0].loss_pct.unwrap() - 12.5).abs() < 1e-9);
+        assert!((scores[1].loss_pct.unwrap() - 25.0).abs() < 1e-9);
+        assert_eq!(joint_loss(&scores), Some((25.0, "b".to_string())));
+        let missing = sensor_scores(&evaluation, &["a", "c"]);
+        assert_eq!(joint_loss(&missing), None);
+    }
+}

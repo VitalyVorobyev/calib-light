@@ -16,6 +16,8 @@ use std::f64::consts::{PI, TAU};
 use nalgebra::{Point3, Vector3};
 use serde::{Deserialize, Serialize};
 
+use super::profile::{AzimuthSectors, RadialWindow, ramp};
+
 /// Smallest ray parameter (m) accepted as a hit.
 const RAY_EPS_M: f64 = 1e-6;
 /// Meridian step (m) of the irradiance quadrature.
@@ -41,6 +43,13 @@ pub struct RevolvedEmitter {
     /// throughput).
     #[serde(default = "default_efficiency")]
     pub optical_efficiency: f64,
+    /// Window in horizontal radius multiplying the radiance (the segments of a curved surface
+    /// share one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radial_window: Option<RadialWindow>,
+    /// Fixed pattern of azimuthal sectors multiplying the radiance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sectors: Option<AzimuthSectors>,
 }
 
 fn default_efficiency() -> f64 {
@@ -59,17 +68,26 @@ impl RevolvedEmitter {
         self.delta().2
     }
 
-    /// Relative radiance `0..=1` at meridian parameter `s ∈ [0, 1]`.
+    /// Relative radiance `0..=1` at meridian parameter `s ∈ [0, 1]`, all azimuths: the edge taper
+    /// and the radial window.
     pub fn taper(&self, s: f64) -> f64 {
         let len = self.meridian_length_m();
-        let ramp = |dist: f64, width: f64| {
-            if width <= 0.0 || dist >= width {
-                1.0
-            } else {
-                0.5 * (1.0 - (PI * (dist / width).clamp(0.0, 1.0)).cos())
-            }
-        };
-        ramp(s * len, self.edge_taper_m[0]) * ramp((1.0 - s) * len, self.edge_taper_m[1])
+        let window = self.radial_window.map_or(1.0, |w| {
+            w.factor(self.start_rz_m[0] + s * (self.end_rz_m[0] - self.start_rz_m[0]))
+        });
+        window * ramp(s * len, self.edge_taper_m[0]) * ramp((1.0 - s) * len, self.edge_taper_m[1])
+    }
+
+    /// Relative radiance of the sector pattern at azimuth `phi` (`1` without one).
+    pub fn sector_factor(&self, phi: f64) -> f64 {
+        self.sectors.as_ref().map_or(1.0, |s| s.factor(phi))
+    }
+
+    /// Azimuth nodes of the irradiance quadrature: finer with a sector pattern.
+    fn azimuth_nodes(&self) -> usize {
+        self.sectors
+            .as_ref()
+            .map_or(QUAD_AZIMUTHS, |s| QUAD_AZIMUTHS.max(16 * s.on.len()))
     }
 
     /// Radiant flux (W) leaving the surface at unit drive: `π ∫ L dA`.
@@ -84,7 +102,11 @@ impl RevolvedEmitter {
             .sum::<f64>()
             * (len / n as f64)
             * TAU;
-        PI * self.radiance_w_m2_sr * area_weighted
+        let sectors = self
+            .sectors
+            .as_ref()
+            .map_or(1.0, AzimuthSectors::mean_factor);
+        PI * self.radiance_w_m2_sr * area_weighted * sectors
     }
 
     /// Radiance (W m⁻² sr⁻¹) seen from `origin` along the unit direction `dir`, with the distance
@@ -113,7 +135,7 @@ impl RevolvedEmitter {
             let normal = Vector3::new(-dz * p.x / r, -dz * p.y / r, dr) / len;
             // The back of the surface is opaque and dark.
             let radiance = if normal.dot(dir) < 0.0 {
-                self.radiance_w_m2_sr * self.taper(s)
+                self.radiance_w_m2_sr * self.taper(s) * self.sector_factor(p.y.atan2(p.x))
             } else {
                 0.0
             };
@@ -159,6 +181,7 @@ impl RevolvedEmitter {
             return 0.0;
         }
         let ns = ((len / QUAD_STEP_M).ceil() as usize).max(6);
+        let n_phi = self.azimuth_nodes();
         let mut sum = 0.0;
         for i in 0..ns {
             let s = (i as f64 + 0.5) / ns as f64;
@@ -168,8 +191,12 @@ impl RevolvedEmitter {
                 continue;
             }
             let z = self.start_rz_m[1] + s * dz;
-            for k in 0..QUAD_AZIMUTHS {
-                let phi = TAU * (k as f64 + 0.5) / QUAD_AZIMUTHS as f64;
+            for k in 0..n_phi {
+                let phi = TAU * (k as f64 + 0.5) / n_phi as f64;
+                let sector = self.sector_factor(phi);
+                if sector <= 0.0 {
+                    continue;
+                }
                 let (sp, cp) = phi.sin_cos();
                 let q = Point3::new(r * cp, r * sp, z);
                 let normal = Vector3::new(-dz * cp, -dz * sp, dr) / len;
@@ -178,11 +205,11 @@ impl RevolvedEmitter {
                 let cos_q = normal.dot(&v);
                 let cos_p = -n.dot(&v);
                 if cos_q > 0.0 && cos_p > 0.0 && d2 > 1e-12 {
-                    sum += weight * cos_q * cos_p / (d2 * d2);
+                    sum += sector * weight * cos_q * cos_p / (d2 * d2);
                 }
             }
         }
-        self.radiance_w_m2_sr * sum * (len / ns as f64) * (TAU / QUAD_AZIMUTHS as f64)
+        self.radiance_w_m2_sr * sum * (len / ns as f64) * (TAU / n_phi as f64)
     }
 
     /// Smallest distance (m) from a point at radius `r` and height `z` to the surface.
@@ -363,6 +390,8 @@ mod tests {
             radiance_w_m2_sr: 2.0,
             edge_taper_m: [0.0, 0.0],
             optical_efficiency: 0.5,
+            radial_window: None,
+            sectors: None,
         }
     }
 
@@ -389,6 +418,8 @@ mod tests {
             radiance_w_m2_sr: 1.0,
             edge_taper_m: [0.0, 0.0],
             optical_efficiency: 0.5,
+            radial_window: None,
+            sectors: None,
         };
         let e = wall.irradiance_at(&Point3::new(0.0, 0.0, h), &Vector3::new(0.0, 0.0, -1.0));
         let sin2 = |dz: f64| r * r / (r * r + dz * dz);

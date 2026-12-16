@@ -442,23 +442,28 @@ The command writes `search.json` (unless `--search` was given), `recommended_des
 
 ### `calib-light station-design`
 
-The static station of the real cell is designed by a second, smaller model (`crates/calib-light-core/src/station_design/`, `crates/calib-light-eval/src/station_design_eval.rs`): analytic emitters (a revolved diffuser or reflector surface with soft edges, a ring of LEDs), the display panel with its cover, crossed polarisers, and the mirror image of the station traced per target point for each camera. Each `(rig, pattern, pose, camera)` view is rendered and given to the ring-grid detector, next to the same view under clean light with the same noise, at one fixed exposure per rig. The command compares station families, writes the tables of [`docs/station_design_report.md`](https://github.com/VitalyVorobyev/calib-light/blob/main/docs/station_design_report.md) and exports a station as a document for an independent renderer (`docs/assets/station_design/`).
+The static station of the real cell is designed by a second, smaller model (`crates/calib-light-core/src/station_design/`, `crates/calib-light-eval/src/station_design_eval.rs`): analytic emitters (a revolved diffuser or reflector surface with soft edges, optionally cut into a fixed pattern of sectors; a ring of LEDs), the display panel with its cover, crossed polarisers, and the mirror image of the station traced per target point for each camera. Each `(sensor, pattern, pose, camera)` view is rendered and given to the ring-grid detector, next to the same view under clean light with the same noise, at one fixed exposure per sensor.
+
+Every sensor is judged only inside its own **working range**: the heights of the target centre above the plane of its entrance pupils, the height its cameras are focused at, tilts up to 24° at three azimuths and the lateral offsets that keep the active area inside a cylinder of radius 150 mm, weighted down toward the ends of the range. A sensor's loss is its weighted severe share plus a quarter of its weighted degraded share; a station is ranked by its worst sensor. The default sensors are the six-camera laser ring (75 … 175 mm), the three-camera rig (155 … 200 mm) and a nominal long-range six-camera ring (175 … 275 mm, etendue's `ring6_laser_long`). The command writes the tables of [`docs/station_design_report.md`](https://github.com/VitalyVorobyev/calib-light/blob/main/docs/station_design_report.md) and exports a station as a document for an independent renderer (`docs/assets/station_design/`).
 
 | Argument | Meaning |
 |---|---|
-| `--rig6 <json>`, `--rig3 <json>` | calibration exports of the two rigs (default: nominal rigs) |
+| `--sensors <json>` | sensors and their working ranges (`{"sensors": [{"id", "kind", "working_range": {"z_min_m", "z_max_m", "focus_m", "z_levels", "max_tilt_deg", "border_fraction"}}]}`; default: the three above, [`docs/assets/station_design/sensors.json`](https://github.com/VitalyVorobyev/calib-light/blob/main/docs/assets/station_design/sensors.json)) |
+| `--range <id>=<min_mm>:<max_mm>[@<focus_mm>]` | override one sensor's working range |
+| `--rig <id>=<json>` | calibration export of a sensor's rig (default: its nominal rig) |
 | `--stations a,b` | station ids (default: every candidate); `--variants` adds the 525 nm and film variants |
 | `--panels a,b` | panel variants: `clear`, `anti_glare`, `clear_air_gap`, `clear_white15`, `clear_white25` |
-| `--poses all\|real` | the required volume and the envelopes of the real procedures, or the envelopes only |
-| `--target-exposure-ms T` | exposure of the six-camera target frame; the station's drive follows from it |
+| `--poses ranges\|real` | each sensor's working range, or the envelopes of the real procedures cut to it |
+| `--sector-patterns N` | also cut fixed per-sensor patterns of `N` sectors from the best all-on table |
+| `--target-exposure-ms T` | exposure of the first sensor's target frame; the station's drive follows from it |
 | `--export a,b`, `--export-dir <dir>` | write station documents |
-| `--out-dir <dir>` | evaluations (re-used when present), `summary.md`, documents (required) |
+| `--out-dir <dir>` | evaluations (re-used when present), `sensors.json`, `summary.md`, documents (required) |
 
 ```bash
 cargo run --release -p calib-light-cli -- station-design \
-  --rig6 <rig_6cam_export.json> --rig3 <rig_3cam_export.json> \
-  --stations table_r90_350_z0_soft,ring_r200_n24 --export table_r90_350_z0_soft \
-  --out-dir out/station_design
+  --rig rig6=<rig_6cam_export.json> --rig rig3=<rig_3cam_export.json> \
+  --stations table_r90_350_z0_soft,ring_r200_n24 --sector-patterns 16 \
+  --export table_r90_350_z0_soft --out-dir out/station_design
 ```
 
 ### Station explorer (web app)

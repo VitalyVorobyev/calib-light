@@ -6,6 +6,12 @@ and controlled, and what that costs in electrical power. It supersedes the concl
 [`annular_study_report.md`](annular_study_report.md), whose bowl-reflector finalist does not fit
 the work volume (Section 6).
 
+For a **static, all-on** station on the real rigs, the real display target and the real ring
+grids, [`station_design_report.md`](station_design_report.md) supersedes the recommendation of this
+report: it judges stations by the detector on rendered images and prefers a soft-edged diffuser
+table without switched sectors. The transport model, the sector masks and the power tables of this
+report still stand for a switched table.
+
 Section 7 lists the limits of the study. All target, film and polariser parameters are `Assumed`.
 The generic sensor is a deliberate worst case. The real rigs enter only as aggregated numbers.
 

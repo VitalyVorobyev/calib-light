@@ -6,7 +6,7 @@
 - `crates/calib-light-core`: Simulation on top of the physics: scenes and presets, target patterns and the target frame (`target_frame`), image synthesis, pose sweeps and metrics, fleet evaluation (`suite.rs`), optimizers, the `vision-calibration` importer, and the station studies (sector masks, transport, volume fields, KPIs, flat-table search).
 - `crates/calib-light-eval`: Detector evaluation (`ringgrid` photometric refinement and `calib-targets` `PuzzleBoard`) against analytic ground truth, the calibration round-trip, and the station-study detector checks.
 - `crates/calib-light-server`: Local Axum HTTP/JSON server (`/api/*`) and static SPA host.
-- `crates/calib-light-cli`: Headless CLI `calib-light` (`presets`, `dump-preset`, `render`, `sweep`, `compare`, `import-rig`, `suite`, `optimize`, `derive-volume`, `annular-study`, `volume-study`, `table-sizing`, `verify-calibration`).
+- `crates/calib-light-cli`: Headless CLI `calib-light` (`presets`, `dump-preset`, `render`, `sweep`, `compare`, `import-rig`, `suite`, `optimize`, `derive-volume`, `annular-study`, `volume-study`, `table-sizing`, `station-design`, `verify-calibration`).
 - `web/`: React 19 + TypeScript + Vite 8 + Tailwind v4 + Zustand + `@vitavision/*` (`ui`, `workbench`, `stage2d`, `overlays`, `charts`, `three`, `three-react`).
 - `book/`: KaTeX-enabled `mdBook` technical handbook & cobot measurement protocol.
 - `docs/`: Architecture docs, ADRs, roadmap, and screenshots.

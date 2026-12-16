@@ -440,6 +440,27 @@ cargo run --release -p calib-light-cli -- table-sizing \
 
 The command writes `search.json` (unless `--search` was given), `recommended_design.json` (the design with its parameters, policy, mask parameters, volume, sampler, targets, sensors, severity model, evaluation and top alternative) and `sizing.md`. With `--sensitivity` it also writes `sensitivity_pose_error.json`, and with `--verify-detectors` it also writes `detector_report.json` and `detector_observations.csv`.
 
+### `calib-light station-design`
+
+The static station of the real cell is designed by a second, smaller model (`crates/calib-light-core/src/station_design/`, `crates/calib-light-eval/src/station_design_eval.rs`): analytic emitters (a revolved diffuser or reflector surface with soft edges, a ring of LEDs), the display panel with its cover, crossed polarisers, and the mirror image of the station traced per target point for each camera. Each `(rig, pattern, pose, camera)` view is rendered and given to the ring-grid detector, next to the same view under clean light with the same noise, at one fixed exposure per rig. The command compares station families, writes the tables of [`docs/station_design_report.md`](https://github.com/VitalyVorobyev/calib-light/blob/main/docs/station_design_report.md) and exports a station as a document for an independent renderer (`docs/assets/station_design/`).
+
+| Argument | Meaning |
+|---|---|
+| `--rig6 <json>`, `--rig3 <json>` | calibration exports of the two rigs (default: nominal rigs) |
+| `--stations a,b` | station ids (default: every candidate); `--variants` adds the 525 nm and film variants |
+| `--panels a,b` | panel variants: `clear`, `anti_glare`, `clear_air_gap`, `clear_white15`, `clear_white25` |
+| `--poses all\|real` | the required volume and the envelopes of the real procedures, or the envelopes only |
+| `--target-exposure-ms T` | exposure of the six-camera target frame; the station's drive follows from it |
+| `--export a,b`, `--export-dir <dir>` | write station documents |
+| `--out-dir <dir>` | evaluations (re-used when present), `summary.md`, documents (required) |
+
+```bash
+cargo run --release -p calib-light-cli -- station-design \
+  --rig6 <rig_6cam_export.json> --rig3 <rig_3cam_export.json> \
+  --stations table_r90_350_z0_soft,ring_r200_n24 --export table_r90_350_z0_soft \
+  --out-dir out/station_design
+```
+
 ### Station explorer (web app)
 
 Start the server and open the app (see `README.md`):

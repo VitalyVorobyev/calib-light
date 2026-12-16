@@ -46,7 +46,7 @@ cargo run --release -p calib-light-cli -- compare /tmp/base.json /tmp/cand.json
 cargo run --release -p calib-light-cli -- import-rig /path/to/calib_export.json --sensor imx287 -o /tmp/rig.json
 ```
 
-Further commands: `suite` (one lighting scene across several rigs), `optimize` (LED geometry and beam), `verify-calibration` (synthetic calibration round-trip), and the station studies `derive-volume`, `annular-study`, `volume-study` and `table-sizing` ([Station illumination](station-illumination.md)). `calib-light <command> --help` lists every option.
+Further commands: `suite` (one lighting scene across several rigs), `optimize` (LED geometry and beam), `verify-calibration` (synthetic calibration round-trip), and the station studies `derive-volume`, `annular-study`, `volume-study`, `table-sizing` and `station-design` ([Station illumination](station-illumination.md)). `calib-light <command> --help` lists every option.
 
 ---
 

@@ -31,6 +31,7 @@ pub mod recommended_station;
 pub mod replay;
 pub mod scene;
 pub mod sector_mask;
+pub mod station_design;
 pub mod station_optimize;
 pub mod station_study;
 pub mod study_camera_kpi;

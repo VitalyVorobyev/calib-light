@@ -1,0 +1,4569 @@
+{
+  "version": 1,
+  "frame": {
+    "handedness": "right",
+    "up_axis": "+Z",
+    "table_plane_z_m": 0.0,
+    "origin": "centroid of the rig's entrance pupils; the mean optical axis is +Z, camera 0 lies toward +X",
+    "transforms": "a_se3_b maps b coordinates to a; {rotation: [qx, qy, qz, qw], translation: [x, y, z]} in metres",
+    "target_frame": "centred on the active area, +X print-right, +Y print-down, front face normal (0, 0, -1): a level target has the identity rotation and looks down at the rig",
+    "emitter_meridian": "a revolved emitter is the surface of revolution about +Z of the segment start_rz_m -> end_rz_m ([r, z]); it emits from the side on the left of that direction (an annulus written inside-out emits toward +Z); edge_taper_m are raised-cosine ramps of the radiance at the start and the end",
+    "led_ring": "LED k of n sits at azimuth phase_deg + 360 k / n on the circle of radius radius_m at height z_m and is aimed toward the axis, aim_elevation_deg above the horizontal; its radiant intensity is P (m + 1) / (2 pi) cos^m of the angle from the aim, with cos^m(fwhm_deg / 2) = 1/2 and P its optical power; it emits from a disc of radius emitter_radius_m facing the aim"
+  },
+  "station": {
+    "id": "ring_r200_n24",
+    "name": "Direct ring of 24 LEDs at r 200 mm",
+    "family": "direct_ring",
+    "wavelength_nm": 405.0,
+    "emitters": [
+      {
+        "kind": "led_ring",
+        "id": "ring",
+        "radius_m": 0.2,
+        "z_m": 0.0,
+        "n_leds": 24,
+        "phase_deg": 7.5,
+        "aim_elevation_deg": 36.86989764584402,
+        "fwhm_deg": 60.0,
+        "optical_power_w_per_led": 0.12674735274423427,
+        "emitter_radius_m": 0.0015
+      }
+    ],
+    "drive": 1.0,
+    "wall_plug_efficiency": {
+      "value": {
+        "points": [
+          [
+            405.0,
+            0.35
+          ],
+          [
+            525.0,
+            0.3
+          ]
+        ]
+      },
+      "provenance": "assumed",
+      "note": "Mid-power LED wall-plug efficiency, as in the volume study"
+    }
+  },
+  "power": {
+    "emitted_flux_w": 3.0419364658616224,
+    "led_optical_power_w": 3.0419364658616224,
+    "electrical_power_w": 8.69124704531892,
+    "emitting_area_m2": 0.0
+  },
+  "panel": {
+    "id": "inkpad_lite_97_clear",
+    "name": "PocketBook InkPad Lite 9.7\"",
+    "active_m": [
+      0.139425,
+      0.2028
+    ],
+    "housing_m": [
+      0.173,
+      0.2362
+    ],
+    "resolution_px": [
+      825,
+      1200
+    ],
+    "pixel_pitch_m": 0.000169,
+    "ink_white": {
+      "value": {
+        "points": [
+          [
+            405.0,
+            0.2
+          ],
+          [
+            525.0,
+            0.42
+          ]
+        ]
+      },
+      "provenance": "assumed",
+      "note": "Unmeasured: white ink, the prior of the earlier studies"
+    },
+    "ink_black": {
+      "value": {
+        "points": [
+          [
+            405.0,
+            0.025
+          ],
+          [
+            525.0,
+            0.028
+          ]
+        ]
+      },
+      "provenance": "assumed",
+      "note": "Unmeasured: black ink"
+    },
+    "ink_front_ior": {
+      "value": 1.57,
+      "provenance": "assumed",
+      "note": "Unmeasured: PET front film of the ink layer"
+    },
+    "ink_front_lobe_fwhm_deg": {
+      "value": 15.0,
+      "provenance": "assumed",
+      "note": "Unmeasured: gloss lobe of the ink's front"
+    },
+    "cover": {
+      "thickness_m": {
+        "value": 0.0015,
+        "provenance": "measured",
+        "note": "Estimated by rig calibrations with n = 1.5 given (1.5–1.6 mm)"
+      },
+      "refractive_index": {
+        "value": 1.5,
+        "provenance": "assumed",
+        "note": "Unmeasured: not separable from the thickness"
+      },
+      "finish": {
+        "value": {
+          "kind": "clear"
+        },
+        "provenance": "assumed",
+        "note": "Unmeasured: cover finish"
+      },
+      "coupling": {
+        "value": "bonded",
+        "provenance": "assumed",
+        "note": "Unmeasured: cover lamination"
+      }
+    }
+  },
+  "rigs": [
+    {
+      "id": "rig6",
+      "kind": "six_camera",
+      "rig": {
+        "name": "Nominal 6-camera rig",
+        "world_se3_rig": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "cameras": [
+          {
+            "id": "cam_0",
+            "name": "Nominal camera 0",
+            "width_px": 720,
+            "height_px": 540,
+            "pixel_pitch_um": {
+              "value": 6.9,
+              "provenance": "datasheet",
+              "note": "Sony IMX287 pixel pitch"
+            },
+            "fx": 1150.0,
+            "fy": 1150.0,
+            "cx": 360.0,
+            "cy": 270.0,
+            "distortion": {
+              "type": "brown_conrady5",
+              "k1": -0.41,
+              "k2": 0.12,
+              "k3": 0.0,
+              "p1": 0.0,
+              "p2": 0.0,
+              "iters": 12
+            },
+            "sensor_tilt": {
+              "type": "scheimpflug",
+              "tilt_x": -0.08726646259971647,
+              "tilt_y": 0.0
+            },
+            "f_number": {
+              "value": 4.0,
+              "provenance": "assumed",
+              "note": "Nominal 8 mm S-mount iris setting"
+            },
+            "focal_length_mm": {
+              "value": 7.9350000000000005,
+              "provenance": "assumed",
+              "note": "Nominal focal length in pixels times the pixel pitch"
+            },
+            "pupil_magnification": {
+              "value": 1.0,
+              "provenance": "assumed",
+              "note": "Pupils at the lens (m_p = 1); measure the lens to set it"
+            },
+            "lens_transmission": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.85
+                  ],
+                  [
+                    525.0,
+                    0.9
+                  ],
+                  [
+                    850.0,
+                    0.85
+                  ]
+                ]
+              },
+              "provenance": "assumed",
+              "note": "Nominal uncoated/AR S-mount lens transmission"
+            },
+            "filter": {
+              "kind": "none"
+            },
+            "polarizer": "unpolarized",
+            "qe": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.5
+                  ],
+                  [
+                    405.0,
+                    0.52
+                  ],
+                  [
+                    450.0,
+                    0.63
+                  ],
+                  [
+                    525.0,
+                    0.68
+                  ],
+                  [
+                    630.0,
+                    0.54
+                  ],
+                  [
+                    850.0,
+                    0.14
+                  ]
+                ]
+              },
+              "provenance": "datasheet",
+              "note": "Representative IMX287 monochrome Pregius QE curve"
+            },
+            "exposure_ms": 2.0,
+            "full_well_e": {
+              "value": 33000.0,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate full well"
+            },
+            "read_noise_e": {
+              "value": 3.1,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate read noise"
+            },
+            "dark_current_e_s": {
+              "value": 2.0,
+              "provenance": "assumed"
+            },
+            "bit_depth": 12,
+            "gain_dn_per_e": {
+              "value": 0.12409090909090909,
+              "provenance": "assumed",
+              "note": "Unity full-well mapping to 12-bit"
+            },
+            "black_level_dn": 32.0,
+            "psf_sigma_px": {
+              "value": 0.55,
+              "provenance": "assumed",
+              "note": "Nominal lens + pixel sampling PSF"
+            },
+            "enable_vignetting": true,
+            "focus_distance_m": 0.15164476887810163,
+            "enable_dof": true,
+            "dof_model": {
+              "psf_kernel": "pillbox_disk",
+              "detector_ratio": 1.0,
+              "field_aberration_px": 0.25,
+              "oblique_tilt_blur_gain": 1.0,
+              "coc_criterion_px": 1.5
+            },
+            "cam_se3_rig": {
+              "rotation": [
+                -0.13855484734124165,
+                0.13855484734124165,
+                0.6933992747892409,
+                0.6933992747892409
+              ],
+              "translation": [
+                0.0,
+                -0.06093187432945674,
+                0.025363491295547054
+              ]
+            },
+            "entrance_pupil_offset_z_m": {
+              "value": 0.0,
+              "provenance": "assumed",
+              "note": "Nominal zero entrance-pupil offset"
+            },
+            "entrance_pupil_radius_m": 0.0015,
+            "housing_radius_m": 0.012,
+            "housing_length_m": 0.028
+          },
+          {
+            "id": "cam_1",
+            "name": "Nominal camera 1",
+            "width_px": 720,
+            "height_px": 540,
+            "pixel_pitch_um": {
+              "value": 6.9,
+              "provenance": "datasheet",
+              "note": "Sony IMX287 pixel pitch"
+            },
+            "fx": 1150.0,
+            "fy": 1150.0,
+            "cx": 360.0,
+            "cy": 270.0,
+            "distortion": {
+              "type": "brown_conrady5",
+              "k1": -0.41,
+              "k2": 0.12,
+              "k3": 0.0,
+              "p1": 0.0,
+              "p2": 0.0,
+              "iters": 12
+            },
+            "sensor_tilt": {
+              "type": "scheimpflug",
+              "tilt_x": -0.08726646259971647,
+              "tilt_y": 0.0
+            },
+            "f_number": {
+              "value": 4.0,
+              "provenance": "assumed",
+              "note": "Nominal 8 mm S-mount iris setting"
+            },
+            "focal_length_mm": {
+              "value": 7.9350000000000005,
+              "provenance": "assumed",
+              "note": "Nominal focal length in pixels times the pixel pitch"
+            },
+            "pupil_magnification": {
+              "value": 1.0,
+              "provenance": "assumed",
+              "note": "Pupils at the lens (m_p = 1); measure the lens to set it"
+            },
+            "lens_transmission": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.85
+                  ],
+                  [
+                    525.0,
+                    0.9
+                  ],
+                  [
+                    850.0,
+                    0.85
+                  ]
+                ]
+              },
+              "provenance": "assumed",
+              "note": "Nominal uncoated/AR S-mount lens transmission"
+            },
+            "filter": {
+              "kind": "none"
+            },
+            "polarizer": "unpolarized",
+            "qe": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.5
+                  ],
+                  [
+                    405.0,
+                    0.52
+                  ],
+                  [
+                    450.0,
+                    0.63
+                  ],
+                  [
+                    525.0,
+                    0.68
+                  ],
+                  [
+                    630.0,
+                    0.54
+                  ],
+                  [
+                    850.0,
+                    0.14
+                  ]
+                ]
+              },
+              "provenance": "datasheet",
+              "note": "Representative IMX287 monochrome Pregius QE curve"
+            },
+            "exposure_ms": 2.0,
+            "full_well_e": {
+              "value": 33000.0,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate full well"
+            },
+            "read_noise_e": {
+              "value": 3.1,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate read noise"
+            },
+            "dark_current_e_s": {
+              "value": 2.0,
+              "provenance": "assumed"
+            },
+            "bit_depth": 12,
+            "gain_dn_per_e": {
+              "value": 0.12409090909090909,
+              "provenance": "assumed",
+              "note": "Unity full-well mapping to 12-bit"
+            },
+            "black_level_dn": 32.0,
+            "psf_sigma_px": {
+              "value": 0.55,
+              "provenance": "assumed",
+              "note": "Nominal lens + pixel sampling PSF"
+            },
+            "enable_vignetting": true,
+            "focus_distance_m": 0.15164476887810163,
+            "enable_dof": true,
+            "dof_model": {
+              "psf_kernel": "pillbox_disk",
+              "detector_ratio": 1.0,
+              "field_aberration_px": 0.25,
+              "oblique_tilt_blur_gain": 1.0,
+              "coc_criterion_px": 1.5
+            },
+            "cam_se3_rig": {
+              "rotation": [
+                -0.18926944128561088,
+                0.050714593944369245,
+                0.25380174953856893,
+                0.9472010243278097
+              ],
+              "translation": [
+                6.938893903907228e-18,
+                -0.06093187432945674,
+                0.02536349129554705
+              ]
+            },
+            "entrance_pupil_offset_z_m": {
+              "value": 0.0,
+              "provenance": "assumed",
+              "note": "Nominal zero entrance-pupil offset"
+            },
+            "entrance_pupil_radius_m": 0.0015,
+            "housing_radius_m": 0.012,
+            "housing_length_m": 0.028
+          },
+          {
+            "id": "cam_2",
+            "name": "Nominal camera 2",
+            "width_px": 720,
+            "height_px": 540,
+            "pixel_pitch_um": {
+              "value": 6.9,
+              "provenance": "datasheet",
+              "note": "Sony IMX287 pixel pitch"
+            },
+            "fx": 1150.0,
+            "fy": 1150.0,
+            "cx": 360.0,
+            "cy": 270.0,
+            "distortion": {
+              "type": "brown_conrady5",
+              "k1": -0.41,
+              "k2": 0.12,
+              "k3": 0.0,
+              "p1": 0.0,
+              "p2": 0.0,
+              "iters": 12
+            },
+            "sensor_tilt": {
+              "type": "scheimpflug",
+              "tilt_x": -0.08726646259971647,
+              "tilt_y": 0.0
+            },
+            "f_number": {
+              "value": 4.0,
+              "provenance": "assumed",
+              "note": "Nominal 8 mm S-mount iris setting"
+            },
+            "focal_length_mm": {
+              "value": 7.9350000000000005,
+              "provenance": "assumed",
+              "note": "Nominal focal length in pixels times the pixel pitch"
+            },
+            "pupil_magnification": {
+              "value": 1.0,
+              "provenance": "assumed",
+              "note": "Pupils at the lens (m_p = 1); measure the lens to set it"
+            },
+            "lens_transmission": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.85
+                  ],
+                  [
+                    525.0,
+                    0.9
+                  ],
+                  [
+                    850.0,
+                    0.85
+                  ]
+                ]
+              },
+              "provenance": "assumed",
+              "note": "Nominal uncoated/AR S-mount lens transmission"
+            },
+            "filter": {
+              "kind": "none"
+            },
+            "polarizer": "unpolarized",
+            "qe": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.5
+                  ],
+                  [
+                    405.0,
+                    0.52
+                  ],
+                  [
+                    450.0,
+                    0.63
+                  ],
+                  [
+                    525.0,
+                    0.68
+                  ],
+                  [
+                    630.0,
+                    0.54
+                  ],
+                  [
+                    850.0,
+                    0.14
+                  ]
+                ]
+              },
+              "provenance": "datasheet",
+              "note": "Representative IMX287 monochrome Pregius QE curve"
+            },
+            "exposure_ms": 2.0,
+            "full_well_e": {
+              "value": 33000.0,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate full well"
+            },
+            "read_noise_e": {
+              "value": 3.1,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate read noise"
+            },
+            "dark_current_e_s": {
+              "value": 2.0,
+              "provenance": "assumed"
+            },
+            "bit_depth": 12,
+            "gain_dn_per_e": {
+              "value": 0.12409090909090909,
+              "provenance": "assumed",
+              "note": "Unity full-well mapping to 12-bit"
+            },
+            "black_level_dn": 32.0,
+            "psf_sigma_px": {
+              "value": 0.55,
+              "provenance": "assumed",
+              "note": "Nominal lens + pixel sampling PSF"
+            },
+            "enable_vignetting": true,
+            "focus_distance_m": 0.15164476887810163,
+            "enable_dof": true,
+            "dof_model": {
+              "psf_kernel": "pillbox_disk",
+              "detector_ratio": 1.0,
+              "field_aberration_px": 0.25,
+              "oblique_tilt_blur_gain": 1.0,
+              "coc_criterion_px": 1.5
+            },
+            "cam_se3_rig": {
+              "rotation": [
+                -0.18926944128561088,
+                -0.05071459394436922,
+                -0.2538017495385687,
+                0.9472010243278097
+              ],
+              "translation": [
+                6.938893903907228e-18,
+                -0.06093187432945674,
+                0.025363491295547047
+              ]
+            },
+            "entrance_pupil_offset_z_m": {
+              "value": 0.0,
+              "provenance": "assumed",
+              "note": "Nominal zero entrance-pupil offset"
+            },
+            "entrance_pupil_radius_m": 0.0015,
+            "housing_radius_m": 0.012,
+            "housing_length_m": 0.028
+          },
+          {
+            "id": "cam_3",
+            "name": "Nominal camera 3",
+            "width_px": 720,
+            "height_px": 540,
+            "pixel_pitch_um": {
+              "value": 6.9,
+              "provenance": "datasheet",
+              "note": "Sony IMX287 pixel pitch"
+            },
+            "fx": 1150.0,
+            "fy": 1150.0,
+            "cx": 360.0,
+            "cy": 270.0,
+            "distortion": {
+              "type": "brown_conrady5",
+              "k1": -0.41,
+              "k2": 0.12,
+              "k3": 0.0,
+              "p1": 0.0,
+              "p2": 0.0,
+              "iters": 12
+            },
+            "sensor_tilt": {
+              "type": "scheimpflug",
+              "tilt_x": -0.08726646259971647,
+              "tilt_y": 0.0
+            },
+            "f_number": {
+              "value": 4.0,
+              "provenance": "assumed",
+              "note": "Nominal 8 mm S-mount iris setting"
+            },
+            "focal_length_mm": {
+              "value": 7.9350000000000005,
+              "provenance": "assumed",
+              "note": "Nominal focal length in pixels times the pixel pitch"
+            },
+            "pupil_magnification": {
+              "value": 1.0,
+              "provenance": "assumed",
+              "note": "Pupils at the lens (m_p = 1); measure the lens to set it"
+            },
+            "lens_transmission": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.85
+                  ],
+                  [
+                    525.0,
+                    0.9
+                  ],
+                  [
+                    850.0,
+                    0.85
+                  ]
+                ]
+              },
+              "provenance": "assumed",
+              "note": "Nominal uncoated/AR S-mount lens transmission"
+            },
+            "filter": {
+              "kind": "none"
+            },
+            "polarizer": "unpolarized",
+            "qe": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.5
+                  ],
+                  [
+                    405.0,
+                    0.52
+                  ],
+                  [
+                    450.0,
+                    0.63
+                  ],
+                  [
+                    525.0,
+                    0.68
+                  ],
+                  [
+                    630.0,
+                    0.54
+                  ],
+                  [
+                    850.0,
+                    0.14
+                  ]
+                ]
+              },
+              "provenance": "datasheet",
+              "note": "Representative IMX287 monochrome Pregius QE curve"
+            },
+            "exposure_ms": 2.0,
+            "full_well_e": {
+              "value": 33000.0,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate full well"
+            },
+            "read_noise_e": {
+              "value": 3.1,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate read noise"
+            },
+            "dark_current_e_s": {
+              "value": 2.0,
+              "provenance": "assumed"
+            },
+            "bit_depth": 12,
+            "gain_dn_per_e": {
+              "value": 0.12409090909090909,
+              "provenance": "assumed",
+              "note": "Unity full-well mapping to 12-bit"
+            },
+            "black_level_dn": 32.0,
+            "psf_sigma_px": {
+              "value": 0.55,
+              "provenance": "assumed",
+              "note": "Nominal lens + pixel sampling PSF"
+            },
+            "enable_vignetting": true,
+            "focus_distance_m": 0.15164476887810163,
+            "enable_dof": true,
+            "dof_model": {
+              "psf_kernel": "pillbox_disk",
+              "detector_ratio": 1.0,
+              "field_aberration_px": 0.25,
+              "oblique_tilt_blur_gain": 1.0,
+              "coc_criterion_px": 1.5
+            },
+            "cam_se3_rig": {
+              "rotation": [
+                -0.13855484734124165,
+                -0.13855484734124165,
+                -0.6933992747892409,
+                0.6933992747892409
+              ],
+              "translation": [
+                -1.3877787807814457e-17,
+                -0.06093187432945674,
+                0.025363491295547054
+              ]
+            },
+            "entrance_pupil_offset_z_m": {
+              "value": 0.0,
+              "provenance": "assumed",
+              "note": "Nominal zero entrance-pupil offset"
+            },
+            "entrance_pupil_radius_m": 0.0015,
+            "housing_radius_m": 0.012,
+            "housing_length_m": 0.028
+          },
+          {
+            "id": "cam_4",
+            "name": "Nominal camera 4",
+            "width_px": 720,
+            "height_px": 540,
+            "pixel_pitch_um": {
+              "value": 6.9,
+              "provenance": "datasheet",
+              "note": "Sony IMX287 pixel pitch"
+            },
+            "fx": 1150.0,
+            "fy": 1150.0,
+            "cx": 360.0,
+            "cy": 270.0,
+            "distortion": {
+              "type": "brown_conrady5",
+              "k1": -0.41,
+              "k2": 0.12,
+              "k3": 0.0,
+              "p1": 0.0,
+              "p2": 0.0,
+              "iters": 12
+            },
+            "sensor_tilt": {
+              "type": "scheimpflug",
+              "tilt_x": -0.08726646259971647,
+              "tilt_y": 0.0
+            },
+            "f_number": {
+              "value": 4.0,
+              "provenance": "assumed",
+              "note": "Nominal 8 mm S-mount iris setting"
+            },
+            "focal_length_mm": {
+              "value": 7.9350000000000005,
+              "provenance": "assumed",
+              "note": "Nominal focal length in pixels times the pixel pitch"
+            },
+            "pupil_magnification": {
+              "value": 1.0,
+              "provenance": "assumed",
+              "note": "Pupils at the lens (m_p = 1); measure the lens to set it"
+            },
+            "lens_transmission": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.85
+                  ],
+                  [
+                    525.0,
+                    0.9
+                  ],
+                  [
+                    850.0,
+                    0.85
+                  ]
+                ]
+              },
+              "provenance": "assumed",
+              "note": "Nominal uncoated/AR S-mount lens transmission"
+            },
+            "filter": {
+              "kind": "none"
+            },
+            "polarizer": "unpolarized",
+            "qe": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.5
+                  ],
+                  [
+                    405.0,
+                    0.52
+                  ],
+                  [
+                    450.0,
+                    0.63
+                  ],
+                  [
+                    525.0,
+                    0.68
+                  ],
+                  [
+                    630.0,
+                    0.54
+                  ],
+                  [
+                    850.0,
+                    0.14
+                  ]
+                ]
+              },
+              "provenance": "datasheet",
+              "note": "Representative IMX287 monochrome Pregius QE curve"
+            },
+            "exposure_ms": 2.0,
+            "full_well_e": {
+              "value": 33000.0,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate full well"
+            },
+            "read_noise_e": {
+              "value": 3.1,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate read noise"
+            },
+            "dark_current_e_s": {
+              "value": 2.0,
+              "provenance": "assumed"
+            },
+            "bit_depth": 12,
+            "gain_dn_per_e": {
+              "value": 0.12409090909090909,
+              "provenance": "assumed",
+              "note": "Unity full-well mapping to 12-bit"
+            },
+            "black_level_dn": 32.0,
+            "psf_sigma_px": {
+              "value": 0.55,
+              "provenance": "assumed",
+              "note": "Nominal lens + pixel sampling PSF"
+            },
+            "enable_vignetting": true,
+            "focus_distance_m": 0.15164476887810166,
+            "enable_dof": true,
+            "dof_model": {
+              "psf_kernel": "pillbox_disk",
+              "detector_ratio": 1.0,
+              "field_aberration_px": 0.25,
+              "oblique_tilt_blur_gain": 1.0,
+              "coc_criterion_px": 1.5
+            },
+            "cam_se3_rig": {
+              "rotation": [
+                -0.05071459394436927,
+                -0.18926944128561088,
+                -0.9472010243278096,
+                0.2538017495385691
+              ],
+              "translation": [
+                1.3877787807814457e-17,
+                -0.06093187432945672,
+                0.02536349129554705
+              ]
+            },
+            "entrance_pupil_offset_z_m": {
+              "value": 0.0,
+              "provenance": "assumed",
+              "note": "Nominal zero entrance-pupil offset"
+            },
+            "entrance_pupil_radius_m": 0.0015,
+            "housing_radius_m": 0.012,
+            "housing_length_m": 0.028
+          },
+          {
+            "id": "cam_5",
+            "name": "Nominal camera 5",
+            "width_px": 720,
+            "height_px": 540,
+            "pixel_pitch_um": {
+              "value": 6.9,
+              "provenance": "datasheet",
+              "note": "Sony IMX287 pixel pitch"
+            },
+            "fx": 1150.0,
+            "fy": 1150.0,
+            "cx": 360.0,
+            "cy": 270.0,
+            "distortion": {
+              "type": "brown_conrady5",
+              "k1": -0.41,
+              "k2": 0.12,
+              "k3": 0.0,
+              "p1": 0.0,
+              "p2": 0.0,
+              "iters": 12
+            },
+            "sensor_tilt": {
+              "type": "scheimpflug",
+              "tilt_x": -0.08726646259971647,
+              "tilt_y": 0.0
+            },
+            "f_number": {
+              "value": 4.0,
+              "provenance": "assumed",
+              "note": "Nominal 8 mm S-mount iris setting"
+            },
+            "focal_length_mm": {
+              "value": 7.9350000000000005,
+              "provenance": "assumed",
+              "note": "Nominal focal length in pixels times the pixel pitch"
+            },
+            "pupil_magnification": {
+              "value": 1.0,
+              "provenance": "assumed",
+              "note": "Pupils at the lens (m_p = 1); measure the lens to set it"
+            },
+            "lens_transmission": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.85
+                  ],
+                  [
+                    525.0,
+                    0.9
+                  ],
+                  [
+                    850.0,
+                    0.85
+                  ]
+                ]
+              },
+              "provenance": "assumed",
+              "note": "Nominal uncoated/AR S-mount lens transmission"
+            },
+            "filter": {
+              "kind": "none"
+            },
+            "polarizer": "unpolarized",
+            "qe": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.5
+                  ],
+                  [
+                    405.0,
+                    0.52
+                  ],
+                  [
+                    450.0,
+                    0.63
+                  ],
+                  [
+                    525.0,
+                    0.68
+                  ],
+                  [
+                    630.0,
+                    0.54
+                  ],
+                  [
+                    850.0,
+                    0.14
+                  ]
+                ]
+              },
+              "provenance": "datasheet",
+              "note": "Representative IMX287 monochrome Pregius QE curve"
+            },
+            "exposure_ms": 2.0,
+            "full_well_e": {
+              "value": 33000.0,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate full well"
+            },
+            "read_noise_e": {
+              "value": 3.1,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate read noise"
+            },
+            "dark_current_e_s": {
+              "value": 2.0,
+              "provenance": "assumed"
+            },
+            "bit_depth": 12,
+            "gain_dn_per_e": {
+              "value": 0.12409090909090909,
+              "provenance": "assumed",
+              "note": "Unity full-well mapping to 12-bit"
+            },
+            "black_level_dn": 32.0,
+            "psf_sigma_px": {
+              "value": 0.55,
+              "provenance": "assumed",
+              "note": "Nominal lens + pixel sampling PSF"
+            },
+            "enable_vignetting": true,
+            "focus_distance_m": 0.15164476887810163,
+            "enable_dof": true,
+            "dof_model": {
+              "psf_kernel": "pillbox_disk",
+              "detector_ratio": 1.0,
+              "field_aberration_px": 0.25,
+              "oblique_tilt_blur_gain": 1.0,
+              "coc_criterion_px": 1.5
+            },
+            "cam_se3_rig": {
+              "rotation": [
+                0.050714593944369245,
+                -0.18926944128561088,
+                -0.9472010243278097,
+                -0.25380174953856893
+              ],
+              "translation": [
+                -6.938893903907228e-18,
+                -0.06093187432945675,
+                0.025363491295547047
+              ]
+            },
+            "entrance_pupil_offset_z_m": {
+              "value": 0.0,
+              "provenance": "assumed",
+              "note": "Nominal zero entrance-pupil offset"
+            },
+            "entrance_pupil_radius_m": 0.0015,
+            "housing_radius_m": 0.012,
+            "housing_length_m": 0.028
+          }
+        ]
+      },
+      "patterns": [
+        {
+          "id": "rings_33x19",
+          "pattern": {
+            "kind": "ring_grid",
+            "lattice": "hex",
+            "coding": "coded",
+            "rows": 33,
+            "long_row_cols": 19,
+            "pitch_m": 0.003992,
+            "outer_radius_m": 0.0023951999999999997,
+            "inner_radius_m": 0.0015968,
+            "ring_width_m": 0.000574848
+          }
+        }
+      ]
+    },
+    {
+      "id": "rig3",
+      "kind": "three_camera",
+      "rig": {
+        "name": "Nominal 3-camera rig",
+        "world_se3_rig": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "cameras": [
+          {
+            "id": "cam_0",
+            "name": "Nominal camera 0",
+            "width_px": 494,
+            "height_px": 433,
+            "pixel_pitch_um": {
+              "value": 6.9,
+              "provenance": "datasheet",
+              "note": "Sony IMX287 pixel pitch"
+            },
+            "fx": 715.0,
+            "fy": 715.0,
+            "cx": 247.0,
+            "cy": 216.5,
+            "distortion": {
+              "type": "brown_conrady5",
+              "k1": -0.35,
+              "k2": 0.12,
+              "k3": 0.0,
+              "p1": 0.0,
+              "p2": 0.0,
+              "iters": 12
+            },
+            "sensor_tilt": {
+              "type": "identity"
+            },
+            "f_number": {
+              "value": 4.0,
+              "provenance": "assumed",
+              "note": "Nominal 8 mm S-mount iris setting"
+            },
+            "focal_length_mm": {
+              "value": 4.9335,
+              "provenance": "assumed",
+              "note": "Nominal focal length in pixels times the pixel pitch"
+            },
+            "pupil_magnification": {
+              "value": 1.0,
+              "provenance": "assumed",
+              "note": "Pupils at the lens (m_p = 1); measure the lens to set it"
+            },
+            "lens_transmission": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.85
+                  ],
+                  [
+                    525.0,
+                    0.9
+                  ],
+                  [
+                    850.0,
+                    0.85
+                  ]
+                ]
+              },
+              "provenance": "assumed",
+              "note": "Nominal uncoated/AR S-mount lens transmission"
+            },
+            "filter": {
+              "kind": "none"
+            },
+            "polarizer": "unpolarized",
+            "qe": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.5
+                  ],
+                  [
+                    405.0,
+                    0.52
+                  ],
+                  [
+                    450.0,
+                    0.63
+                  ],
+                  [
+                    525.0,
+                    0.68
+                  ],
+                  [
+                    630.0,
+                    0.54
+                  ],
+                  [
+                    850.0,
+                    0.14
+                  ]
+                ]
+              },
+              "provenance": "datasheet",
+              "note": "Representative IMX287 monochrome Pregius QE curve"
+            },
+            "exposure_ms": 2.0,
+            "full_well_e": {
+              "value": 33000.0,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate full well"
+            },
+            "read_noise_e": {
+              "value": 3.1,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate read noise"
+            },
+            "dark_current_e_s": {
+              "value": 2.0,
+              "provenance": "assumed"
+            },
+            "bit_depth": 12,
+            "gain_dn_per_e": {
+              "value": 0.12409090909090909,
+              "provenance": "assumed",
+              "note": "Unity full-well mapping to 12-bit"
+            },
+            "black_level_dn": 32.0,
+            "psf_sigma_px": {
+              "value": 0.55,
+              "provenance": "assumed",
+              "note": "Nominal lens + pixel sampling PSF"
+            },
+            "enable_vignetting": true,
+            "focus_distance_m": 0.1754273321642051,
+            "enable_dof": true,
+            "dof_model": {
+              "psf_kernel": "pillbox_disk",
+              "detector_ratio": 1.0,
+              "field_aberration_px": 0.25,
+              "oblique_tilt_blur_gain": 1.0,
+              "coc_criterion_px": 1.5
+            },
+            "cam_se3_rig": {
+              "rotation": [
+                -0.02467767077833599,
+                0.02467767077833599,
+                0.7066760308408344,
+                0.7066760308408345
+              ],
+              "translation": [
+                -6.938893903907228e-18,
+                -0.04090012606065279,
+                0.0028600154235091375
+              ]
+            },
+            "entrance_pupil_offset_z_m": {
+              "value": 0.0,
+              "provenance": "assumed",
+              "note": "Nominal zero entrance-pupil offset"
+            },
+            "entrance_pupil_radius_m": 0.0015,
+            "housing_radius_m": 0.012,
+            "housing_length_m": 0.028
+          },
+          {
+            "id": "cam_1",
+            "name": "Nominal camera 1",
+            "width_px": 494,
+            "height_px": 433,
+            "pixel_pitch_um": {
+              "value": 6.9,
+              "provenance": "datasheet",
+              "note": "Sony IMX287 pixel pitch"
+            },
+            "fx": 715.0,
+            "fy": 715.0,
+            "cx": 247.0,
+            "cy": 216.5,
+            "distortion": {
+              "type": "brown_conrady5",
+              "k1": -0.35,
+              "k2": 0.12,
+              "k3": 0.0,
+              "p1": 0.0,
+              "p2": 0.0,
+              "iters": 12
+            },
+            "sensor_tilt": {
+              "type": "identity"
+            },
+            "f_number": {
+              "value": 4.0,
+              "provenance": "assumed",
+              "note": "Nominal 8 mm S-mount iris setting"
+            },
+            "focal_length_mm": {
+              "value": 4.9335,
+              "provenance": "assumed",
+              "note": "Nominal focal length in pixels times the pixel pitch"
+            },
+            "pupil_magnification": {
+              "value": 1.0,
+              "provenance": "assumed",
+              "note": "Pupils at the lens (m_p = 1); measure the lens to set it"
+            },
+            "lens_transmission": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.85
+                  ],
+                  [
+                    525.0,
+                    0.9
+                  ],
+                  [
+                    850.0,
+                    0.85
+                  ]
+                ]
+              },
+              "provenance": "assumed",
+              "note": "Nominal uncoated/AR S-mount lens transmission"
+            },
+            "filter": {
+              "kind": "none"
+            },
+            "polarizer": "unpolarized",
+            "qe": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.5
+                  ],
+                  [
+                    405.0,
+                    0.52
+                  ],
+                  [
+                    450.0,
+                    0.63
+                  ],
+                  [
+                    525.0,
+                    0.68
+                  ],
+                  [
+                    630.0,
+                    0.54
+                  ],
+                  [
+                    850.0,
+                    0.14
+                  ]
+                ]
+              },
+              "provenance": "datasheet",
+              "note": "Representative IMX287 monochrome Pregius QE curve"
+            },
+            "exposure_ms": 2.0,
+            "full_well_e": {
+              "value": 33000.0,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate full well"
+            },
+            "read_noise_e": {
+              "value": 3.1,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate read noise"
+            },
+            "dark_current_e_s": {
+              "value": 2.0,
+              "provenance": "assumed"
+            },
+            "bit_depth": 12,
+            "gain_dn_per_e": {
+              "value": 0.12409090909090909,
+              "provenance": "assumed",
+              "note": "Unity full-well mapping to 12-bit"
+            },
+            "black_level_dn": 32.0,
+            "psf_sigma_px": {
+              "value": 0.55,
+              "provenance": "assumed",
+              "note": "Nominal lens + pixel sampling PSF"
+            },
+            "enable_vignetting": true,
+            "focus_distance_m": 0.1754273321642051,
+            "enable_dof": true,
+            "dof_model": {
+              "psf_kernel": "pillbox_disk",
+              "detector_ratio": 1.0,
+              "field_aberration_px": 0.25,
+              "oblique_tilt_blur_gain": 1.0,
+              "coc_criterion_px": 1.5
+            },
+            "cam_se3_rig": {
+              "rotation": [
+                -0.03371032518943586,
+                -0.00903265441109987,
+                -0.25866137953330076,
+                0.9653374103741353
+              ],
+              "translation": [
+                0.0,
+                -0.0409001260606528,
+                0.0028600154235091367
+              ]
+            },
+            "entrance_pupil_offset_z_m": {
+              "value": 0.0,
+              "provenance": "assumed",
+              "note": "Nominal zero entrance-pupil offset"
+            },
+            "entrance_pupil_radius_m": 0.0015,
+            "housing_radius_m": 0.012,
+            "housing_length_m": 0.028
+          },
+          {
+            "id": "cam_2",
+            "name": "Nominal camera 2",
+            "width_px": 494,
+            "height_px": 433,
+            "pixel_pitch_um": {
+              "value": 6.9,
+              "provenance": "datasheet",
+              "note": "Sony IMX287 pixel pitch"
+            },
+            "fx": 715.0,
+            "fy": 715.0,
+            "cx": 247.0,
+            "cy": 216.5,
+            "distortion": {
+              "type": "brown_conrady5",
+              "k1": -0.35,
+              "k2": 0.12,
+              "k3": 0.0,
+              "p1": 0.0,
+              "p2": 0.0,
+              "iters": 12
+            },
+            "sensor_tilt": {
+              "type": "identity"
+            },
+            "f_number": {
+              "value": 4.0,
+              "provenance": "assumed",
+              "note": "Nominal 8 mm S-mount iris setting"
+            },
+            "focal_length_mm": {
+              "value": 4.9335,
+              "provenance": "assumed",
+              "note": "Nominal focal length in pixels times the pixel pitch"
+            },
+            "pupil_magnification": {
+              "value": 1.0,
+              "provenance": "assumed",
+              "note": "Pupils at the lens (m_p = 1); measure the lens to set it"
+            },
+            "lens_transmission": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.85
+                  ],
+                  [
+                    525.0,
+                    0.9
+                  ],
+                  [
+                    850.0,
+                    0.85
+                  ]
+                ]
+              },
+              "provenance": "assumed",
+              "note": "Nominal uncoated/AR S-mount lens transmission"
+            },
+            "filter": {
+              "kind": "none"
+            },
+            "polarizer": "unpolarized",
+            "qe": {
+              "value": {
+                "points": [
+                  [
+                    400.0,
+                    0.5
+                  ],
+                  [
+                    405.0,
+                    0.52
+                  ],
+                  [
+                    450.0,
+                    0.63
+                  ],
+                  [
+                    525.0,
+                    0.68
+                  ],
+                  [
+                    630.0,
+                    0.54
+                  ],
+                  [
+                    850.0,
+                    0.14
+                  ]
+                ]
+              },
+              "provenance": "datasheet",
+              "note": "Representative IMX287 monochrome Pregius QE curve"
+            },
+            "exposure_ms": 2.0,
+            "full_well_e": {
+              "value": 33000.0,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate full well"
+            },
+            "read_noise_e": {
+              "value": 3.1,
+              "provenance": "datasheet",
+              "note": "IMX287 approximate read noise"
+            },
+            "dark_current_e_s": {
+              "value": 2.0,
+              "provenance": "assumed"
+            },
+            "bit_depth": 12,
+            "gain_dn_per_e": {
+              "value": 0.12409090909090909,
+              "provenance": "assumed",
+              "note": "Unity full-well mapping to 12-bit"
+            },
+            "black_level_dn": 32.0,
+            "psf_sigma_px": {
+              "value": 0.55,
+              "provenance": "assumed",
+              "note": "Nominal lens + pixel sampling PSF"
+            },
+            "enable_vignetting": true,
+            "focus_distance_m": 0.1754273321642051,
+            "enable_dof": true,
+            "dof_model": {
+              "psf_kernel": "pillbox_disk",
+              "detector_ratio": 1.0,
+              "field_aberration_px": 0.25,
+              "oblique_tilt_blur_gain": 1.0,
+              "coc_criterion_px": 1.5
+            },
+            "cam_se3_rig": {
+              "rotation": [
+                -0.009032654411099883,
+                -0.03371032518943587,
+                -0.9653374103741352,
+                0.2586613795333011
+              ],
+              "translation": [
+                3.469446951953614e-18,
+                -0.04090012606065278,
+                0.002860015423509138
+              ]
+            },
+            "entrance_pupil_offset_z_m": {
+              "value": 0.0,
+              "provenance": "assumed",
+              "note": "Nominal zero entrance-pupil offset"
+            },
+            "entrance_pupil_radius_m": 0.0015,
+            "housing_radius_m": 0.012,
+            "housing_length_m": 0.028
+          }
+        ]
+      },
+      "patterns": [
+        {
+          "id": "rings_25x15",
+          "pattern": {
+            "kind": "ring_grid",
+            "lattice": "hex",
+            "coding": "coded",
+            "rows": 25,
+            "long_row_cols": 15,
+            "pitch_m": 0.005323,
+            "outer_radius_m": 0.0031937999999999997,
+            "inner_radius_m": 0.0021292,
+            "ring_width_m": 0.0007665119999999999
+          }
+        },
+        {
+          "id": "rings_16x10",
+          "pattern": {
+            "kind": "ring_grid",
+            "lattice": "hex",
+            "coding": "coded",
+            "rows": 16,
+            "long_row_cols": 10,
+            "pitch_m": 0.007984,
+            "outer_radius_m": 0.004790399999999999,
+            "inner_radius_m": 0.0031936,
+            "ring_width_m": 0.001149696
+          }
+        }
+      ]
+    }
+  ],
+  "exposures": [
+    {
+      "rig": "rig6",
+      "frame": "target",
+      "exposure_ms": 20.0,
+      "gain": 1.0
+    },
+    {
+      "rig": "rig6",
+      "frame": "laser",
+      "exposure_ms": 0.09,
+      "gain": 4.0
+    },
+    {
+      "rig": "rig3",
+      "frame": "target",
+      "exposure_ms": 20.169186791492702,
+      "gain": 1.0
+    }
+  ],
+  "pose_levels": [
+    {
+      "pose_id": "rig6_z140_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_0",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 27.03592325531076,
+            "white": 0.7567195061490567,
+            "black": 0.08456908316879524,
+            "specular": 0.0
+          },
+          "white_e": 28631.670985775167,
+          "black_e": 3199.804082201959,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 26.01161828194893,
+            "white": 0.7247947324145472,
+            "black": 0.08100125014326877,
+            "specular": 0.0
+          },
+          "white_e": 21158.464035541147,
+          "black_e": 2364.6171272254487,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 26.011618281948927,
+            "white": 0.7247947324145472,
+            "black": 0.08100125014326875,
+            "specular": 0.0
+          },
+          "white_e": 21158.464035541147,
+          "black_e": 2364.6171272254483,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_1",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 27.03592325531076,
+            "white": 0.7567195061490567,
+            "black": 0.08456908316879524,
+            "specular": 0.0
+          },
+          "white_e": 28631.670985775167,
+          "black_e": 3199.804082201959,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_2",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 27.03592325531076,
+            "white": 0.7567195061490567,
+            "black": 0.08456908316879524,
+            "specular": 0.0
+          },
+          "white_e": 28631.670985775167,
+          "black_e": 3199.804082201959,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_3",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 27.03592325531076,
+            "white": 0.7567195061490567,
+            "black": 0.08456908316879524,
+            "specular": 0.0
+          },
+          "white_e": 28631.670985775167,
+          "black_e": 3199.804082201959,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 26.011618281948916,
+            "white": 0.724794732414547,
+            "black": 0.08100125014326873,
+            "specular": 0.0
+          },
+          "white_e": 21158.464035541125,
+          "black_e": 2364.617127225446,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 26.01161828194892,
+            "white": 0.724794732414547,
+            "black": 0.08100125014326873,
+            "specular": 0.0
+          },
+          "white_e": 21158.46403554114,
+          "black_e": 2364.6171272254473,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_4",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 27.03592325531076,
+            "white": 0.7567195061490567,
+            "black": 0.08456908316879524,
+            "specular": 0.0
+          },
+          "white_e": 28631.67098577513,
+          "black_e": 3199.8040822019543,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_5",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 27.03592325531076,
+            "white": 0.7567195061490567,
+            "black": 0.08456908316879524,
+            "specular": 0.0
+          },
+          "white_e": 28631.670985775167,
+          "black_e": 3199.804082201959,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t20_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.17364817766693033,
+          0.0,
+          0.984807753012208
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_0",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.405457579149644,
+            "white": 0.7116131287993033,
+            "black": 0.07952810702567076,
+            "specular": 0.0
+          },
+          "white_e": 26925.00035663987,
+          "black_e": 3009.0708326897516,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 23.791358650839598,
+            "white": 0.6662341546603078,
+            "black": 0.0744566661458061,
+            "specular": 0.0
+          },
+          "white_e": 19372.444041311013,
+          "black_e": 2165.0159907332336,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 23.791358650839594,
+            "white": 0.6662341546603077,
+            "black": 0.07445666614580608,
+            "specular": 0.0
+          },
+          "white_e": 19372.44404131101,
+          "black_e": 2165.015990733233,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t20_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.17364817766693033,
+          0.0,
+          0.984807753012208
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_1",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.405457579149644,
+            "white": 0.711280577798812,
+            "black": 0.07949094195593237,
+            "specular": 0.0
+          },
+          "white_e": 26912.417767246203,
+          "black_e": 3007.6646339063636,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 23.791358650839598,
+            "white": 0.6624493797361289,
+            "black": 0.07403368914741085,
+            "specular": 0.0
+          },
+          "white_e": 20401.533167864214,
+          "black_e": 2280.024422819875,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t20_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.17364817766693033,
+          0.0,
+          0.984807753012208
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_2",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.405457579149644,
+            "white": 0.7078454659549138,
+            "black": 0.07910704243059952,
+            "specular": 0.0
+          },
+          "white_e": 26782.44491559559,
+          "black_e": 2993.1391924295576,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t20_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.17364817766693033,
+          0.0,
+          0.984807753012208
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_3",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.405457579149644,
+            "white": 0.703816314609947,
+            "black": 0.07865675453340207,
+            "specular": 0.0
+          },
+          "white_e": 26629.99564644954,
+          "black_e": 2976.101842636576,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 23.791358650839598,
+            "white": 0.6465863023763679,
+            "black": 0.07226087121731985,
+            "specular": 0.0
+          },
+          "white_e": 20053.66628819827,
+          "black_e": 2241.1476886547275,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 23.791358650839594,
+            "white": 0.6465863023763679,
+            "black": 0.07226087121731985,
+            "specular": 0.0
+          },
+          "white_e": 20053.66628819827,
+          "black_e": 2241.1476886547275,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t20_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.17364817766693033,
+          0.0,
+          0.984807753012208
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_4",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.405457579149644,
+            "white": 0.7078454659549138,
+            "black": 0.07910704243059952,
+            "specular": 0.0
+          },
+          "white_e": 26782.444915595555,
+          "black_e": 2993.1391924295535,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t20_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.17364817766693033,
+          0.0,
+          0.984807753012208
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_5",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.405457579149644,
+            "white": 0.711280577798812,
+            "black": 0.07949094195593237,
+            "specular": 0.0
+          },
+          "white_e": 26912.417767246203,
+          "black_e": 3007.6646339063636,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 23.791358650839594,
+            "white": 0.6624493797361287,
+            "black": 0.07403368914741083,
+            "specular": 0.0
+          },
+          "white_e": 20401.53316786421,
+          "black_e": 2280.024422819874,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z194_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.194
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_0",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.304070314424045,
+            "white": 0.6806184284745723,
+            "black": 0.07606421668287608,
+            "specular": 0.0
+          },
+          "white_e": 26314.588866942424,
+          "black_e": 2940.8527682419135,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6142747723846794,
+            "black": 0.06864981527786865,
+            "specular": 0.0
+          },
+          "white_e": 21374.029931642923,
+          "black_e": 2388.708233702352,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6151911850096424,
+            "black": 0.06875223126538803,
+            "specular": 0.0
+          },
+          "white_e": 18757.322339453996,
+          "black_e": 2096.271524731547,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6151911850096425,
+            "black": 0.06875223126538804,
+            "specular": 0.0
+          },
+          "white_e": 18757.322339454,
+          "black_e": 2096.2715247315473,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6142747723846793,
+            "black": 0.06864981527786863,
+            "specular": 0.0
+          },
+          "white_e": 21374.029931642915,
+          "black_e": 2388.7082337023517,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z194_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.194
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_1",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.304070314424045,
+            "white": 0.6806184284745723,
+            "black": 0.07606421668287608,
+            "specular": 0.0
+          },
+          "white_e": 26314.588866942424,
+          "black_e": 2940.8527682419135,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6137191696567124,
+            "black": 0.06858772250382432,
+            "specular": 0.0
+          },
+          "white_e": 22490.29994853751,
+          "black_e": 2513.4597844823797,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6144293755394611,
+            "black": 0.06866709334054398,
+            "specular": 0.0
+          },
+          "white_e": 21033.87565968401,
+          "black_e": 2350.6934413231957,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6151301120363785,
+            "black": 0.06874540590233956,
+            "specular": 0.0
+          },
+          "white_e": 19043.99936135452,
+          "black_e": 2128.309833128096,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z194_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.194
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_2",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.304070314424045,
+            "white": 0.6806184284745723,
+            "black": 0.07606421668287608,
+            "specular": 0.0
+          },
+          "white_e": 26314.588866942424,
+          "black_e": 2940.8527682419135,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6144293755394612,
+            "black": 0.068667093340544,
+            "specular": 0.0
+          },
+          "white_e": 21033.875659684025,
+          "black_e": 2350.6934413231975,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6137191696567122,
+            "black": 0.06858772250382429,
+            "specular": 0.0
+          },
+          "white_e": 22490.29994853751,
+          "black_e": 2513.459784482379,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6151301120363786,
+            "black": 0.06874540590233957,
+            "specular": 0.0
+          },
+          "white_e": 19043.999361354505,
+          "black_e": 2128.3098331280944,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z194_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.194
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_3",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.304070314424045,
+            "white": 0.6806184284745723,
+            "black": 0.07606421668287608,
+            "specular": 0.0
+          },
+          "white_e": 26314.588866942424,
+          "black_e": 2940.8527682419135,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6151911850096425,
+            "black": 0.06875223126538804,
+            "specular": 0.0
+          },
+          "white_e": 18757.322339454,
+          "black_e": 2096.2715247315473,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6142747723846793,
+            "black": 0.06864981527786863,
+            "specular": 0.0
+          },
+          "white_e": 21374.029931642915,
+          "black_e": 2388.7082337023517,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6142747723846794,
+            "black": 0.06864981527786865,
+            "specular": 0.0
+          },
+          "white_e": 21374.029931642923,
+          "black_e": 2388.708233702352,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6151911850096424,
+            "black": 0.06875223126538803,
+            "specular": 0.0
+          },
+          "white_e": 18757.322339453996,
+          "black_e": 2096.271524731547,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z194_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.194
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_4",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.304070314424045,
+            "white": 0.6806184284745723,
+            "black": 0.07606421668287608,
+            "specular": 0.0
+          },
+          "white_e": 26314.588866942424,
+          "black_e": 2940.8527682419135,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6151301120363785,
+            "black": 0.06874540590233956,
+            "specular": 0.0
+          },
+          "white_e": 19043.9993613545,
+          "black_e": 2128.309833128094,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6137191696567124,
+            "black": 0.06858772250382432,
+            "specular": 0.0
+          },
+          "white_e": 22490.299948537497,
+          "black_e": 2513.459784482378,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6144293755394611,
+            "black": 0.06866709334054398,
+            "specular": 0.0
+          },
+          "white_e": 21033.87565968401,
+          "black_e": 2350.6934413231957,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z194_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.194
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_5",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.304070314424045,
+            "white": 0.6806184284745723,
+            "black": 0.07606421668287608,
+            "specular": 0.0
+          },
+          "white_e": 26314.588866942424,
+          "black_e": 2940.8527682419135,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6151301120363786,
+            "black": 0.06874540590233957,
+            "specular": 0.0
+          },
+          "white_e": 19043.999361354523,
+          "black_e": 2128.3098331280967,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6144293755394612,
+            "black": 0.068667093340544,
+            "specular": 0.0
+          },
+          "white_e": 21033.875659684025,
+          "black_e": 2350.6934413231975,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6137191696567122,
+            "black": 0.06858772250382429,
+            "specular": 0.0
+          },
+          "white_e": 22490.29994853751,
+          "black_e": 2513.459784482379,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z168_t12_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.10452846326765347,
+          0.0,
+          0.9945218953682733
+        ],
+        "translation": [
+          2.4492935982947064e-18,
+          0.04,
+          0.168
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_0",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.996132720896423,
+            "white": 0.7000791046567353,
+            "black": 0.07823909327743575,
+            "specular": 0.0
+          },
+          "white_e": 24525.390552836794,
+          "black_e": 2740.896430653779,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.760940413846548,
+            "white": 0.7213642740517279,
+            "black": 0.0806178706793658,
+            "specular": 0.0
+          },
+          "white_e": 26314.073090940725,
+          "black_e": 2940.795126403387,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.37749080142429,
+            "white": 0.6828201111050294,
+            "black": 0.07631027123806255,
+            "specular": 0.0
+          },
+          "white_e": 23765.491898096807,
+          "black_e": 2655.9720537738967,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z168_t12_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.10452846326765347,
+          0.0,
+          0.9945218953682733
+        ],
+        "translation": [
+          2.4492935982947064e-18,
+          0.04,
+          0.168
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_1",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.996132720896423,
+            "white": 0.7001474257890407,
+            "black": 0.07824672867664666,
+            "specular": 0.0
+          },
+          "white_e": 23883.27886428941,
+          "black_e": 2669.1356311089576,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.760940413846548,
+            "white": 0.721161535377776,
+            "black": 0.08059521311121848,
+            "specular": 0.0
+          },
+          "white_e": 26096.198148252046,
+          "black_e": 2916.4459666435137,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.37749080142429,
+            "white": 0.6823831197950685,
+            "black": 0.07626143418003004,
+            "specular": 0.0
+          },
+          "white_e": 24329.162574001923,
+          "black_e": 2718.966481541483,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z168_t12_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.10452846326765347,
+          0.0,
+          0.9945218953682733
+        ],
+        "translation": [
+          2.4492935982947064e-18,
+          0.04,
+          0.168
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_2",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.996132720896423,
+            "white": 0.6997452396573982,
+            "black": 0.07820178135846624,
+            "specular": 0.0
+          },
+          "white_e": 23869.559577202777,
+          "black_e": 2667.6023978287026,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.760940413846548,
+            "white": 0.7210073483201642,
+            "black": 0.08057798155052423,
+            "specular": 0.0
+          },
+          "white_e": 25398.286040354404,
+          "black_e": 2838.44905151486,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.37749080142429,
+            "white": 0.6796687017511316,
+            "black": 0.07595807759486575,
+            "specular": 0.0
+          },
+          "white_e": 25246.715180609135,
+          "black_e": 2821.509870563921,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z168_t12_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.10452846326765347,
+          0.0,
+          0.9945218953682733
+        ],
+        "translation": [
+          2.4492935982947064e-18,
+          0.04,
+          0.168
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_3",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.996132720896423,
+            "white": 0.6977829428445138,
+            "black": 0.07798247996472367,
+            "specular": 0.0
+          },
+          "white_e": 24444.95069276576,
+          "black_e": 2731.906672677205,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.760940413846548,
+            "white": 0.7211748329043756,
+            "black": 0.08059669920959946,
+            "specular": 0.0
+          },
+          "white_e": 25200.890043755026,
+          "black_e": 2816.3885676526775,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.37749080142429,
+            "white": 0.6777574067931188,
+            "black": 0.07574447604111853,
+            "specular": 0.0
+          },
+          "white_e": 25441.295375542082,
+          "black_e": 2843.2556674603525,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z168_t12_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.10452846326765347,
+          0.0,
+          0.9945218953682733
+        ],
+        "translation": [
+          2.4492935982947064e-18,
+          0.04,
+          0.168
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_4",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.996132720896423,
+            "white": 0.6973050516100998,
+            "black": 0.07792907203322408,
+            "specular": 0.0
+          },
+          "white_e": 25422.351369849406,
+          "black_e": 2841.1385326700424,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.760940413846548,
+            "white": 0.7213803381141023,
+            "black": 0.08061966595887944,
+            "specular": 0.0
+          },
+          "white_e": 25231.181985854837,
+          "black_e": 2819.7739194904016,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.37749080142429,
+            "white": 0.6805111007529553,
+            "black": 0.07605222200460761,
+            "specular": 0.0
+          },
+          "white_e": 24692.950997461372,
+          "black_e": 2759.6225676994204,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z168_t12_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.10452846326765347,
+          0.0,
+          0.9945218953682733
+        ],
+        "translation": [
+          2.4492935982947064e-18,
+          0.04,
+          0.168
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_5",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.996132720896423,
+            "white": 0.6991046109915077,
+            "black": 0.07813018629783179,
+            "specular": 0.0
+          },
+          "white_e": 25487.959715579047,
+          "black_e": 2848.4707576245883,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.760940413846548,
+            "white": 0.7214338901995483,
+            "black": 0.08062565080627816,
+            "specular": 0.0
+          },
+          "white_e": 25678.779513580816,
+          "black_e": 2869.796301946272,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.37749080142429,
+            "white": 0.6826597498891893,
+            "black": 0.07629234966885594,
+            "specular": 0.0
+          },
+          "white_e": 23909.11325855709,
+          "black_e": 2672.0228185273936,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z178_t24_a135",
+      "station_se3_target": {
+        "rotation": [
+          0.14701576646519848,
+          0.14701576646519846,
+          0.0,
+          0.9781476007338057
+        ],
+        "translation": [
+          -0.02828427124746191,
+          -0.028284271247461898,
+          0.178
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_0",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.645002120219154,
+            "white": 0.62746652533176,
+            "black": 0.0701240926594591,
+            "specular": 0.0
+          },
+          "white_e": 23100.314294921514,
+          "black_e": 2581.6334651848097,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.68793253272918,
+            "white": 0.63073476106303,
+            "black": 0.07048934252698208,
+            "specular": 0.0
+          },
+          "white_e": 23520.222372484714,
+          "black_e": 2628.5613438057903,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 18.07627664173208,
+            "white": 0.49347106837139604,
+            "black": 0.055149094854011205,
+            "specular": 0.0
+          },
+          "white_e": 18252.57473414042,
+          "black_e": 2039.8621922561053,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z178_t24_a135",
+      "station_se3_target": {
+        "rotation": [
+          0.14701576646519848,
+          0.14701576646519846,
+          0.0,
+          0.9781476007338057
+        ],
+        "translation": [
+          -0.02828427124746191,
+          -0.028284271247461898,
+          0.178
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_1",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.645002120219154,
+            "white": 0.6322993180116272,
+            "black": 0.0706641935062856,
+            "specular": 0.0
+          },
+          "white_e": 23634.275274220934,
+          "black_e": 2641.3076114177593,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.68793253272918,
+            "white": 0.6350070472671079,
+            "black": 0.07096680256914784,
+            "specular": 0.0
+          },
+          "white_e": 23300.08904812723,
+          "black_e": 2603.9597929477313,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 18.07627664173208,
+            "white": 0.5027556958424871,
+            "black": 0.05618672164493382,
+            "specular": 0.0
+          },
+          "white_e": 16939.64988090294,
+          "black_e": 1893.13298783416,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z178_t24_a135",
+      "station_se3_target": {
+        "rotation": [
+          0.14701576646519848,
+          0.14701576646519846,
+          0.0,
+          0.9781476007338057
+        ],
+        "translation": [
+          -0.02828427124746191,
+          -0.028284271247461898,
+          0.178
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_2",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.645002120219154,
+            "white": 0.6341961677818848,
+            "black": 0.0708761807019058,
+            "specular": 0.0
+          },
+          "white_e": 22772.521635189943,
+          "black_e": 2545.000175732511,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.68793253272918,
+            "white": 0.6354917175980423,
+            "black": 0.0710209681155533,
+            "specular": 0.0
+          },
+          "white_e": 23492.345415479536,
+          "black_e": 2625.445884674228,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z178_t24_a135",
+      "station_se3_target": {
+        "rotation": [
+          0.14701576646519848,
+          0.14701576646519846,
+          0.0,
+          0.9781476007338057
+        ],
+        "translation": [
+          -0.02828427124746191,
+          -0.028284271247461898,
+          0.178
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_3",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.645002120219154,
+            "white": 0.6342844102560233,
+            "black": 0.07088604246055452,
+            "specular": 0.0
+          },
+          "white_e": 21753.630086126395,
+          "black_e": 2431.1313994520624,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.68793253272918,
+            "white": 0.6351515512976144,
+            "black": 0.07098295197890246,
+            "specular": 0.0
+          },
+          "white_e": 24096.262709986953,
+          "black_e": 2692.938174077709,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z178_t24_a135",
+      "station_se3_target": {
+        "rotation": [
+          0.14701576646519848,
+          0.14701576646519846,
+          0.0,
+          0.9781476007338057
+        ],
+        "translation": [
+          -0.02828427124746191,
+          -0.028284271247461898,
+          0.178
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_4",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.68793253272918,
+            "white": 0.6317453469059716,
+            "black": 0.07060228307827812,
+            "specular": 0.0
+          },
+          "white_e": 24440.311709118054,
+          "black_e": 2731.388231444048,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 18.07627664173208,
+            "white": 0.5012602623140108,
+            "black": 0.05601959572652487,
+            "specular": 0.0
+          },
+          "white_e": 15991.950244138246,
+          "black_e": 1787.2204419709597,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z178_t24_a135",
+      "station_se3_target": {
+        "rotation": [
+          0.14701576646519848,
+          0.14701576646519846,
+          0.0,
+          0.9781476007338057
+        ],
+        "translation": [
+          -0.02828427124746191,
+          -0.028284271247461898,
+          0.178
+        ]
+      },
+      "rig": "rig6",
+      "camera": "cam_5",
+      "exposure_ms": 20.0,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.645002120219154,
+            "white": 0.6281529484978455,
+            "black": 0.07020080559912825,
+            "specular": 0.0
+          },
+          "white_e": 21972.547367282525,
+          "black_e": 2455.597048357289,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.68793253272918,
+            "white": 0.6270056678515747,
+            "black": 0.0700725883778144,
+            "specular": 0.0
+          },
+          "white_e": 24027.16420995623,
+          "black_e": 2685.2158981902076,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 18.07627664173208,
+            "white": 0.4914529391064069,
+            "black": 0.05492355376478412,
+            "specular": 0.0
+          },
+          "white_e": 17686.190116373407,
+          "black_e": 1976.5644611202702,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z090_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.09
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_1",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 23.082208312414846,
+            "white": 0.6465081150088087,
+            "black": 0.07225213319228398,
+            "specular": 0.0
+          },
+          "white_e": 20526.40659387496,
+          "black_e": 2293.979965215785,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z090_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.09
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_2",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 23.082208312414835,
+            "white": 0.6465081150088084,
+            "black": 0.07225213319228395,
+            "specular": 0.0
+          },
+          "white_e": 20526.40659387495,
+          "black_e": 2293.979965215784,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_0",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 27.03592325531076,
+            "white": 0.7571935449634539,
+            "black": 0.08462206056344973,
+            "specular": 0.0
+          },
+          "white_e": 27371.032803904505,
+          "black_e": 3058.91830565984,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 26.01161828194892,
+            "white": 0.7283888894083353,
+            "black": 0.08140292415756263,
+            "specular": 0.0
+          },
+          "white_e": 22540.82949063499,
+          "black_e": 2519.1068399810133,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_1",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 27.03592325531076,
+            "white": 0.7571935449634539,
+            "black": 0.08462206056344973,
+            "specular": 0.0
+          },
+          "white_e": 27371.03280390453,
+          "black_e": 3058.9183056598436,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 26.011618281948927,
+            "white": 0.7285866397871419,
+            "black": 0.08142502424629572,
+            "specular": 0.0
+          },
+          "white_e": 26240.505041944514,
+          "black_e": 2932.5733448798883,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_2",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 27.03592325531076,
+            "white": 0.7571935449634539,
+            "black": 0.08462206056344973,
+            "specular": 0.0
+          },
+          "white_e": 27371.03280390453,
+          "black_e": 3058.9183056598436,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 26.01161828194893,
+            "white": 0.7285866397871419,
+            "black": 0.08142502424629573,
+            "specular": 0.0
+          },
+          "white_e": 26240.505041944514,
+          "black_e": 2932.5733448798883,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t20_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.17364817766693033,
+          0.0,
+          0.984807753012208
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_0",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.405457579149644,
+            "white": 0.7116137741918227,
+            "black": 0.07952817915312776,
+            "specular": 0.0
+          },
+          "white_e": 25723.415217511872,
+          "black_e": 2874.7846768029654,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 23.791358650839598,
+            "white": 0.6659422576344185,
+            "black": 0.07442404446279335,
+            "specular": 0.0
+          },
+          "white_e": 21493.3612706323,
+          "black_e": 2402.044406286291,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 23.791358650839594,
+            "white": 0.6659422576344184,
+            "black": 0.07442404446279333,
+            "specular": 0.0
+          },
+          "white_e": 21493.3612706323,
+          "black_e": 2402.0444062862903,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t20_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.17364817766693033,
+          0.0,
+          0.984807753012208
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_1",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.405457579149644,
+            "white": 0.7102347305138975,
+            "black": 0.07937406067389711,
+            "specular": 0.0
+          },
+          "white_e": 25673.565545657755,
+          "black_e": 2869.2136019057125,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 23.791358650839594,
+            "white": 0.6625981647986526,
+            "black": 0.0740503169946179,
+            "specular": 0.0
+          },
+          "white_e": 20892.784879236784,
+          "black_e": 2334.9254878754077,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.43673047119313,
+            "white": 0.684404779169934,
+            "black": 0.07648736978552545,
+            "specular": 0.0
+          },
+          "white_e": 24397.696773912852,
+          "black_e": 2726.625692656139,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z140_t20_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.17364817766693033,
+          0.0,
+          0.984807753012208
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.14
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_2",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.405457579149644,
+            "white": 0.7102347305138975,
+            "black": 0.07937406067389711,
+            "specular": 0.0
+          },
+          "white_e": 25673.565545657755,
+          "black_e": 2869.2136019057125,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.43673047119312,
+            "white": 0.6844047791699337,
+            "black": 0.07648736978552541,
+            "specular": 0.0
+          },
+          "white_e": 24397.696773912838,
+          "black_e": 2726.625692656138,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 23.791358650839598,
+            "white": 0.6625981647986527,
+            "black": 0.0740503169946179,
+            "specular": 0.0
+          },
+          "white_e": 20892.78487923679,
+          "black_e": 2334.9254878754077,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z194_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.194
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_0",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.304070314424045,
+            "white": 0.6807413200673018,
+            "black": 0.07607795074053131,
+            "specular": 0.0
+          },
+          "white_e": 26506.666257698347,
+          "black_e": 2962.31885799074,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6148246350765344,
+            "black": 0.06871126655980475,
+            "specular": 0.0
+          },
+          "white_e": 18414.583210023233,
+          "black_e": 2057.967855133368,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.61523069931403,
+            "black": 0.0687566472854152,
+            "specular": 0.0
+          },
+          "white_e": 21739.10701594351,
+          "black_e": 2429.508337379283,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6152306993140301,
+            "black": 0.06875664728541521,
+            "specular": 0.0
+          },
+          "white_e": 21739.10701594351,
+          "black_e": 2429.508337379284,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6148246350765343,
+            "black": 0.06871126655980474,
+            "specular": 0.0
+          },
+          "white_e": 18414.58321002323,
+          "black_e": 2057.967855133368,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z194_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.194
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_1",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.304070314424045,
+            "white": 0.6807413200673018,
+            "black": 0.07607795074053131,
+            "specular": 0.0
+          },
+          "white_e": 26506.666257698347,
+          "black_e": 2962.31885799074,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6148929473983038,
+            "black": 0.06871890097437212,
+            "specular": 0.0
+          },
+          "white_e": 18754.749481429724,
+          "black_e": 2095.983988540834,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6152026647767809,
+            "black": 0.06875351421550892,
+            "specular": 0.0
+          },
+          "white_e": 21272.351710459792,
+          "black_e": 2377.3449295007063,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6152775951007697,
+            "black": 0.06876188824148523,
+            "specular": 0.0
+          },
+          "white_e": 23367.304581656743,
+          "black_e": 2611.471633199108,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig6_z194_t0_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.0,
+          0.194
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_2",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.304070314424045,
+            "white": 0.6807413200673018,
+            "black": 0.07607795074053131,
+            "specular": 0.0
+          },
+          "white_e": 26506.666257698347,
+          "black_e": 2962.31885799074,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.96618506665744,
+            "white": 0.6152775951007698,
+            "black": 0.06876188824148524,
+            "specular": 0.0
+          },
+          "white_e": 23367.30458165675,
+          "black_e": 2611.4716331991085,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6152026647767808,
+            "black": 0.0687535142155089,
+            "specular": 0.0
+          },
+          "white_e": 21272.35171045979,
+          "black_e": 2377.3449295007053,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 21.966185066657438,
+            "white": 0.6148929473983037,
+            "black": 0.06871890097437211,
+            "specular": 0.0
+          },
+          "white_e": 18754.749481429724,
+          "black_e": 2095.983988540834,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z168_t12_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.10452846326765347,
+          0.0,
+          0.9945218953682733
+        ],
+        "translation": [
+          2.4492935982947064e-18,
+          0.04,
+          0.168
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_0",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.996132720896423,
+            "white": 0.7001144803726607,
+            "black": 0.07824304677914667,
+            "specular": 0.0
+          },
+          "white_e": 23904.10097079253,
+          "black_e": 2671.4626577579374,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.37749080142429,
+            "white": 0.6828077099241254,
+            "black": 0.07630888531303914,
+            "specular": 0.0
+          },
+          "white_e": 27205.050918813,
+          "black_e": 3040.368584487392,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z168_t12_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.10452846326765347,
+          0.0,
+          0.9945218953682733
+        ],
+        "translation": [
+          2.4492935982947064e-18,
+          0.04,
+          0.168
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_1",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.996132720896423,
+            "white": 0.699991464494246,
+            "black": 0.0782292988316335,
+            "specular": 0.0
+          },
+          "white_e": 27245.332450441216,
+          "black_e": 3044.870347915917,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.760940413846548,
+            "white": 0.7214570848458266,
+            "black": 0.08062824298205036,
+            "specular": 0.0
+          },
+          "white_e": 25506.57364416306,
+          "black_e": 2850.551003821136,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.37749080142429,
+            "white": 0.6813214587890659,
+            "black": 0.0761427855959984,
+            "specular": 0.0
+          },
+          "white_e": 22197.773707958837,
+          "black_e": 2480.7677820065232,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z168_t12_a0",
+      "station_se3_target": {
+        "rotation": [
+          0.0,
+          -0.10452846326765347,
+          0.0,
+          0.9945218953682733
+        ],
+        "translation": [
+          2.4492935982947064e-18,
+          0.04,
+          0.168
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_2",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            -0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 25.760940413846548,
+            "white": 0.7215521467006247,
+            "black": 0.08063886685765985,
+            "specular": 0.0
+          },
+          "white_e": 27594.08396679643,
+          "black_e": 3083.8459468693272,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 24.37749080142429,
+            "white": 0.6817031691279514,
+            "black": 0.07618544459068967,
+            "specular": 0.0
+          },
+          "white_e": 23521.58594101567,
+          "black_e": 2628.7137328212225,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z178_t24_a135",
+      "station_se3_target": {
+        "rotation": [
+          0.14701576646519848,
+          0.14701576646519846,
+          0.0,
+          0.9781476007338057
+        ],
+        "translation": [
+          -0.02828427124746191,
+          -0.028284271247461898,
+          0.178
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_0",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.645002120219154,
+            "white": 0.6310819219893554,
+            "black": 0.07052814036556403,
+            "specular": 0.0
+          },
+          "white_e": 20252.941955015445,
+          "black_e": 2263.418239768629,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.68793253272918,
+            "white": 0.6331263604561501,
+            "black": 0.07075662170551483,
+            "specular": 0.0
+          },
+          "white_e": 24221.13578417405,
+          "black_e": 2706.893677154686,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z178_t24_a135",
+      "station_se3_target": {
+        "rotation": [
+          0.14701576646519848,
+          0.14701576646519846,
+          0.0,
+          0.9781476007338057
+        ],
+        "translation": [
+          -0.02828427124746191,
+          -0.028284271247461898,
+          0.178
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_1",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.645002120219154,
+            "white": 0.6341445698035691,
+            "black": 0.07087041424064232,
+            "specular": 0.0
+          },
+          "white_e": 21449.550426009326,
+          "black_e": 2397.1482156469474,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.68793253272918,
+            "white": 0.6354394047948264,
+            "black": 0.07101512176724324,
+            "specular": 0.0
+          },
+          "white_e": 24935.241994167136,
+          "black_e": 2786.7004047116243,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 18.07627664173208,
+            "white": 0.5054820771801586,
+            "black": 0.056491415217944436,
+            "specular": 0.0
+          },
+          "white_e": 18490.24348774542,
+          "black_e": 2066.423458916894,
+          "specular_e": 0.0
+        }
+      ]
+    },
+    {
+      "pose_id": "rig3_z178_t24_a135",
+      "station_se3_target": {
+        "rotation": [
+          0.14701576646519848,
+          0.14701576646519846,
+          0.0,
+          0.9781476007338057
+        ],
+        "translation": [
+          -0.02828427124746191,
+          -0.028284271247461898,
+          0.178
+        ]
+      },
+      "rig": "rig3",
+      "camera": "cam_2",
+      "exposure_ms": 20.169186791492702,
+      "probes": [
+        {
+          "target_xy_m": [
+            0.0,
+            0.0
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.645002120219154,
+            "white": 0.6336167289097075,
+            "black": 0.07081142405988163,
+            "specular": 0.0
+          },
+          "white_e": 25167.61695609735,
+          "black_e": 2812.670050428608,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            -0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.897342811387805,
+            "white": 0.6413548031648176,
+            "black": 0.07167621192371901,
+            "specular": 0.0
+          },
+          "white_e": 20413.787521078477,
+          "black_e": 2281.393938747158,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 22.68793253272918,
+            "white": 0.6334620123326058,
+            "black": 0.07079413332141092,
+            "specular": 0.0
+          },
+          "white_e": 22159.304958431097,
+          "black_e": 2476.468610580685,
+          "specular_e": 0.0
+        },
+        {
+          "target_xy_m": [
+            -0.03485625,
+            0.0507
+          ],
+          "radiance": {
+            "irradiance_w_m2": 18.07627664173208,
+            "white": 0.5024468755133724,
+            "black": 0.05615220865579464,
+            "specular": 0.0
+          },
+          "white_e": 17046.9474425336,
+          "black_e": 1905.1242954978538,
+          "specular_e": 0.0
+        }
+      ]
+    }
+  ],
+  "assumptions": [
+    "Ink reflectances, the cover's finish and its bonding are assumed; the cover's thickness comes from calibration data.",
+    "f/4 lenses, no bandpass filter, the IMX287 template's quantum efficiency and full well; diffuser throughput 0.5, LED wall-plug efficiency 0.35 at 405 nm.",
+    "Exposure of a rig: its brightest view (90th percentile of white ink plus glare) at 85 % of full well.",
+    "white_e and black_e are the diffuse signal of white and black ink; specular_e is the mirror image of the station in the cover, added to both.",
+    "Laser frame (90 µs, gain 4) with the station on at the drive of a 1 ms target frame: background on white ink 2072 e⁻ (25.1 % of the well after gain), stripe peak on white ink 235 e⁻ for an assumed 3 mW, 60° fan, 0.3 mm line; white-to-black background step 7.832 of the stripe peak.",
+    "Laser frame (90 µs, gain 4) with the station on at the drive of a 20 ms target frame: background on white ink 104 e⁻ (1.3 % of the well after gain), stripe peak on white ink 235 e⁻ for an assumed 3 mW, 60° fan, 0.3 mm line; white-to-black background step 0.392 of the stripe peak."
+  ]
+}

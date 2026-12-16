@@ -1,6 +1,9 @@
 pub mod calibration_roundtrip;
 mod puzzleboard_eval;
 mod ringgrid_eval;
+pub mod station_design_eval;
+mod station_design_render;
+pub mod station_design_summary;
 pub mod study_detectors;
 pub mod study_verify;
 

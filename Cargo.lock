@@ -329,6 +329,7 @@ dependencies = [
  "calib-light-eval",
  "clap",
  "image",
+ "nalgebra 0.34.2",
  "serde",
  "serde_json",
 ]

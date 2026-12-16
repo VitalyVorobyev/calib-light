@@ -19,5 +19,6 @@ calib-light-core = { workspace = true }
 calib-light-eval = { workspace = true }
 clap = { workspace = true }
 image = { workspace = true }
+nalgebra = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -193,9 +193,7 @@ impl TargetPattern {
 
 fn compile_ringgrid(pattern: &TargetPattern) -> Result<CompiledPattern, CoreError> {
     let layout = pattern.to_ringgrid_layout()?;
-    let (min_xy, max_xy) = layout
-        .marker_bounds_mm()
-        .ok_or_else(|| CoreError::InvalidConfig("RingGrid layout has no markers".into()))?;
+    let (min_xy, max_xy) = layout.marker_bounds_mm();
     let center_x_mm = 0.5 * (f64::from(min_xy[0]) + f64::from(max_xy[0]));
     let center_y_mm = 0.5 * (f64::from(min_xy[1]) + f64::from(max_xy[1]));
 

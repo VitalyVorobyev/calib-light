@@ -531,7 +531,7 @@ struct CompanionSpecCam {
 
 fn infer_ringgrid_target_and_offset(pattern: TargetPattern) -> Option<(TargetSpec, [f64; 3])> {
     let layout = pattern.to_ringgrid_layout().ok()?;
-    let (min_xy, max_xy) = layout.marker_bounds_mm()?;
+    let (min_xy, max_xy) = layout.marker_bounds_mm();
     let cx_m = 0.5 * f64::from(min_xy[0] + max_xy[0]) * 1.0e-3;
     let cy_m = 0.5 * f64::from(min_xy[1] + max_xy[1]) * 1.0e-3;
     let ext_m = f64::from(layout.outer_draw_radius_mm()) * 1.0e-3;

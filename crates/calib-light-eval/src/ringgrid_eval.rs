@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use calib_light_core::{
     CoreError, ProjectedFeatureGt, RingGridLattice, SyntheticImage, TargetPattern,
 };
-use ringgrid::{CenterSource, CircleRefinementMethod, DetectConfig, Detector, MarkerScalePrior};
+use ringgrid::{
+    CenterSource, CircleRefinementMethod, DetectConfig, Detector, MarkerScalePrior, ScaleMode,
+};
 
 use crate::{
     DetectedEllipse, DetectedRingOverlay, DetectorEvalReport, EvalError, FeatureMatchError,
@@ -97,7 +99,7 @@ pub(crate) fn evaluate_ringgrid(
             (d_min * 0.65).max(6.0) as f32,
             (d_max * 1.45).max(12.0) as f32,
         );
-        DetectConfig::from_target_and_scale_prior(layout, prior)
+        DetectConfig::from_target(layout).with_scale(ScaleMode::Fixed(prior))
     } else {
         DetectConfig::from_target(layout)
     };
@@ -113,7 +115,13 @@ pub(crate) fn evaluate_ringgrid(
     if result.detected_markers.len() * 2 < synth.ground_truth_features.len() {
         let hint = diam_est.map(|(_, _, med)| med as f32);
         let tiers = detector.adaptive_tiers(&gray, hint);
-        if let Ok(ms_res) = detector.detect_multiscale(&gray, &tiers)
+        let ms_detector = Detector::with_config(
+            detector
+                .config()
+                .clone()
+                .with_scale(ScaleMode::Tiers { tiers }),
+        );
+        if let Ok(ms_res) = ms_detector.detect(&gray)
             && ms_res.detected_markers.len() > result.detected_markers.len()
         {
             result = ms_res;
@@ -141,7 +149,7 @@ pub(crate) fn evaluate_ringgrid(
     let mut photometric_refined_count = 0usize;
 
     for (idx, marker) in result.detected_markers.iter().enumerate() {
-        if marker.center_source == CenterSource::Photometric {
+        if matches!(marker.center_source, CenterSource::Photometric(_)) {
             photometric_refined_count += 1;
         }
         let det_uv = marker.center;
@@ -173,7 +181,7 @@ pub(crate) fn evaluate_ringgrid(
         } else {
             marker
                 .grid_coord
-                .and_then(|gc| gt_by_grid.get(&gc).copied())
+                .and_then(|gc| gt_by_grid.get(&<[i32; 2]>::from(gc)).copied())
                 .or_else(|| nearest_gt(&synth.ground_truth_features, det_uv, nearest_tol_px))
         };
 

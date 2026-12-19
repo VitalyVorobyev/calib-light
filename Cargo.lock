@@ -277,12 +277,6 @@ dependencies = [
 
 [[package]]
 name = "box-image-pyramid"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9df10ad1e3a240711ead31880fec6b0535f1d7b63d00a6b492cd03e2b1b6cfd4"
-
-[[package]]
-name = "box-image-pyramid"
 version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e031e4803a4caefa880dac40cd076d20f3214dc11e04f86fcb5e894e752095c8"
@@ -442,7 +436,7 @@ dependencies = [
  "chess-corners",
  "log",
  "nalgebra 0.35.0",
- "projective-grid 0.15.0",
+ "projective-grid",
  "serde",
  "serde_json",
  "thiserror",
@@ -457,7 +451,7 @@ dependencies = [
  "calib-targets-core",
  "chess-corners",
  "nalgebra 0.35.0",
- "projective-grid 0.15.0",
+ "projective-grid",
  "serde",
  "thiserror",
 ]
@@ -471,7 +465,7 @@ dependencies = [
  "chess-corners",
  "libm",
  "nalgebra 0.35.0",
- "projective-grid 0.15.0",
+ "projective-grid",
  "serde",
  "serde_json",
  "thiserror",
@@ -555,7 +549,7 @@ version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a0f60935a4a23518060c763b18a6f4f8a096fd247fc46ece6a16408b0b286436"
 dependencies = [
- "box-image-pyramid 2.1.0",
+ "box-image-pyramid",
  "chess-corners-core",
  "image",
  "rayon",
@@ -1687,18 +1681,6 @@ dependencies = [
 
 [[package]]
 name = "projective-grid"
-version = "0.14.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3baac122c9490ff961e0c2478d96de7b1e0e5b740fc9dcc25052a060be24e571"
-dependencies = [
- "delaunator",
- "nalgebra 0.35.0",
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "projective-grid"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6174437e728e0fbb8921d318b4739ba3c8b8a9a85d4236b4507c626e76278a6"
@@ -1753,11 +1735,11 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "radsym"
-version = "0.4.3"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09c9c83bf8dae60a9ec4a03d339d1ce68bd9ca22797c11df5fed8a9d367554da"
+checksum = "78e9eff8c1fe35cf9ff64981b8b99f7ec2a1c252fb951533f98e0ac485159853"
 dependencies = [
- "box-image-pyramid 0.4.2",
+ "box-image-pyramid",
  "nalgebra 0.34.2",
  "thiserror",
 ]
@@ -1918,14 +1900,14 @@ checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
 
 [[package]]
 name = "ringgrid"
-version = "0.19.1"
+version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7b8196e1e6f1ae476f9146d1eabb4cbfc43b4f3296f552daa78f61adf6739a1"
+checksum = "0dc93fb8753078a4baf16c4bdb50e36e586cb568e1cff2b8185c4b0b6b610423"
 dependencies = [
  "image",
  "nalgebra 0.35.0",
  "png",
- "projective-grid 0.14.6",
+ "projective-grid",
  "radsym",
  "rand 0.10.4",
  "serde",

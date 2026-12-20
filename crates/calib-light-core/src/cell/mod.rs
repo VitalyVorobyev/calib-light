@@ -8,15 +8,21 @@
 //! - [`score`]: the aggregate over a working volume.
 //! - [`etendue`]: an etendue station (scene, scenario, photometric document) read for it.
 //! - [`validate`]: the predictor against etendue's rendered arms.
-//! - [`search`]: a free search of the lights on the score.
+//! - [`search`]: the free light search on the validated objective ([`space`], [`minimise`]),
+//!   finalists written as station documents ([`export`]).
 
 pub mod document;
 pub mod etendue;
+pub mod export;
+pub mod glare;
 pub mod glb;
 pub mod light;
 pub mod marker;
+pub mod minimise;
 pub mod score;
+pub mod search;
 pub mod solve;
+pub mod space;
 pub mod structure;
 pub mod validate;
 pub mod view;

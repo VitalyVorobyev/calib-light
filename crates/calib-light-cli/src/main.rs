@@ -23,6 +23,7 @@ use calib_light_eval::{
 use clap::{Parser, Subcommand, ValueEnum};
 
 mod cell;
+mod cell_optimize;
 mod station_check;
 mod station_design;
 mod station_design_sectors;

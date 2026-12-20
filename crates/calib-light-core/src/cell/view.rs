@@ -63,6 +63,15 @@ pub struct ViewOptions {
     pub lattice: usize,
     /// Use every `stride`-th marker (1: all).
     pub stride: usize,
+    /// Compute the light's structure at the marker scale (the costliest part; a diagnostic,
+    /// off inside the light search).
+    pub structure: bool,
+    /// A marker counts as saturated when its white level times this reaches full scale: `1.1`
+    /// leaves the drive a 10 % margin (the light search judges saturation so).
+    pub headroom: f64,
+    /// The view sees glare when an emitter's mirror image falls within this (m) of the pattern
+    /// ([`super::glare`]); the light search keeps its set-ups this far from glare.
+    pub glare_margin_m: f64,
 }
 
 impl Default for ViewOptions {
@@ -70,6 +79,9 @@ impl Default for ViewOptions {
         Self {
             lattice: 5,
             stride: 1,
+            structure: true,
+            headroom: 1.0,
+            glare_margin_m: 0.0,
         }
     }
 }
@@ -397,7 +409,7 @@ pub fn predict_view(
         inks_w.push(w0 + v0);
         inks_b.push(b0 + v0);
         sigmas.push(sigma);
-        if white_dn >= max_dn {
+        if white_dn * options.headroom >= max_dn {
             saturated += 1;
         }
         if c.glare {
@@ -405,7 +417,13 @@ pub fn predict_view(
         }
         // Precision over the whole markers, each alike: the same set under every light, so that
         // set-ups compare on the light and not on which markers they lose.
-        if whole {
+        // A clipped marker is counted in the saturation share, not in the precision (its bound
+        // says nothing about a clipped fit); one without contrast is lost.
+        let measurable = whole && res.crb_px.is_finite() && white_dn < max_dn;
+        if measurable && !options.structure {
+            crb2 += res.crb_px * res.crb_px;
+            weight += 1.0;
+        } else if measurable {
             // The paper level (the white ink and the veil) on the edge circles, the veil seen
             // through the pupil's extent (the camera's defocus of the mirrored cell).
             let values: Vec<f64> = sample_offsets(&target.rings)
@@ -443,6 +461,32 @@ pub fn predict_view(
         0.0
     };
     out.saturated = saturated as f64 / count;
+    // An emitter's image between the markers is glare too.
+    if glare_n == 0
+        && let Some([_, thickness]) = target.print.cover
+    {
+        let (lo, hi) = target
+            .markers
+            .iter()
+            .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), m| {
+                (
+                    [lo[0].min(m[0]), lo[1].min(m[1])],
+                    [hi[0].max(m[0]), hi[1].max(m[1])],
+                )
+            });
+        let r = target.rings.outer_radius_m;
+        let extent = [lo[0] - r, lo[1] - r, hi[0] + r, hi[1] + r];
+        if super::glare::mirrored_into_pattern(
+            cell,
+            &eye,
+            station_se3_target,
+            thickness,
+            extent,
+            options.glare_margin_m,
+        ) {
+            glare_n = 1;
+        }
+    }
     out.glare = glare_n > 0;
     out.glare_share = glare_n as f64 / count;
     if weight > 0.0 {

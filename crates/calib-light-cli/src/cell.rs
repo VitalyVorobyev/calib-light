@@ -35,10 +35,14 @@ pub enum CellCommand {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// The free light search on the validated objective (yield and centre noise; the structure
+    /// term is a diagnostic only), ranked finalists written as station documents.
+    Optimize(crate::cell_optimize::OptimizeArgs),
 }
 
 pub fn run(args: CellArgs) -> Result<()> {
     match args.command {
+        CellCommand::Optimize(a) => crate::cell_optimize::run(a)?,
         CellCommand::Validate {
             manifest,
             divisions,

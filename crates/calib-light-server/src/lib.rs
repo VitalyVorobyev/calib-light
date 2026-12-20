@@ -1,3 +1,4 @@
+mod cell_api;
 mod jobs;
 mod lru;
 mod station_study_api;
@@ -713,6 +714,8 @@ struct AppState {
     next_job_id: Arc<AtomicU64>,
     /// Caches and job stores of the interactive study endpoints.
     study: Arc<station_study_api::StudyApiState>,
+    /// The cell objective's search jobs.
+    cell: Arc<cell_api::CellApiState>,
 }
 
 struct StationOptJobEntry {
@@ -1331,6 +1334,7 @@ pub fn build_router(static_dir: Option<PathBuf>) -> Router {
         .route("/api/station/verify", post(station_verify_endpoint))
         .route("/api/station/replay/export", post(station_replay_export))
         .merge(station_study_api::routes())
+        .merge(cell_api::routes())
         .with_state(state);
 
     let app = match static_dir {

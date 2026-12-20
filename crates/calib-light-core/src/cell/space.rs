@@ -60,6 +60,16 @@ impl Default for SearchSpace {
 /// at the search's 8 divisions of a 1 m cell.
 const MIN_THROW_M: f64 = 0.12;
 
+/// The robot wrist keep-out: a capsule this long behind the flange, of this radius (m).
+pub const WRIST_LENGTH_M: f64 = 0.25;
+pub const WRIST_RADIUS_M: f64 = 0.10;
+
+/// An annulus's edge ramps (m).
+const TAPER_M: [f64; 2] = [0.0, 0.15];
+const ANNULUS_Z_M: [f64; 2] = [-0.03, 0.05];
+const ANNULUS_INNER_M: [f64; 2] = [0.06, 0.25];
+const ANNULUS_WIDTH_M: [f64; 2] = [0.05, 0.35];
+
 /// Values per light in `u`.
 const PER_LIGHT: usize = 9;
 /// Global values: six faces, the disc's radius and reflectance, the light count.
@@ -68,6 +78,11 @@ const GLOBAL: usize = 9;
 fn lerp(r: [f64; 2], t: f64) -> f64 {
     r[0] + (r[1] - r[0]) * t.clamp(0.0, 1.0)
 }
+
+/// The robot's base column radius (m) up to the target's height. Arm A's table, which stood in
+/// the twin, passes 0.11 m from the robot's axis at the rig's height, so the base fits within
+/// that.
+pub const ROBOT_BASE_RADIUS_M: f64 = 0.10;
 
 fn log_lerp(r: [f64; 2], t: f64) -> f64 {
     (r[0].ln() + (r[1].ln() - r[0].ln()) * t.clamp(0.0, 1.0)).exp()
@@ -82,6 +97,11 @@ pub struct KeepOut {
     pub view_box: [[f64; 3]; 2],
     /// The robot: a vertical cylinder `[x, y, radius]` up to `view_box`'s top.
     pub robot: Option<[f64; 3]>,
+    /// The robot's wrist at each capture: a capsule from the flange back along the tool's −z
+    /// by [`WRIST_LENGTH_M`], radius [`WRIST_RADIUS_M`] (the arm's last links, roughly; the
+    /// predictor has no kinematics).
+    #[serde(default)]
+    pub wrists: Vec<[[f64; 3]; 2]>,
     /// The rig's radius (m): an annulus's light starts outside it.
     pub rig_radius_m: f64,
 }
@@ -92,6 +112,7 @@ impl KeepOut {
         corners: &[Point3<f64>],
         rig_radius_m: f64,
         robot: Option<[f64; 3]>,
+        flanges: &[Isometry3<f64>],
         pad: f64,
     ) -> Self {
         let mut lo = [-rig_radius_m, -rig_radius_m, 0.0];
@@ -106,9 +127,30 @@ impl KeepOut {
         lo[2] = 0.01;
         Self {
             view_box: [lo, hi.map(|v| v + pad)],
-            robot: robot.map(|r| [r[0], r[1], 0.2]),
+            robot: robot.map(|r| [r[0], r[1], ROBOT_BASE_RADIUS_M]),
+            wrists: flanges
+                .iter()
+                .map(|f| {
+                    let a = f.translation.vector;
+                    let b = a - f.rotation * Vector3::z() * WRIST_LENGTH_M;
+                    [[a.x, a.y, a.z], [b.x, b.y, b.z]]
+                })
+                .collect(),
             rig_radius_m,
         }
+    }
+
+    /// The least distance from `p` to a wrist's axis (m), infinite without a robot.
+    pub fn wrist_distance(&self, p: &Point3<f64>) -> f64 {
+        self.wrists
+            .iter()
+            .map(|[a, b]| {
+                let (a, b) = (Vector3::from(*a), Vector3::from(*b));
+                let ab = b - a;
+                let t = ((p.coords - a).dot(&ab) / ab.norm_squared()).clamp(0.0, 1.0);
+                (p.coords - (a + ab * t)).norm()
+            })
+            .fold(f64::INFINITY, f64::min)
     }
 
     /// The keep-out `p` is in, if any (`"view"` or `"robot"`).
@@ -116,6 +158,9 @@ impl KeepOut {
         let [lo, hi] = self.view_box;
         if (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k]) {
             return Some("view");
+        }
+        if self.wrist_distance(p) < WRIST_RADIUS_M {
+            return Some("robot wrist");
         }
         self.robot
             .is_some_and(|[x, y, r]| (p.x - x).hypot(p.y - y) < r && p.z <= hi[2])
@@ -200,9 +245,9 @@ impl SearchSpace {
             let (pose, shape, samples): (Isometry3<f64>, LightShape, Vec<Point3<f64>>) = match kind
             {
                 LightKind::Annulus => {
-                    let z = lerp([-0.03, 0.05], v[1]);
-                    let inner = lerp([0.06, 0.25], v[4]);
-                    let outer = inner + lerp([0.05, 0.35], v[5]);
+                    let z = lerp(ANNULUS_Z_M, v[1]);
+                    let inner = lerp(ANNULUS_INNER_M, v[4]);
+                    let outer = inner + lerp(ANNULUS_WIDTH_M, v[5]);
                     let pose = Isometry3::translation(0.0, 0.0, z);
                     let samples = (0..8)
                         .flat_map(|k| {
@@ -216,8 +261,8 @@ impl SearchSpace {
                         note(format!("light_{i}: table over the rig"));
                     }
                     let taper = Some(EdgeTaper {
-                        inner_width_m: 0.05,
-                        outer_width_m: 0.1,
+                        inner_width_m: lerp(TAPER_M, v[2]),
+                        outer_width_m: lerp(TAPER_M, v[3]),
                     });
                     (
                         pose,
@@ -319,7 +364,7 @@ impl SearchSpace {
                 id: format!("light_{i}"),
                 station_se3_light: Pose3::from_isometry(&pose),
                 power_w: power,
-                optical_efficiency: if kind == LightKind::Annulus { 0.5 } else { 1.0 },
+                optical_efficiency: 1.0,
                 shape,
             });
         }
@@ -332,6 +377,74 @@ impl SearchSpace {
             },
             violations: notes,
         }
+    }
+
+    /// The point of the cube a table-lit cell decodes to, for a search to start from (a known
+    /// arm): its faces (none, without an enclosure: walls and ceiling open, the floor darkest),
+    /// its dark floor disc if centred, and its lights, which must all be annuli about the axis
+    /// within the search's bounds. `None` for anything else.
+    pub fn encode(&self, cell: &CellDocument) -> Option<Vec<f64>> {
+        let n = cell.lights.len();
+        if n == 0 || n > self.max_lights {
+            return None;
+        }
+        let unlerp = |r: [f64; 2], v: f64| {
+            let t = (v - r[0]) / (r[1] - r[0]);
+            (-1e-9..=1.0 + 1e-9).contains(&t).then(|| t.clamp(0.0, 1.0))
+        };
+        let face_u = |f: Option<f64>| match f {
+            None => Some(0.05),
+            Some(rho) => unlerp(self.reflectance, rho).map(|t| 0.1 + 0.9 * t),
+        };
+        let mut u = vec![0.0; self.dim()];
+        match &cell.enclosure {
+            Some(enc) => {
+                let f = enc.face_reflectances();
+                for k in [0, 1, 2, 3, 5] {
+                    u[k] = face_u(f[k])?;
+                }
+                u[4] = unlerp(self.reflectance, f[4]?)?;
+            }
+            None => {
+                for k in [0, 1, 2, 3, 5] {
+                    u[k] = 0.05;
+                }
+                u[4] = 0.0;
+            }
+        }
+        if let Some(d) = cell.discs.iter().find(|d| d.id == "search_disc") {
+            u[6] = unlerp(self.disc_radius_m, d.radius_m)?;
+            u[7] = unlerp(self.reflectance, d.reflectance)?;
+        }
+        u[8] = (n as f64 - 0.5) / self.max_lights as f64;
+        let kind = self.kinds.iter().position(|k| *k == LightKind::Annulus)?;
+        for (i, l) in cell.lights.iter().enumerate() {
+            let LightShape::Annulus {
+                inner_radius_m,
+                outer_radius_m,
+                edge_taper,
+            } = &l.shape
+            else {
+                return None;
+            };
+            let pose = l.station_se3_light.to_isometry();
+            let t = pose.translation.vector;
+            if t.xy().norm() > 1e-6 || (pose.rotation * Vector3::z()).z < 1.0 - 1e-9 {
+                return None;
+            }
+            let taper = edge_taper.map_or([0.0, 0.0], |e| [e.inner_width_m, e.outer_width_m]);
+            let v = &mut u[GLOBAL + PER_LIGHT * i..GLOBAL + PER_LIGHT * (i + 1)];
+            v[0] = (kind as f64 + 0.5) / self.kinds.len() as f64;
+            v[1] = unlerp(ANNULUS_Z_M, t.z)?;
+            v[2] = unlerp(TAPER_M, taper[0])?;
+            v[3] = unlerp(TAPER_M, taper[1])?;
+            v[4] = unlerp(ANNULUS_INNER_M, *inner_radius_m)?;
+            v[5] = unlerp(ANNULUS_WIDTH_M, outer_radius_m - inner_radius_m)?;
+            v[8] = ((l.power_w.ln() - self.power_w[0].ln())
+                / (self.power_w[1].ln() - self.power_w[0].ln()))
+            .clamp(0.0, 1.0);
+        }
+        Some(u)
     }
 }
 
@@ -414,7 +527,7 @@ mod tests {
 
     fn keep() -> KeepOut {
         let corners = [Point3::new(-0.1, -0.1, 0.2), Point3::new(0.1, 0.1, 0.4)];
-        KeepOut::new(&corners, 0.1, Some([0.4, 0.0, 0.05]), 0.02)
+        KeepOut::new(&corners, 0.1, Some([0.4, 0.0, 0.05]), &[], 0.02)
     }
 
     #[test]
@@ -431,6 +544,40 @@ mod tests {
             assert!((0.0..=1.0).contains(&d.violation));
             assert_eq!(d.violation > 0.0, !d.violations.is_empty());
         }
+    }
+
+    #[test]
+    fn a_table_encodes_and_decodes_back() {
+        let space = SearchSpace::default();
+        let mut cell = base();
+        cell.lights.push(CellLight {
+            id: "table".into(),
+            station_se3_light: Pose3::identity(),
+            power_w: 6.86,
+            optical_efficiency: 1.0,
+            shape: LightShape::Annulus {
+                inner_radius_m: 0.09,
+                outer_radius_m: 0.35,
+                edge_taper: Some(EdgeTaper {
+                    inner_width_m: 0.1,
+                    outer_width_m: 0.1,
+                }),
+            },
+        });
+        let u = space.encode(&cell).unwrap();
+        let back = space.decode(&u, &base(), &keep()).cell;
+        let (a, b) = (&cell.lights[0], &back.lights[0]);
+        assert!((a.power_w - b.power_w).abs() < 1e-9);
+        let LightShape::Annulus {
+            inner_radius_m,
+            outer_radius_m,
+            edge_taper,
+        } = &b.shape
+        else {
+            panic!("not a table")
+        };
+        assert!((inner_radius_m - 0.09).abs() < 1e-9 && (outer_radius_m - 0.35).abs() < 1e-9);
+        assert!((edge_taper.unwrap().inner_width_m - 0.1).abs() < 1e-9);
     }
 
     #[test]

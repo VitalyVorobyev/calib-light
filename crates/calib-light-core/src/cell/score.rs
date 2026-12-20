@@ -13,7 +13,8 @@
 //!   calibration cannot take out. The detector's own distortion bias, the same under any light,
 //!   is not part of it.
 //! - **Worst view**, the views lost (at least 20 whole markers, under 80 % expected found),
-//!   glare (an emitter mirrored into a camera), saturation, and the electrical power.
+//!   glare (an emitter mirrored into a camera, a diagnostic) and the veil steps it puts across
+//!   markers, saturation, and the electrical power.
 
 use nalgebra::Isometry3;
 use rayon::prelude::*;
@@ -54,6 +55,17 @@ pub struct CellScore {
     pub veil_dn: f64,
     pub saturated: f64,
     pub glare_views: usize,
+    /// Views with a veil step above the limit across a marker ([`ViewPrediction::veil_step`]).
+    #[serde(default)]
+    pub veil_step_views: usize,
+    /// The largest veil step found (DN) and as a share of the marker's white–black difference.
+    #[serde(default)]
+    pub veil_step_max_dn: f64,
+    #[serde(default)]
+    pub veil_step_max_share: f64,
+    /// The veil's largest spread over one marker's footprint at an emitter image (DN).
+    #[serde(default)]
+    pub veil_spread_max_dn: f64,
     pub blur_sigma_px: f64,
     pub electrical_power_w: f64,
     pub radiant_power_w: f64,
@@ -120,6 +132,12 @@ pub fn score(views: &[ScoredView], kappa: f64, cell: &SolvedCell) -> CellScore {
         if p.whole >= 20 && p.expected_found < 0.8 * p.whole as f64 {
             s.views_lost += 1;
         }
+        if p.veil_step {
+            s.veil_step_views += 1;
+        }
+        s.veil_step_max_dn = s.veil_step_max_dn.max(p.veil_step_dn);
+        s.veil_step_max_share = s.veil_step_max_share.max(p.veil_step_share);
+        s.veil_spread_max_dn = s.veil_spread_max_dn.max(p.veil_spread_dn);
         if p.glare {
             s.glare_views += 1;
         }

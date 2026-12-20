@@ -18,20 +18,31 @@ fn flat_points(shape: &etendue_radiometry::EmitterShape) -> Vec<Point3<f64>> {
     use etendue_radiometry::EmitterShape;
     match shape {
         EmitterShape::Rectangle { size_m } => {
-            let mut pts = Vec::with_capacity(25);
-            for i in 0..5 {
-                for j in 0..5 {
-                    let (a, b) = (i as f64 / 4.0 - 0.5, j as f64 / 4.0 - 0.5);
+            // The centre and the edges, where a step is.
+            let mut pts = vec![Point3::origin()];
+            for i in 0..12 {
+                let t = i as f64 / 12.0 - 0.5;
+                for (a, b) in [(t, -0.5), (0.5, t), (-t, 0.5), (-0.5, -t)] {
                     pts.push(Point3::new(a * size_m[0], b * size_m[1], 0.0));
                 }
             }
             pts
         }
         EmitterShape::Annulus {
-            inner_m, outer_m, ..
+            inner_m,
+            outer_m,
+            taper_m,
         } => {
-            let mut pts = Vec::with_capacity(72);
-            for r in [*inner_m, 0.5 * (inner_m + outer_m), *outer_m] {
+            // The edges, the tapers' middles (their steepest) and the middle.
+            let radii = [
+                *inner_m,
+                inner_m + 0.5 * taper_m[0],
+                0.5 * (inner_m + outer_m),
+                outer_m - 0.5 * taper_m[1],
+                *outer_m,
+            ];
+            let mut pts = Vec::with_capacity(120);
+            for r in radii {
                 for k in 0..24 {
                     let a = std::f64::consts::TAU * k as f64 / 24.0;
                     pts.push(Point3::new(r * a.cos(), r * a.sin(), 0.0));
@@ -43,9 +54,8 @@ fn flat_points(shape: &etendue_radiometry::EmitterShape) -> Vec<Point3<f64>> {
     }
 }
 
-/// Whether an emitter's mirror image is seen from `eye` over the pattern: the cover's top at
-/// `station_se3_target · (0, 0, thickness)` with normal `station_se3_target · z`, the pattern
-/// the target-frame rectangle `extent = [x0, y0, x1, y1]` widened by `margin`.
+/// Whether an emitter's mirror image is seen from `eye` over the pattern (see
+/// [`mirror_images`]).
 pub fn mirrored_into_pattern(
     cell: &SolvedCell,
     eye: &Point3<f64>,
@@ -54,29 +64,45 @@ pub fn mirrored_into_pattern(
     extent: [f64; 4],
     margin: f64,
 ) -> bool {
+    !mirror_images(cell, eye, station_se3_target, thickness, extent, margin).is_empty()
+}
+
+/// Where the camera at `eye` sees the emitters' points mirrored over the pattern: target-frame
+/// points on the cover's top (at `station_se3_target · (0, 0, thickness)`, normal
+/// `station_se3_target · z`) inside the rectangle `extent = [x0, y0, x1, y1]` widened by
+/// `margin`, for the points that shine toward them.
+pub fn mirror_images(
+    cell: &SolvedCell,
+    eye: &Point3<f64>,
+    station_se3_target: &Isometry3<f64>,
+    thickness: f64,
+    extent: [f64; 4],
+    margin: f64,
+) -> Vec<[f64; 2]> {
     let n = station_se3_target.rotation * Vector3::z();
     let top = station_se3_target * Point3::new(0.0, 0.0, thickness);
     let [x0, y0, x1, y1] = extent;
     let height = |p: &Point3<f64>| (p - top).dot(&n);
+    let mut out = Vec::new();
     if height(eye) <= 0.0 {
-        return false;
+        return out;
     }
     // The point on the cover the camera sees `p`'s image at, if `p` shines toward it along
     // `shines` (a unit vector test on the direction from `p` to that point).
-    let seen = |p: &Point3<f64>, shines: &dyn Fn(&Vector3<f64>) -> bool| {
+    let seen = |p: &Point3<f64>, shines: &dyn Fn(&Vector3<f64>) -> bool| -> Option<[f64; 2]> {
         let h = height(p);
         if h <= 0.0 {
-            return false;
+            return None;
         }
         let image = p - n * (2.0 * h);
         let d = image - eye;
         let denom = d.dot(&n);
         if denom.abs() < 1e-12 {
-            return false;
+            return None;
         }
         let t = (top - eye).dot(&n) / denom;
         if !(0.0..=1.0).contains(&t) {
-            return false;
+            return None;
         }
         let hit = eye + d * t;
         let local = station_se3_target.inverse_transform_point(&hit);
@@ -84,19 +110,40 @@ pub fn mirrored_into_pattern(
             && local.x <= x1 + margin
             && local.y >= y0 - margin
             && local.y <= y1 + margin;
-        inside && shines(&(hit - p).normalize())
+        (inside && shines(&(hit - p).normalize())).then_some([local.x, local.y])
     };
-    cell.sources().any(|s| match s {
-        Source::Leds(leds) => leds
-            .iter()
-            .any(|l| seen(&l.position, &|dir| l.axis.dot(dir) > 1e-6)),
-        Source::Flat(e) => {
-            let normal = e.world_se3_light.rotation * Vector3::z();
-            flat_points(&e.shape)
-                .iter()
-                .any(|q| seen(&(e.world_se3_light * q), &|dir| normal.dot(dir) > 1e-6))
+    for s in cell.sources() {
+        match s {
+            Source::Leds(leds) => out.extend(
+                leds.iter()
+                    .filter_map(|l| seen(&l.position, &|dir| l.axis.dot(dir) > 1e-6)),
+            ),
+            Source::Flat(e) => {
+                let normal = e.world_se3_light.rotation * Vector3::z();
+                out.extend(
+                    flat_points(&e.shape).iter().filter_map(|q| {
+                        seen(&(e.world_se3_light * q), &|dir| normal.dot(dir) > 1e-6)
+                    }),
+                );
+            }
         }
-    })
+    }
+    out
+}
+
+/// Points of every light of `doc` (station frame): the LEDs, and the centre and edges of each
+/// flat light; for the clearances.
+pub fn emitter_points(doc: &super::document::CellDocument) -> Vec<Point3<f64>> {
+    doc.lights
+        .iter()
+        .flat_map(|l| match super::light::source(l) {
+            Source::Leds(leds) => leds.iter().map(|l| l.position).collect::<Vec<_>>(),
+            Source::Flat(e) => flat_points(&e.shape)
+                .iter()
+                .map(|q| e.world_se3_light * q)
+                .collect(),
+        })
+        .collect()
 }
 
 #[cfg(test)]

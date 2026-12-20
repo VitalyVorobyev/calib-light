@@ -4,11 +4,17 @@
 //! `docs/measurements/cell_objective_p29.md`): the expected yield of whole markers and the noise
 //! part of the centre error (κ × the Cramér–Rao bound), worst rig first, under
 //!
-//! - no glare (no emitter mirrored into a camera over the pattern),
-//! - a saturation limit,
+//! - no veil step: an emitter mirrored over the pattern is judged by what it does to the image.
+//!   Its radiance is part of the veil (and so of the levels, the contrast, the yield, the
+//!   noise and the veil ceiling); its saturation is a hard limit; and where its mirror image
+//!   ([`super::glare`]) changes the veil across one marker's footprint by more than
+//!   [`super::view::VEIL_STEP_MAX_SHARE`] of the marker's white–black difference (a glint, a
+//!   hard edge, a small bright source) the view is penalised hard. Arm A's soft table passes;
+//! - a saturation limit (hard),
 //! - a veil ceiling (soft),
 //! - an electrical power cap,
-//! - the keep-outs (the cameras' views of the target, the robot) and the enclosure.
+//! - the keep-outs (the cameras' views of the target, the robot's column and wrist) and the
+//!   enclosure.
 //!
 //! `loss = max_rig [w_y (1 − yield) + w_n · noise] + penalties`. The light's structure term is
 //! computed for every finalist and reported, but it is **not** in the objective: it is about
@@ -29,14 +35,25 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
 
+use super::clearance::{Clearance, clearance};
 use super::document::CellDocument;
 use super::etendue::EtendueStation;
 use super::minimise::{MinimiseOptions, minimise};
 use super::score::{CellScore, predict_volume, score};
 use super::solve::{SolveOptions, SolvedCell};
 use super::space::{KeepOut, SearchSpace, outside_validated};
+use super::view::VALIDATED_STEP_SHARE;
 use super::view::ViewOptions;
 use crate::geometry::Pose3;
+
+/// A penalty that costs more than the whole objective's spread once it is above zero.
+fn near_hard(share: f64) -> f64 {
+    if share > 0.0 {
+        50.0 + 1000.0 * share
+    } else {
+        0.0
+    }
+}
 
 /// Evaluations between two progress reports.
 const REPORT_EVERY: usize = 64;
@@ -65,8 +82,12 @@ pub struct SearchObjective {
     /// times it reaches full scale counts).
     pub saturation_max: f64,
     pub headroom: f64,
-    /// Glare is judged with this margin (m): a mirrored ray passing this near an emitter counts.
+    /// Emitter images are looked for this far (m) outside the pattern too, so that a set-up
+    /// does not sit on the edge of a veil step.
     pub glare_margin_m: f64,
+    /// The largest veil step across a marker's footprint that is not a glare, as a share of
+    /// the marker's white–black difference.
+    pub veil_step_max_share: f64,
     /// Veil ceiling (DN, the median over views): a soft penalty above it.
     pub veil_max_dn: f64,
     /// Electrical power cap (W).
@@ -82,6 +103,7 @@ impl Default for SearchObjective {
             saturation_max: 0.01,
             headroom: 1.1,
             glare_margin_m: 0.01,
+            veil_step_max_share: super::view::VEIL_STEP_MAX_SHARE,
             veil_max_dn: 25.0,
             power_cap_w: 60.0,
         }
@@ -129,7 +151,10 @@ impl Default for SearchOptions {
 /// The penalties of a set-up.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Penalties {
-    pub glare: f64,
+    /// Veil steps (the glare that harms): near-hard.
+    #[serde(alias = "glare")]
+    pub veil_step: f64,
+    /// Saturation above the limit: near-hard.
     pub saturation: f64,
     pub veil: f64,
     pub power: f64,
@@ -138,7 +163,7 @@ pub struct Penalties {
 
 impl Penalties {
     pub fn total(&self) -> f64 {
-        self.glare + self.saturation + self.veil + self.power + self.keep_out
+        self.veil_step + self.saturation + self.veil + self.power + self.keep_out
     }
 }
 
@@ -159,7 +184,7 @@ pub struct Robustness {
     pub coarse_loss: f64,
     pub fine_loss: f64,
     /// Over the perturbations (emitters ±10 mm, powers ±10 %): the objective's range (the loss
-    /// without penalties), each light penalty's largest value (glare and saturation judged
+    /// without penalties), each light penalty's largest value (veil steps and saturation judged
     /// without their margins, which the perturbations stand for; the keep-outs are geometry and
     /// left out), and per rig the yield and noise ranges.
     pub objective_range: [f64; 2],
@@ -182,6 +207,9 @@ pub struct Finalist {
     pub outside_validated: Vec<String>,
     /// The geometric constraints it breaks (empty: feasible).
     pub violations: Vec<String>,
+    /// Per rig, how close its lights come to the target plate and the robot flange.
+    #[serde(default)]
+    pub clearances: Vec<(String, Clearance)>,
 }
 
 /// The search's result.
@@ -233,11 +261,12 @@ pub fn keep_out(rig: &SearchRig) -> KeepOut {
         .iter()
         .map(|c| c.station_se3_cam.translation.vector.xy().norm())
         .fold(0.0, f64::max)
-        + 0.025;
+        + 0.015;
     KeepOut::new(
         &target_corners(&rig.station),
         r,
         rig.station.robot_base_m,
+        &rig.station.flanges,
         0.03,
     )
 }
@@ -262,6 +291,7 @@ pub fn judge(
         structure,
         headroom: objective.headroom,
         glare_margin_m: objective.glare_margin_m,
+        veil_step_max_share: objective.veil_step_max_share,
         ..ViewOptions::default()
     };
     let mut worst: f64 = 0.0;
@@ -283,21 +313,19 @@ pub fn judge(
         worst = worst
             .max(objective.w_yield * (1.0 - sc.expected_yield) + objective.w_noise * sc.noise_px);
         let p = &mut out.penalties;
-        p.glare = p
-            .glare
-            .max(200.0 * sc.glare_views as f64 / sc.views.max(1) as f64);
-        p.saturation = p
-            .saturation
-            .max(200.0 * (sc.saturated - objective.saturation_max).max(0.0));
+        let steps = sc.veil_step_views as f64 / sc.views.max(1) as f64;
+        p.veil_step = p.veil_step.max(near_hard(steps));
+        p.saturation = p.saturation.max(near_hard(
+            (sc.saturated - objective.saturation_max).max(0.0),
+        ));
         p.veil = p
             .veil
             .max(20.0 * (sc.veil_dn / objective.veil_max_dn - 1.0).max(0.0));
         out.rigs.push((rig.name.clone(), sc));
     }
     out.penalties.power = 200.0 * (out.electrical_power_w / objective.power_cap_w - 1.0).max(0.0);
-    // Near-hard: any violation costs more than the whole objective spread.
     out.penalties.keep_out = if violation > 0.0 {
-        50.0 + 1000.0 * violation
+        near_hard(violation)
     } else {
         0.0
     };
@@ -456,10 +484,24 @@ pub fn search(
                 true,
             );
             let robustness = robustness(&cells[0], rigs, violation, e.loss, judged.loss, options);
+            let mut outside = outside_validated(&cells[0]);
+            for (rig, sc) in &judged.rigs {
+                if sc.veil_step_max_share > VALIDATED_STEP_SHARE {
+                    outside.push(format!(
+                        "{rig}: veil step {:.2} of a marker's white-black difference (validated: up to {VALIDATED_STEP_SHARE})",
+                        sc.veil_step_max_share
+                    ));
+                }
+            }
             Finalist {
                 u: e.u.clone(),
-                outside_validated: outside_validated(&cells[0]),
+                outside_validated: outside,
                 violations,
+                clearances: cells
+                    .iter()
+                    .zip(rigs)
+                    .map(|(c, r)| (r.name.clone(), clearance(c, &r.station)))
+                    .collect(),
                 cell: cells[0].clone(),
                 judged,
                 robustness,
@@ -518,7 +560,7 @@ fn robustness(
             r.objective_range[1].max(objective),
         ];
         let m = &mut r.penalty_max;
-        m.glare = m.glare.max(pen.glare);
+        m.veil_step = m.veil_step.max(pen.veil_step);
         m.saturation = m.saturation.max(pen.saturation);
         m.veil = m.veil.max(pen.veil);
         m.power = m.power.max(pen.power);

@@ -2429,8 +2429,17 @@ export interface CellViewPrediction {
   /** Light structure (a diagnostic, not in the search objective). */
   bias_rms_px: number;
   bias_after_affine_px: number;
+  /** An emitter is mirrored over the pattern (a diagnostic; judged by veil, saturation and step). */
   glare: boolean;
   glare_share: number;
+  /** Steepest veil step within a marker's footprint at an emitter image (DN, over a quarter radius). */
+  veil_step_dn: number;
+  /** That step's share of the marker's white–black difference. */
+  veil_step_share: number;
+  /** The veil's largest spread over one marker's footprint there (DN, a diagnostic). */
+  veil_spread_dn: number;
+  /** `veil_step_share` above the limit: a glint, a hard edge, a small bright source. */
+  veil_step: boolean;
 }
 
 export interface CellScoredView {
@@ -2457,6 +2466,10 @@ export interface CellScore {
   veil_dn: number;
   saturated: number;
   glare_views: number;
+  veil_step_views: number;
+  veil_step_max_dn: number;
+  veil_step_max_share: number;
+  veil_spread_max_dn: number;
   blur_sigma_px: number;
   electrical_power_w: number;
   radiant_power_w: number;
@@ -2500,6 +2513,8 @@ export interface CellSearchObjective {
   saturation_max?: number;
   headroom?: number;
   glare_margin_m?: number;
+  /** The largest veil step within a marker's footprint, as a share of its white–black difference. */
+  veil_step_max_share?: number;
   veil_max_dn?: number;
   power_cap_w?: number;
 }
@@ -2527,7 +2542,7 @@ export interface CellOptimizeRequest {
 }
 
 export interface CellPenalties {
-  glare: number;
+  veil_step: number;
   saturation: number;
   veil: number;
   power: number;
@@ -2558,6 +2573,8 @@ export interface CellFinalist {
   robustness: CellRobustness;
   outside_validated: string[];
   violations: string[];
+  /** Per rig, the least distance (m) from any emitter to the target plate and the robot flange. */
+  clearances: [string, { plate_m: number; flange_m: number }][];
 }
 
 export interface CellSearchResult {

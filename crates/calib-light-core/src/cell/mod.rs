@@ -11,6 +11,7 @@
 //! - [`search`]: the free light search on the validated objective ([`space`], [`minimise`]),
 //!   finalists written as station documents ([`export`]).
 
+pub mod clearance;
 pub mod document;
 pub mod etendue;
 pub mod export;

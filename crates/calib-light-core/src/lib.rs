@@ -16,6 +16,7 @@ pub use calib_light_physics::{
 };
 
 pub mod annular_geom;
+pub mod cell;
 pub mod control;
 pub mod exclusion;
 pub mod flat_table_search;

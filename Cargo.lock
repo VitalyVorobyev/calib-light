@@ -334,8 +334,10 @@ version = "0.3.0"
 dependencies = [
  "calib-light-physics",
  "calib-targets",
+ "etendue-optics",
  "etendue-radiometry",
  "image",
+ "libm",
  "microlp",
  "nalgebra 0.34.2",
  "rand 0.10.4",

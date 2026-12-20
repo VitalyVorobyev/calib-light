@@ -22,6 +22,7 @@ use calib_light_eval::{
 };
 use clap::{Parser, Subcommand, ValueEnum};
 
+mod cell;
 mod station_check;
 mod station_design;
 mod station_design_sectors;
@@ -180,6 +181,9 @@ enum Commands {
     /// rendered images inside its own working range; ranks by the worst sensor and writes
     /// station documents.
     StationDesign(station_design::StationDesignArgs),
+    /// A station's light judged analytically on the light field: validate the predictor against
+    /// rendered arms, search the lights.
+    Cell(cell::CellArgs),
     /// Run standalone synthetic calibration round-trip on a SceneConfig file.
     VerifyCalibration {
         scene: PathBuf,
@@ -856,6 +860,7 @@ fn run(cli: Cli) -> Result<()> {
         Commands::VolumeStudy(args) => volume_study::run(args)?,
         Commands::TableSizing(args) => table_sizing::run(args)?,
         Commands::StationDesign(args) => station_design::run(args)?,
+        Commands::Cell(args) => cell::run(args)?,
         Commands::VerifyCalibration { scene, out } => {
             let cfg = load_scene(&scene)?;
             let rig_in = RigStationInput::from_scene("scene", &cfg, RigPriority::PrimaryHard);

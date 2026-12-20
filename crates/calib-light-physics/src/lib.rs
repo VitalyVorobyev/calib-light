@@ -3,6 +3,7 @@ pub mod error;
 pub mod geometry;
 pub mod material;
 pub mod optics;
+pub mod photometry;
 pub mod radiometry;
 pub mod sensor;
 pub mod serde_compat;
@@ -18,17 +19,16 @@ pub use geometry::{NamedPose, Pose3, PoseSweepConfig, SweepAxis};
 pub use material::{
     BrdfAngleSample, BrdfComponents, BrdfEvalReport, BrdfEvalRequest, BrdfPolarGrid,
     BrdfSpectralSample, DiffuseCoupling, DirectionalAlbedo, MaterialPreset,
-    PolarizationComparisonRow, SurfaceModel, TargetMaterial, fresnel_conductor_sp,
-    fresnel_dielectric_sp, get_material_preset, ggx_roughness_for_lobe_fwhm_deg,
-    list_material_presets,
+    PolarizationComparisonRow, SurfaceModel, TargetMaterial, get_material_preset,
+    ggx_roughness_for_lobe_fwhm_deg, list_material_presets,
 };
 pub use optics::{CameraBlur, FocusPlaneCam, PointBlur};
+pub use photometry::CameraPhotometry;
 pub use radiometry::{
     IrradianceGrid, IrradianceSummary, SurfaceRadianceSample, evaluate_surface_electrons,
     evaluate_surface_electrons_with_baffles, evaluate_surface_electrons_with_occluder_fn,
-    is_occluded_by_baffles, lambertian_polygon_irradiance, ray_hits_baffle,
-    ray_hits_baffle_with_eps, source_irradiance_at, source_irradiance_at_with_baffles,
-    source_irradiance_at_with_occluder_fn,
+    is_occluded_by_baffles, ray_hits_baffle, ray_hits_baffle_with_eps, source_irradiance_at,
+    source_irradiance_at_with_baffles, source_irradiance_at_with_occluder_fn,
 };
 pub use sensor::{
     SensorReadoutSample, build_1d_psf_kernel, convolve_separable_aniso_banded,
@@ -41,7 +41,7 @@ pub use source::{
     ResolvedBaffle, ResolvedLighting, ResolvedModifier3d, ResolvedSource, generate_layout,
     resolve_world_lighting, resolve_world_sources,
 };
-pub use units::{HC_J_NM, PLANCK_H, Provenance, SPEED_OF_LIGHT_C, SpectralCurve, Tagged};
+pub use units::{Provenance, SpectralCurve, Tagged};
 
 #[cfg(test)]
 mod tests {

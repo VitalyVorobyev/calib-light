@@ -1,6 +1,8 @@
 # Sensor EMVA 1288 Model & Localization Bounds
 
-*Implementation: `crates/calib-light-core/src/synth.rs`, `crates/calib-light-core/src/camera.rs`*
+*Implementation: `crates/calib-light-core/src/synth.rs`, `crates/calib-light-physics/src/sensor.rs`;
+the readout's arithmetic (dark electrons, mean DN, digitisation, variance and SNR) is
+`etendue-radiometry`'s `Readout` (ADR 0006 amendment), the noise draws are CalibLight's.*
 
 ---
 
@@ -27,7 +29,7 @@ Every synthesized frame computes quantitative metrics strictly above `black_leve
   $$C_M = \frac{\text{DN}_W - \text{DN}_B}{\text{DN}_W + \text{DN}_B}, \qquad C_W = \frac{\text{DN}_W - \text{DN}_B}{\text{DN}_B}.$$
 - **Active-to-ambient ratio**: $\bar{e}_{\text{active}} / \bar{e}_{\text{ambient}}$ on white patches. An invariant test (`synth_linear_power_and_exposure_invariance_of_active_to_ambient`) confirms doubling optical power doubles this ratio while doubling exposure keeps it constant.
 - **Glare & saturation**: 95th-percentile and mean specular glare fraction $e_{\text{spec}} / e_{\text{total}}$ across the target, plus saturated pixel fraction.
-- **White SNR**: $\bar{e}_W / \sqrt{\bar{e}_W + \sigma_{\text{read}}^2}$.
+- **White SNR** (EMVA 1288): $\bar{s}_W / \sqrt{\bar{s}_W + I_{\text{dark}} t_{\text{exp}} + \sigma_{\text{read}}^2 + 1/(12 K^2)}$, with $\bar{s}_W$ the white signal electrons without the dark ones: dark current is noise, not signal, and the quantisation counts.
 
 ---
 

@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use etendue_radiometry::readout;
 use nalgebra::{Point3, Vector3};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -229,6 +230,7 @@ fn eval_camera_pose_samples(
     // Evaluate with 1.0 ms unit exposure for exact linear auto-exposure scaling.
     let mut unit_cam = cam.clone();
     unit_cam.exposure_ms = 1.0;
+    let unit_phot = unit_cam.photometry();
 
     for iy in 0..grid_ny {
         let fy = ((iy as f64) + 0.5) / (grid_ny as f64) - 0.5;
@@ -276,7 +278,7 @@ fn eval_camera_pose_samples(
                 ambient_nm,
                 &scene.target.material,
                 cam.polarizer,
-                |c, z, wl| unit_cam.electrons_per_unit_radiance(c, z, wl),
+                |c, _, wl| unit_phot.electrons_per_unit_radiance(c, wl),
             );
             let rad_b = evaluate_surface_electrons_with_baffles(
                 p_world,
@@ -291,7 +293,7 @@ fn eval_camera_pose_samples(
                 ambient_nm,
                 &scene.target.material,
                 cam.polarizer,
-                |c, z, wl| unit_cam.electrons_per_unit_radiance(c, z, wl),
+                |c, _, wl| unit_phot.electrons_per_unit_radiance(c, wl),
             );
 
             let point_blur =
@@ -415,11 +417,10 @@ pub fn evaluate_scene_fast_proxy(
     let mut eval_count = 0_usize;
 
     for (c_idx, cam) in scene.rig.cameras.iter().enumerate() {
-        let full_well = cam.full_well_e.value.max(1.0);
-        let read_noise = cam.read_noise_e.value.max(0.0);
-        let gain = cam.gain_dn_per_e.value.max(1e-9);
-        let max_dn_f = f64::from(cam.max_dn());
-        let dark_rate = cam.dark_current_e_s.value.max(0.0) * 1e-3;
+        let chain = cam.readout();
+        let full_well = chain.full_well_e;
+        let gain = chain.gain_dn_per_e;
+        let dark_rate = chain.dark_current_e_per_s * 1e-3;
 
         let exp_ms = if auto_expose {
             let mut white_e_per_ms_sum = 0.0;
@@ -477,9 +478,12 @@ pub fn evaluate_scene_fast_proxy(
                     sat_cnt += 1;
                 }
                 let w_clamped = w_tot_e.clamp(0.0, full_well);
-                let b_clamped = b_tot_e.clamp(0.0, full_well);
-                let w_dn = (w_clamped * gain).min((max_dn_f - cam.black_level_dn).max(0.0));
-                let b_dn = (b_clamped * gain).min((max_dn_f - cam.black_level_dn).max(0.0));
+                // Net DN above the black level, by etendue-radiometry's readout (held at the
+                // full well and the ADC's top).
+                let net_dn =
+                    |e: f64| readout(e.max(0.0), 0.0, &chain).mean_dn - chain.black_level_dn;
+                let w_dn = net_dn(w_tot_e).max(0.0);
+                let b_dn = net_dn(b_tot_e).max(0.0);
 
                 w_dn_sum += w_dn;
                 b_dn_sum += b_dn;
@@ -509,12 +513,9 @@ pub fn evaluate_scene_fast_proxy(
                 0.0
             };
             let mean_w_e = w_e_sum / n;
-            let noise_e = (mean_w_e + read_noise * read_noise).sqrt();
-            let snr = if noise_e > 1e-9 {
-                mean_w_e / noise_e
-            } else {
-                0.0
-            };
+            // The white signal's SNR by EMVA 1288 (etendue-radiometry): the dark electrons are
+            // noise, not signal, and the quantisation counts.
+            let snr = readout((mean_w_e - dark_e).max(0.0), exp_ms * 1e-3, &chain).snr;
             glare_vals.sort_by(|a, b| a.total_cmp(b));
             let glare_p95 = if glare_vals.is_empty() {
                 0.0
@@ -527,7 +528,7 @@ pub fn evaluate_scene_fast_proxy(
             let mean_sigma = (sigma_sum / n).max(cam.psf_sigma_px.value);
             let crlb_px = if usable_dn > 1.0 {
                 let mid_e = 0.5 * (mean_w_e + (b_mean_dn / gain));
-                let sigma_dn = gain * (mid_e + read_noise * read_noise).sqrt();
+                let sigma_dn = readout(mid_e, 0.0, &chain).variance_dn2.sqrt();
                 let edge_w = (2.0 * mean_sigma).max(1.0);
                 (sigma_dn * edge_w) / (usable_dn * (n_feats as f64).sqrt())
             } else {

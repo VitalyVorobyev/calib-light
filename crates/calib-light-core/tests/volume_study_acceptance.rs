@@ -134,11 +134,9 @@ fn row_e_per_radiance(tr: &StationTransport, rig_in: &RigStationInput, row: usiz
     let dir_cam = (w_se3_cam.rotation.inverse() * (-to_cam / dist)).normalize();
     let mut unit_cam = cam.clone();
     unit_cam.exposure_ms = 1.0;
-    unit_cam.electrons_per_unit_radiance(
-        dir_cam.z.clamp(0.0, 1.0),
-        (dir_cam.z * dist).max(1e-3),
-        wl,
-    )
+    unit_cam
+        .photometry()
+        .electrons_per_unit_radiance(dir_cam.z.clamp(0.0, 1.0), wl)
 }
 
 /// View angle (rad) between the target normal and the direction to the camera for row `row`.

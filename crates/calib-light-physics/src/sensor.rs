@@ -1,3 +1,4 @@
+use etendue_radiometry::{Readout, readout};
 use rand::{Rng, RngExt};
 
 use crate::camera::{CameraSpec, PsfKernelKind};
@@ -49,8 +50,28 @@ pub fn sample_poisson<R: Rng + ?Sized>(rng: &mut R, lambda: f64) -> f64 {
     }
 }
 
+impl CameraSpec {
+    /// The camera's readout chain as `etendue-radiometry` takes it (gain, black level, bit depth
+    /// held to 8 … 16, full well, read noise, dark current), the sensor's numbers held to their
+    /// physical ranges.
+    pub fn readout(&self) -> Readout {
+        Readout::new(
+            self.gain_dn_per_e.value.max(1e-9),
+            self.black_level_dn,
+            u32::from(self.bit_depth.clamp(8, 16)),
+            self.full_well_e.value.max(1.0),
+            self.read_noise_e.value.max(0.0),
+            self.dark_current_e_s.value.max(0.0),
+        )
+    }
+}
+
 /// Convert expected signal photo-electrons `signal_e` through dark current, Poisson shot noise,
 /// Gaussian read noise, full-well clipping, system gain, black level, and ADC quantization.
+///
+/// The arithmetic is `etendue-radiometry`'s readout (EMVA 1288's linear model: the dark
+/// electrons, the mean DN held to the ADC, one exposure's digitisation); the noise draws stay
+/// here, as the leaf leaves them to the caller.
 #[inline]
 pub fn readout_pixel_emva1288<R: Rng + ?Sized>(
     signal_e: f64,
@@ -58,22 +79,21 @@ pub fn readout_pixel_emva1288<R: Rng + ?Sized>(
     add_noise: bool,
     rng: &mut R,
 ) -> SensorReadoutSample {
-    let dark_e = camera.dark_current_e_s.value.max(0.0) * (camera.exposure_ms.max(0.0) * 1e-3);
-    let full_well = camera.full_well_e.value.max(1.0);
-    let read_noise = camera.read_noise_e.value.max(0.0);
-    let gain = camera.gain_dn_per_e.value.max(1e-9);
-    let max_dn_f = f64::from(camera.max_dn());
-
+    let chain = camera.readout();
+    let exposure_s = camera.exposure_ms.max(0.0) * 1e-3;
+    let dark_e = readout(signal_e, exposure_s, &chain).dark_e;
     let mu_e = (signal_e + dark_e).max(0.0);
     let e_noisy = if add_noise {
-        sample_poisson(rng, mu_e) + read_noise * sample_standard_normal(rng)
+        sample_poisson(rng, mu_e) + chain.read_noise_e * sample_standard_normal(rng)
     } else {
         mu_e
     };
-    let saturated = e_noisy >= full_well;
-    let clamped_e = e_noisy.clamp(0.0, full_well);
-    let dn_f = (clamped_e * gain + camera.black_level_dn).clamp(0.0, max_dn_f);
-    let raw_dn = dn_f.round() as u16;
+    let saturated = e_noisy >= chain.full_well_e;
+    let clamped_e = e_noisy.clamp(0.0, chain.full_well_e);
+    // The continuous level of the clamped electrons (no dark: they are already in them).
+    let dn_f = readout(clamped_e, 0.0, &chain).mean_dn;
+    let raw_dn = chain.digitise(e_noisy);
+    let max_dn_f = chain.max_dn();
     let gray_u8 = ((dn_f / max_dn_f) * 255.0).round().clamp(0.0, 255.0) as u8;
 
     SensorReadoutSample {

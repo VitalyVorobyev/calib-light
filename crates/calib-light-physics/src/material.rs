@@ -1,5 +1,10 @@
+use std::cell::Cell;
 use std::f64::consts::PI;
 
+use etendue_radiometry::{
+    PrintTransfer, cover_refraction_shift, fresnel_conductor_sp, fresnel_f0, fresnel_reflectance,
+    fresnel_reflectance_sp, ggx_ndf, principled_roughness, smith_g1,
+};
 use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
@@ -11,10 +16,15 @@ use crate::units::{SpectralCurve, Tagged};
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[derive(Default)]
 pub enum SurfaceModel {
-    /// Empirical Lambertian diffuse + Schlick GGX microfacet specular lobe.
+    /// Empirical Lambertian diffuse + GGX microfacet specular lobe of a dielectric face whose
+    /// normal-incidence reflectance is `specular_f0` (exact Fresnel at the index that gives it,
+    /// Smith masking; `etendue-radiometry`).
     #[default]
     EmpiricalDielectric,
-    /// Three-layer optical stack: air/cover dielectric Fresnel interface + optical spacer/gap + depolarizing diffuse substrate.
+    /// Ink under a bonded clear cover: the cover's Fresnel face mirrors (GGX lobe), and the ink's
+    /// diffuse light reaches the camera through the cover as `etendue-radiometry`'s
+    /// `PrintTransfer::covered` gives it (Saunderson: the `1/n²` radiance law and the light the
+    /// face traps back onto the ink), with the cover's absorption.
     LayeredDielectric {
         /// Cover layer index of refraction (e.g., 1.50 for glass/PMMA).
         cover_ior: Tagged<f64>,
@@ -23,6 +33,8 @@ pub enum SurfaceModel {
         /// Beer-Lambert optical absorption coefficient in `mm^-1`.
         cover_absorption_per_mm: Tagged<f64>,
         /// Anti-reflection coating scale on cover Fresnel (`1.0` = uncoated, `0.15` = AR-coated).
+        /// It scales the specular reflection only: `etendue-radiometry`'s print transfer has no
+        /// coated face yet, so the diffuse path takes the uncoated cover.
         ar_reflectance_scale: Tagged<f64>,
         /// Substrate depolarization factor in `[0, 1]` (1.0 = fully depolarizing microcapsules).
         substrate_depolarization: Tagged<f64>,
@@ -56,9 +68,9 @@ pub enum DiffuseCoupling {
     /// ```
     ///
     /// with `s` the material's `specular_scale` and `F(theta)` the model's unpolarized Fresnel
-    /// reflectance against the macro normal: Schlick with `specular_f0` for
-    /// [`SurfaceModel::EmpiricalDielectric`], exact `(Rs + Rp) / 2` of
-    /// [`fresnel_conductor_sp`] for [`SurfaceModel::Conductor`]. It is reciprocal, and since
+    /// reflectance against the macro normal: the exact dielectric reflectance at the index whose
+    /// `F0` is `specular_f0` for [`SurfaceModel::EmpiricalDielectric`], the conductor's
+    /// `(Rs + Rp) / 2` for [`SurfaceModel::Conductor`] (both `etendue-radiometry`). It is reciprocal, and since
     /// the specular lobe reflects at most about `s * F` of what arrives, `rho_d <= 1` keeps the
     /// directional albedo at or below one for `s <= 1` (the tests check every preset and a
     /// parameter sweep numerically; with `s > 1` the specular lobe alone can exceed one). It only removes energy, it never redistributes the lost specular energy
@@ -66,8 +78,7 @@ pub enum DiffuseCoupling {
     /// the fraction refracted into the metal and absorbed within its skin depth, so the coupled
     /// diffuse lobe is small (about `rho_d * (1 - s * R0)^2`): a metal has no subsurface diffuse.
     /// [`SurfaceModel::LayeredDielectric`] already weights its diffuse substrate by the cover's
-    /// double-pass Fresnel transmittance ([`TargetMaterial::cover_double_pass_transmittance`]),
-    /// so this coupling leaves it unchanged.
+    /// transfer ([`TargetMaterial::cover_diffuse_factor`]), so this coupling leaves it unchanged.
     FresnelComplement,
 }
 
@@ -140,7 +151,7 @@ impl DirectionalAlbedo {
 }
 
 /// Quadrature grid of [`TargetMaterial::directional_albedo`]: `[n_u, n_xi, n_phi]`.
-const ALBEDO_GRID: [usize; 3] = [128, 256, 128];
+const ALBEDO_GRID: [usize; 3] = [128, 512, 128];
 
 /// Request payload for virtual goniometer BRDF evaluation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -188,6 +199,8 @@ pub struct BrdfSpectralSample {
     pub white_diffuse: f64,
     pub black_diffuse: f64,
     pub diffuse_contrast: f64,
+    /// The cover's factor on the white ink at the active view angle
+    /// ([`TargetMaterial::cover_diffuse_factor`]; `1` without a cover).
     pub cover_transmittance: f64,
 }
 
@@ -217,51 +230,12 @@ pub struct BrdfEvalReport {
     pub current_point: BrdfAngleSample,
 }
 
-/// Exact dielectric Fresnel power reflectances `(Rs, Rp)` for air (`n1=1.0`) to dielectric `n2`.
-pub fn fresnel_dielectric_sp(cos_theta_i: f64, n2: f64) -> (f64, f64) {
-    let cos_i = cos_theta_i.clamp(0.0, 1.0);
-    let n = n2.max(1.0);
-    let sin2_t = (1.0 - cos_i * cos_i) / (n * n);
-    if sin2_t >= 1.0 {
-        return (1.0, 1.0);
-    }
-    let cos_t = (1.0 - sin2_t).sqrt();
-    let rs_num = cos_i - n * cos_t;
-    let rs_den = cos_i + n * cos_t;
-    let rp_num = n * cos_i - cos_t;
-    let rp_den = n * cos_i + cos_t;
-    let rs = (rs_num / rs_den.max(1e-12)).powi(2);
-    let rp = (rp_num / rp_den.max(1e-12)).powi(2);
-    (rs.clamp(0.0, 1.0), rp.clamp(0.0, 1.0))
-}
-
-/// Exact conductor Fresnel power reflectances `(Rs, Rp)` for air (`n1=1.0`) to complex `(n, k)`.
-pub fn fresnel_conductor_sp(cos_theta_i: f64, n: f64, k: f64) -> (f64, f64) {
-    let cos_i = cos_theta_i.clamp(1e-6, 1.0);
-    let cos2 = cos_i * cos_i;
-    let sin2 = (1.0 - cos2).max(0.0);
-    let n2_k2 = n * n - k * k;
-    let t0 = n2_k2 - sin2;
-    let a2_b2 = (t0 * t0 + 4.0 * n * n * k * k).sqrt();
-    let a = (0.5 * (a2_b2 + t0)).max(0.0).sqrt();
-
-    let rs_num = a2_b2 + cos2 - 2.0 * a * cos_i;
-    let rs_den = a2_b2 + cos2 + 2.0 * a * cos_i;
-    let rs = (rs_num / rs_den.max(1e-12)).clamp(0.0, 1.0);
-
-    let rp_num = rs * (a2_b2 * cos2 + sin2 * sin2 - 2.0 * a * cos_i * sin2);
-    let rp_den = a2_b2 * cos2 + sin2 * sin2 + 2.0 * a * cos_i * sin2;
-    let rp = (rp_num / rp_den.max(1e-12)).clamp(0.0, 1.0);
-    (rs, rp)
-}
-
-/// GGX (Trowbridge-Reitz) normal distribution `D(h) = a^2 / (pi ((n.h)^2 (a^2 - 1) + 1)^2)`
-/// (`sr^-1`), normalized so that `integral D(h) (n.h) d(omega_h) = 1` over the hemisphere.
-#[inline]
-fn ggx_ndf(ndoth: f64, alpha: f64) -> f64 {
-    let a2 = alpha * alpha;
-    let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
-    a2 / (PI * denom * denom).max(1e-18)
+/// The refractive index of a dielectric face whose normal-incidence reflectance is `f0`: the
+/// inverse of `etendue-radiometry`'s `fresnel_f0`, `n = (1 + √F0)/(1 − √F0)` (`f0` held to
+/// `[0, 0.99]`). The empirical model's `specular_f0` sets its face's exact Fresnel through it.
+fn index_from_f0(f0: f64) -> f64 {
+    let r = f0.clamp(0.0, 0.99).sqrt();
+    (1.0 + r) / (1.0 - r)
 }
 
 /// Smallest view cosine used by [`TargetMaterial::specular_lobe_width_rad`]; keeps the lobe width
@@ -269,14 +243,9 @@ fn ggx_ndf(ndoth: f64, alpha: f64) -> f64 {
 const MIN_LOBE_VIEW_COS: f64 = 0.2;
 
 /// Crate GGX roughness (`ggx_roughness`, with `alpha = roughness²`) whose specular lobe has full
-/// width at half maximum `fwhm_deg` (deg) in reflected-direction space at normal incidence.
-///
-/// Definition of the width: at normal view the reflected direction deviates from the mirror
-/// direction by `2 θ_h` when the half vector is tilted by `θ_h`; the GGX distribution falls to
-/// half its peak at `sin θ_h = α √((√2 − 1)/(1 − α²))`. The lobe FWHM is therefore
-/// `4 θ_h,½`, i.e. `sin(fwhm/4)² = α² (√2 − 1)/(1 − α²)`, which inverts to
-/// `α² = s² / (√2 − 1 + s²)` with `s = sin(fwhm/4)` and `roughness = √α`. Only the `D` term
-/// defines the width (Fresnel and shadowing vary slowly across the lobe).
+/// width at half maximum `fwhm_deg` (deg) in reflected-direction space at normal incidence:
+/// `etendue-radiometry`'s `principled_roughness` (the GGX facet distribution at half its peak a
+/// quarter of the width from the normal, `roughness = √α`).
 ///
 /// `fwhm_deg` is clamped to `[0, 179]` (a non-finite input yields `0`).
 pub fn ggx_roughness_for_lobe_fwhm_deg(fwhm_deg: f64) -> f64 {
@@ -285,14 +254,26 @@ pub fn ggx_roughness_for_lobe_fwhm_deg(fwhm_deg: f64) -> f64 {
     } else {
         0.0
     };
-    let s2 = (0.25 * fwhm.to_radians()).sin().powi(2);
-    let alpha2 = s2 / (std::f64::consts::SQRT_2 - 1.0 + s2);
-    alpha2.powf(0.25)
+    principled_roughness(fwhm.to_radians())
 }
 
-/// Normal-incidence Fresnel reflectance `F0 = ((n − 1)/(n + 1))²` of an air/dielectric interface.
-fn normal_incidence_fresnel(ior: f64) -> f64 {
-    ((ior - 1.0) / (ior + 1.0)).powi(2)
+/// `etendue-radiometry`'s print transfer of a bonded cover of index `n` absorbing `alpha_per_m`
+/// over `thickness_m`, memoised per thread: building one runs its quadratures, and a render
+/// evaluates the same cover for every pixel.
+fn bonded_cover(n: f64, alpha_per_m: f64, thickness_m: f64) -> PrintTransfer {
+    type Memo = Option<([u64; 3], PrintTransfer)>;
+    thread_local! {
+        static LAST: Cell<Memo> = const { Cell::new(None) };
+    }
+    let key = [n.to_bits(), alpha_per_m.to_bits(), thickness_m.to_bits()];
+    LAST.with(|last| match last.get() {
+        Some((k, transfer)) if k == key => transfer,
+        _ => {
+            let transfer = PrintTransfer::covered(n).with_absorption(alpha_per_m, thickness_m);
+            last.set(Some((key, transfer)));
+            transfer
+        }
+    })
 }
 
 /// Refractive index of the ED103TC2 PET anti-glare front film (handoff §3.1).
@@ -347,7 +328,8 @@ impl TargetMaterial {
             .min(1.0)
     }
 
-    /// Apparent lateral feature parallax shift in micrometers (`um`) caused by refraction in a cover layer.
+    /// Apparent lateral feature parallax shift in micrometers (`um`) caused by refraction in a
+    /// cover layer: `etendue-radiometry`'s `cover_refraction_shift` (view angle held to 89°).
     pub fn cover_parallax_shift_um(&self, view_angle_rad: f64) -> f64 {
         match &self.surface_model {
             SurfaceModel::LayeredDielectric {
@@ -355,51 +337,46 @@ impl TargetMaterial {
                 cover_thickness_mm,
                 ..
             } => {
-                let d_um = cover_thickness_mm.value.max(0.0) * 1000.0;
-                if d_um <= 0.0 {
+                let t_m = cover_thickness_mm.value.max(0.0) * 1e-3;
+                if t_m <= 0.0 {
                     return 0.0;
                 }
-                let n = cover_ior.value.max(1.0);
-                let th = view_angle_rad.abs().clamp(0.0, 89.0_f64.to_radians());
-                let sin_t = (th.sin() / n).clamp(-0.9999, 0.9999);
-                let th_t = sin_t.asin();
-                d_um * (th.tan() - th_t.tan())
+                let th = view_angle_rad.abs().min(89.0_f64.to_radians());
+                cover_refraction_shift(t_m, cover_ior.value.max(1.0), th.cos()) * 1e6
             }
             _ => 0.0,
         }
     }
 
-    /// Cover transmission factor (`0..1`) for normal-incidence or angled double-pass traversal.
-    pub fn cover_double_pass_transmittance(&self, cos_i: f64, cos_o: f64) -> f64 {
+    /// The cover's factor on the diffuse ink: the ink's radiance over `ρ E / π` for ink of
+    /// diffuse reflectance `rho`, seen at `cos_o` from the normal, under diffuse light
+    /// (`etendue-radiometry`'s `PrintTransfer::covered` with the cover's absorption). Exactly `1`
+    /// without a cover (every model but [`SurfaceModel::LayeredDielectric`]).
+    ///
+    /// The transfer is the one for diffuse light: a single directional source reaches the ink
+    /// through the face's hemispherical mean transmittance, not its transmittance at that angle
+    /// (the leaf has no directional form yet).
+    pub fn cover_diffuse_factor(&self, rho: f64, cos_o: f64) -> f64 {
         match &self.surface_model {
             SurfaceModel::LayeredDielectric {
                 cover_ior,
                 cover_thickness_mm,
                 cover_absorption_per_mm,
-                ar_reflectance_scale,
                 ..
-            } => {
-                let n = cover_ior.value.max(1.0);
-                let ar = ar_reflectance_scale.value.clamp(0.0, 1.5);
-                let (rsi, rpi) = fresnel_dielectric_sp(cos_i, n);
-                let (rso, rpo) = fresnel_dielectric_sp(cos_o, n);
-                let r_i = (0.5 * (rsi + rpi) * ar).clamp(0.0, 0.98);
-                let r_o = (0.5 * (rso + rpo) * ar).clamp(0.0, 0.98);
-
-                let sin2_ti = ((1.0 - cos_i * cos_i) / (n * n)).clamp(0.0, 0.999);
-                let sin2_to = ((1.0 - cos_o * cos_o) / (n * n)).clamp(0.0, 0.999);
-                let cos_ti = (1.0 - sin2_ti).sqrt().max(0.05);
-                let cos_to = (1.0 - sin2_to).sqrt().max(0.05);
-
-                let alpha = cover_absorption_per_mm.value.max(0.0);
-                let d = cover_thickness_mm.value.max(0.0);
-                let path = d * (1.0 / cos_ti + 1.0 / cos_to);
-                let beer = (-alpha * path).exp();
-
-                (1.0 - r_i) * (1.0 - r_o) * beer
-            }
+            } => bonded_cover(
+                cover_ior.value.max(1.0),
+                cover_absorption_per_mm.value.max(0.0) * 1e3,
+                cover_thickness_mm.value.max(0.0) * 1e-3,
+            )
+            .factor(rho.clamp(0.0, 1.0), cos_o.clamp(0.0, 1.0)),
             _ => 1.0,
         }
+    }
+
+    /// Refractive index of the [`SurfaceModel::EmpiricalDielectric`] face at `wavelength_nm`: the
+    /// one whose normal-incidence reflectance is `specular_f0` there.
+    fn empirical_index(&self, wavelength_nm: f64) -> f64 {
+        index_from_f0(self.specular_f0.value.sample(wavelength_nm))
     }
 
     /// Diffuse coupling factor `T(theta_i) * T(theta_o)` of [`DiffuseCoupling::FresnelComplement`]
@@ -415,8 +392,7 @@ impl TargetMaterial {
             let cos_t = cos_t.clamp(0.0, 1.0);
             match &self.surface_model {
                 SurfaceModel::EmpiricalDielectric => {
-                    let f0 = self.specular_f0.value.sample(wavelength_nm).clamp(0.0, 1.0);
-                    f0 + (1.0 - f0) * (1.0 - cos_t).powi(5)
+                    fresnel_reflectance(cos_t, self.empirical_index(wavelength_nm))
                 }
                 SurfaceModel::Conductor {
                     refractive_index_n,
@@ -424,7 +400,7 @@ impl TargetMaterial {
                 } => {
                     let n_m = refractive_index_n.value.sample(wavelength_nm).max(0.05);
                     let k_m = extinction_k.value.sample(wavelength_nm).max(0.01);
-                    let (rs, rp) = fresnel_conductor_sp(cos_t, n_m, k_m);
+                    let [rs, rp] = fresnel_conductor_sp(cos_t, n_m, k_m);
                     0.5 * (rs + rp)
                 }
                 SurfaceModel::LayeredDielectric { .. } => 0.0,
@@ -521,7 +497,7 @@ impl TargetMaterial {
             (PolarizationState::Unpolarized, PolarizationState::Unpolarized) => (1.0, 1.0),
         };
 
-        let cover_trans = self.cover_double_pass_transmittance(ndotl, ndotv);
+        let cover_trans = self.cover_diffuse_factor(rho_d, ndotv);
         let diffuse_sr_inv = match self.diffuse_coupling {
             DiffuseCoupling::Independent => pol_diff * cover_trans * (rho_d / PI),
             DiffuseCoupling::FresnelComplement => {
@@ -546,15 +522,14 @@ impl TargetMaterial {
 
                 let fresnel = match &self.surface_model {
                     SurfaceModel::EmpiricalDielectric => {
-                        let f0 = self.specular_f0.value.sample(wavelength_nm).clamp(0.0, 1.0);
-                        f0 + (1.0 - f0) * (1.0 - vdoth).powi(5)
+                        fresnel_reflectance(vdoth, self.empirical_index(wavelength_nm))
                     }
                     SurfaceModel::LayeredDielectric {
                         cover_ior,
                         ar_reflectance_scale,
                         ..
                     } => {
-                        let (rs, rp) = fresnel_dielectric_sp(vdoth, cover_ior.value.max(1.0));
+                        let [rs, rp] = fresnel_reflectance_sp(vdoth, cover_ior.value.max(1.0));
                         let f_avg = match (source_pol, camera_pol) {
                             (
                                 PolarizationState::LinearVertical,
@@ -574,7 +549,7 @@ impl TargetMaterial {
                     } => {
                         let n_m = refractive_index_n.value.sample(wavelength_nm).max(0.05);
                         let k_m = extinction_k.value.sample(wavelength_nm).max(0.01);
-                        let (rs, rp) = fresnel_conductor_sp(vdoth, n_m, k_m);
+                        let [rs, rp] = fresnel_conductor_sp(vdoth, n_m, k_m);
                         match (source_pol, camera_pol) {
                             (
                                 PolarizationState::LinearVertical,
@@ -589,10 +564,8 @@ impl TargetMaterial {
                     }
                 };
 
-                let k = ((alpha + 1.0) * (alpha + 1.0)) / 8.0;
-                let g1_l = ndotl / (ndotl * (1.0 - k) + k).max(1e-9);
-                let g1_v = ndotv / (ndotv * (1.0 - k) + k).max(1e-9);
-                let g = g1_l * g1_v;
+                // Smith's masking for GGX (`etendue-radiometry`), as `ggx_reflection` takes it.
+                let g = smith_g1(ndotl, alpha) * smith_g1(ndotv, alpha);
 
                 pol_spec * spec_scale * (d_ggx * fresnel * g) / (4.0 * ndotl * ndotv).max(1e-6)
             }
@@ -618,12 +591,13 @@ impl TargetMaterial {
     /// passive surface needs `A <= 1` (and `1 - A` is what it absorbs).
     ///
     /// Deterministic midpoint quadrature, no allocation: the diffuse part on a cosine-weighted
-    /// `128 x 128` grid (`u = sin^2 theta_i`, `phi`), the specular part on a `256 x 128` grid
+    /// `128 x 128` grid (`u = sin^2 theta_i`, `phi`), the specular part on a `512 x 128` grid
     /// in half-vector space distributed as the lobe's own GGX `D(h) (n.h)`, so that even the
     /// sharpest lobe (`alpha = 4e-4`) is resolved and the integrand left on the grid is the
     /// smooth `F G (wo.h) / ((n.wo)(n.h))`. The quadrature error is below `1e-3` absolute for
-    /// the built-in presets (checked against a 4x finer grid in the tests). `view_angle_rad` is
-    /// clamped to `[0, 89 deg]`.
+    /// the built-in presets (checked against a 4x finer grid in the tests); Smith's exact
+    /// masking leaves more of a narrow lobe's tail at grazing incidence than the Schlick form did,
+    /// hence 512 half-vector nodes. `view_angle_rad` is clamped to `[0, 89 deg]`.
     pub fn directional_albedo(
         &self,
         white_fraction: f64,
@@ -805,13 +779,12 @@ impl TargetMaterial {
         }
 
         // 3. Spectral curves (380..=940 nm, 20 nm steps)
-        let cos_i = incident_deg.to_radians().cos().max(0.05);
         let cos_o = view_deg.to_radians().cos().max(0.05);
-        let cover_transmittance = self.cover_double_pass_transmittance(cos_i, cos_o);
         let spectral_curve: Vec<BrdfSpectralSample> = (0..=28)
             .map(|idx| {
                 let wl = 380.0 + (idx as f64) * 20.0;
                 let wd = self.white_diffuse.value.sample(wl).clamp(0.0, 1.0);
+                let cover_transmittance = self.cover_diffuse_factor(wd, cos_o);
                 let bd = self.black_diffuse.value.sample(wl).clamp(0.0, 1.0);
                 let contrast = if wd + bd > 1e-12 {
                     ((wd - bd) / (wd + bd)).clamp(0.0, 1.0)
@@ -970,8 +943,8 @@ impl TargetMaterial {
     /// * `rho_white_405` — white-state diffuse reflectance at 405 nm (handoff range 0.15–0.25).
     ///   Clamped to `[0, 1]`.
     ///
-    /// White state 0.42 at 525 nm, black state 0.025 (405 nm) / 0.028 (525 nm), Schlick Fresnel
-    /// with `F0 = ((1.57 − 1)/(1.57 + 1))² ≈ 0.049`. The diffuse term is exactly `ρ/π`
+    /// White state 0.42 at 525 nm, black state 0.025 (405 nm) / 0.028 (525 nm), exact Fresnel of
+    /// the film (`F0 = ((1.57 − 1)/(1.57 + 1))² ≈ 0.049`). The diffuse term is exactly `ρ/π`
     /// (`EmpiricalDielectric`, no cover double-pass), matching the handoff BRDF. Every value is
     /// tagged `Assumed`.
     pub fn eink_ed103tc2(sigma_ag_deg: f64, rho_white_405: f64) -> Self {
@@ -998,7 +971,7 @@ impl TargetMaterial {
                 note("black-state diffuse reflectance"),
             ),
             specular_f0: Tagged::assumed(
-                SpectralCurve::constant(normal_incidence_fresnel(ED103TC2_PET_IOR)),
+                SpectralCurve::constant(fresnel_f0(ED103TC2_PET_IOR)),
                 note("PET front film n = 1.57"),
             ),
             ggx_roughness: Tagged::assumed(
@@ -1033,7 +1006,7 @@ impl TargetMaterial {
             ),
             black_diffuse: Tagged::assumed(SpectralCurve::constant(0.05), note("black ink")),
             specular_f0: Tagged::assumed(
-                SpectralCurve::constant(normal_incidence_fresnel(LAMINATE_IOR)),
+                SpectralCurve::constant(fresnel_f0(LAMINATE_IOR)),
                 note("laminate n = 1.50"),
             ),
             ggx_roughness: Tagged::assumed(
@@ -1450,7 +1423,7 @@ mod tests {
             panic!("conductor");
         };
         for wl in [400.0, 450.0, 525.0, 630.0, 850.0] {
-            let (rs, rp) = fresnel_conductor_sp(
+            let [rs, rp] = fresnel_conductor_sp(
                 1.0,
                 refractive_index_n.value.sample(wl),
                 extinction_k.value.sample(wl),

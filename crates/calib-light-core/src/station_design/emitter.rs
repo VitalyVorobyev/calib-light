@@ -10,13 +10,23 @@
 //!
 //! Both answer the two questions the target model asks: the irradiance they put on a surface
 //! element, and the radiance seen along a ray (the mirror image in a glossy cover).
+//!
+//! The formulas are `etendue-radiometry`'s where it has them: a flat upward ring with raised-cosine
+//! edges (its irradiance on an element of any orientation and its emitted flux, in closed form),
+//! the raised-cosine ramp, and the LEDs' cosine-power beam. A cone, a wall, a radial window, a
+//! sector pattern or edge ramps that overlap keep the quadrature below until the leaf has a
+//! revolved emitter with a profile (etendue ADR 0013, C6).
 
 use std::f64::consts::{PI, TAU};
 
+use etendue_radiometry::{
+    cosine_power_exponent, cosine_power_intensity, cosine_power_irradiance, raised_cosine_ramp,
+    tapered_annulus_area, tapered_annulus_irradiance_at,
+};
 use nalgebra::{Point3, Vector3};
 use serde::{Deserialize, Serialize};
 
-use super::profile::{AzimuthSectors, RadialWindow, ramp};
+use super::profile::{AzimuthSectors, RadialWindow};
 
 /// Smallest ray parameter (m) accepted as a hit.
 const RAY_EPS_M: f64 = 1e-6;
@@ -75,7 +85,20 @@ impl RevolvedEmitter {
         let window = self.radial_window.map_or(1.0, |w| {
             w.factor(self.start_rz_m[0] + s * (self.end_rz_m[0] - self.start_rz_m[0]))
         });
-        window * ramp(s * len, self.edge_taper_m[0]) * ramp((1.0 - s) * len, self.edge_taper_m[1])
+        window
+            * raised_cosine_ramp(s * len, self.edge_taper_m[0])
+            * raised_cosine_ramp((1.0 - s) * len, self.edge_taper_m[1])
+    }
+
+    /// The ring as `etendue-radiometry` takes it, `([inner, outer], z, [w_in, w_out])`: flat,
+    /// written inside-out (emitting upward), no radial window or sector pattern, and edge ramps
+    /// that do not overlap. `None` for every other surface.
+    fn flat_ring(&self) -> Option<([f64; 2], f64, [f64; 2])> {
+        let ([r0, z0], [r1, z1]) = (self.start_rz_m, self.end_rz_m);
+        let taper = self.edge_taper_m.map(|t| t.max(0.0));
+        let flat = z0 == z1 && r1 > r0 && r0 >= 0.0;
+        let plain = self.radial_window.is_none() && self.sectors.is_none();
+        (flat && plain && taper[0] + taper[1] <= r1 - r0).then_some(([r0, r1], z0, taper))
     }
 
     /// Relative radiance of the sector pattern at azimuth `phi` (`1` without one).
@@ -90,8 +113,12 @@ impl RevolvedEmitter {
             .map_or(QUAD_AZIMUTHS, |s| QUAD_AZIMUTHS.max(16 * s.on.len()))
     }
 
-    /// Radiant flux (W) leaving the surface at unit drive: `π ∫ L dA`.
+    /// Radiant flux (W) leaving the surface at unit drive: `π ∫ L dA` (a flat ring:
+    /// `etendue-radiometry`'s `tapered_annulus_area`).
     pub fn emitted_flux_w(&self) -> f64 {
+        if let Some(([a, b], _, taper)) = self.flat_ring() {
+            return PI * self.radiance_w_m2_sr * tapered_annulus_area(a, b, taper);
+        }
         let (dr, _, len) = self.delta();
         let n = ((len / 0.001).ceil() as usize).max(8);
         let area_weighted: f64 = (0..n)
@@ -174,8 +201,14 @@ impl RevolvedEmitter {
         best
     }
 
-    /// Irradiance (W m⁻²) on a surface element at `p` with unit normal `n`, at unit drive.
+    /// Irradiance (W m⁻²) on a surface element at `p` with unit normal `n`, at unit drive (a flat
+    /// ring: `etendue-radiometry`'s exact `tapered_annulus_irradiance_at`, the part below the
+    /// element's horizon cut off).
     pub fn irradiance_at(&self, p: &Point3<f64>, n: &Vector3<f64>) -> f64 {
+        if let Some(([a, b], z, taper)) = self.flat_ring() {
+            let local = Point3::new(p.x, p.y, p.z - z);
+            return tapered_annulus_irradiance_at(self.radiance_w_m2_sr, a, b, taper, &local, n);
+        }
         let (dr, dz, len) = self.delta();
         if len <= 0.0 {
             return 0.0;
@@ -227,7 +260,8 @@ impl RevolvedEmitter {
 
 /// Ring of identical LEDs at radius `radius_m` and height `z_m`, LED `k` at azimuth
 /// `phase_deg + 360° k / n_leds`, each aimed toward the axis at `aim_elevation_deg` above the
-/// horizontal with a cosine-power beam of full width `fwhm_deg` at half maximum.
+/// horizontal with a cosine-power beam of full width `fwhm_deg` at half maximum
+/// (`etendue-radiometry`'s, the width held to 1° … 179.9°).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LedRingEmitter {
     pub id: String,
@@ -246,8 +280,7 @@ pub struct LedRingEmitter {
 
 impl LedRingEmitter {
     fn beam_exponent(&self) -> f64 {
-        let half = (0.5 * self.fwhm_deg).to_radians().clamp(0.02, 1.55);
-        (-(2.0_f64.ln()) / half.cos().ln()).max(1.0)
+        cosine_power_exponent(self.fwhm_deg.to_radians())
     }
 
     /// Position and unit aim of LED `k`.
@@ -263,11 +296,11 @@ impl LedRingEmitter {
 
     /// Radiant intensity (W sr⁻¹) at `cos_theta` from the aim.
     fn intensity(&self, cos_theta: f64) -> f64 {
-        if cos_theta <= 0.0 {
-            return 0.0;
-        }
-        let m = self.beam_exponent();
-        (m + 1.0) / TAU * self.optical_power_w_per_led * cos_theta.powf(m)
+        cosine_power_intensity(
+            self.optical_power_w_per_led,
+            self.beam_exponent(),
+            cos_theta,
+        )
     }
 
     /// Radiant flux (W) of the whole ring at unit drive.
@@ -277,18 +310,11 @@ impl LedRingEmitter {
 
     /// Irradiance (W m⁻²) at `p` with unit normal `n`.
     pub fn irradiance_at(&self, p: &Point3<f64>, n: &Vector3<f64>) -> f64 {
+        let m = self.beam_exponent();
         (0..self.n_leds)
             .map(|k| {
                 let (q, aim) = self.led_frame(k);
-                let v = p - q;
-                let d2 = v.norm_squared().max(1e-12);
-                let d = d2.sqrt();
-                let cos_p = -n.dot(&v) / d;
-                if cos_p <= 0.0 {
-                    0.0
-                } else {
-                    self.intensity(aim.dot(&v) / d) * cos_p / d2
-                }
+                cosine_power_irradiance(self.optical_power_w_per_led, m, &q, &aim, p, n)
             })
             .sum()
     }

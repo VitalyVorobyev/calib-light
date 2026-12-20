@@ -5,9 +5,9 @@
 //! with a given refractive index); every reflectance, the cover's finish and its optical coupling
 //! to the ink are `Assumed`.
 
+use etendue_radiometry::{PrintTransfer, fresnel_reflectance};
 use serde::{Deserialize, Serialize};
 
-use crate::material::fresnel_dielectric_sp;
 use crate::pattern::{RingGridCoding, RingGridLattice, TargetPattern};
 use crate::units::{SpectralCurve, Tagged};
 
@@ -25,8 +25,9 @@ pub enum CoverFinish {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CoverCoupling {
-    /// Laminated (index matched): the ink scatters inside the cover material, so part of its
-    /// light is trapped by internal reflection, and the ink's own front adds no reflection.
+    /// Laminated: the ink scatters inside the cover material, so part of its light is trapped
+    /// by internal reflection; the ink's own front meets the cover (relative index
+    /// `n_front / n_cover`, a few 1e-4 of reflection for close indices).
     Bonded,
     /// A plate over an air gap: two more Fresnel faces, and the ink's own glossy front remains.
     AirGap,
@@ -73,61 +74,9 @@ pub struct SpecularLayer {
     pub scale: f64,
 }
 
-/// How a panel's cover changes the diffuse image of the ink.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DiffuseOptics {
-    ior: f64,
-    /// Reflectance of the cover's face for diffuse light (`R_d`).
-    hemispherical_reflectance: f64,
-    coupling: Option<CoverCoupling>,
-}
-
-impl DiffuseOptics {
-    /// Reflectance factor `π L / E` of ink of bare reflectance `rho` under diffuse light, seen
-    /// at `cos_view` from the normal.
-    ///
-    /// Bonded cover: the ink is a Lambertian scatterer inside the cover, lit by `(1 − R_d) E`
-    /// and by its own light the face returns (`R_i = 1 − (1 − R_d) / n²`), seen through the
-    /// face: `ρ (1 − R_d)(1 − R(θ)) / (n² (1 − ρ R_i))`. Air gap: a plate of transmittance
-    /// `(1 − R) / (1 + R)` crossed twice. No cover: `ρ`.
-    pub fn factor(&self, rho: f64, cos_view: f64) -> f64 {
-        let Some(coupling) = self.coupling else {
-            return rho;
-        };
-        let (n, r_d) = (self.ior, self.hemispherical_reflectance);
-        let r_v = fresnel_unpolarized(cos_view, n);
-        match coupling {
-            CoverCoupling::Bonded => {
-                let r_i = 1.0 - (1.0 - r_d) / (n * n);
-                rho * (1.0 - r_d) * (1.0 - r_v) / (n * n * (1.0 - rho * r_i))
-            }
-            CoverCoupling::AirGap => rho * (1.0 - r_d) / (1.0 + r_d) * (1.0 - r_v) / (1.0 + r_v),
-        }
-    }
-}
-
 /// σ (rad) of a Gaussian lobe of full width `fwhm_deg` at half maximum.
 pub fn lobe_sigma_rad(fwhm_deg: f64) -> f64 {
     fwhm_deg.max(0.0).to_radians() / (8.0 * 2.0_f64.ln()).sqrt()
-}
-
-/// Unpolarised Fresnel reflectance of an air–dielectric face.
-pub fn fresnel_unpolarized(cos_i: f64, ior: f64) -> f64 {
-    let (rs, rp) = fresnel_dielectric_sp(cos_i, ior);
-    0.5 * (rs + rp)
-}
-
-/// Reflectance of an air–dielectric face for perfectly diffuse illumination:
-/// `∫ R(θ) 2 sin θ cos θ dθ` (0.092 for `n = 1.5`).
-pub fn fresnel_hemispherical(ior: f64) -> f64 {
-    let n = 400;
-    (0..n)
-        .map(|i| {
-            let mu = (i as f64 + 0.5) / n as f64;
-            fresnel_unpolarized(mu, ior) * 2.0 * mu
-        })
-        .sum::<f64>()
-        / n as f64
 }
 
 impl DisplayPanel {
@@ -169,26 +118,34 @@ impl DisplayPanel {
         Self::inkpad_lite(CoverFinish::Clear, CoverCoupling::Bonded, 0.20)
     }
 
-    /// The cover's diffuse-light constants, computed once for many points.
-    pub fn diffuse_optics(&self) -> DiffuseOptics {
+    /// What the way to the ink and back costs its diffuse light: `etendue-radiometry`'s print
+    /// transfer, bare or under a plate over an air gap with the ink's glossy front
+    /// (`ink_front_ior`) facing air, or under a bonded cover (Saunderson). Built once for many
+    /// points; its `factor` is the ink's radiance over `ρ E / π`.
+    ///
+    /// Under a bonded cover the ink's front faces the cover, not air, and the panel takes no
+    /// front there, as before: the leaf's `with_front` would charge that 1.57/1.5 interface its
+    /// hemispherical reflectance from the low side (1.3 % a pass, 2.8 % darker ink at ρ = 0.2),
+    /// which is not what a film index-matched to the cover by its adhesive does; awaiting the
+    /// leaf's decision on it.
+    pub fn diffuse_optics(&self) -> PrintTransfer {
+        let front = self.ink_front_ior.value;
         match &self.cover {
-            None => DiffuseOptics {
-                ior: 1.0,
-                hemispherical_reflectance: 0.0,
-                coupling: None,
-            },
-            Some(cover) => DiffuseOptics {
-                ior: cover.refractive_index.value,
-                hemispherical_reflectance: fresnel_hemispherical(cover.refractive_index.value),
-                coupling: Some(cover.coupling.value),
-            },
+            None => PrintTransfer::bare().with_front(front),
+            Some(cover) => {
+                let n = cover.refractive_index.value;
+                match cover.coupling.value {
+                    CoverCoupling::Bonded => PrintTransfer::covered(n),
+                    CoverCoupling::AirGap => PrintTransfer::air_gap(n).with_front(front),
+                }
+            }
         }
     }
 
     /// Reflectance factor `π L / E` of ink of bare reflectance `rho` under diffuse light, seen
-    /// at `cos_view` from the normal ([`DiffuseOptics::factor`]).
+    /// at `cos_view` from the normal: `rho` times [`Self::diffuse_optics`]' factor.
     pub fn diffuse_factor(&self, rho: f64, cos_view: f64) -> f64 {
-        self.diffuse_optics().factor(rho, cos_view)
+        rho * self.diffuse_optics().factor(rho, cos_view)
     }
 
     /// The reflecting faces between the camera and the ink.
@@ -206,7 +163,7 @@ impl DisplayPanel {
             CoverFinish::Clear => 0.0,
             CoverFinish::AntiGlare { lobe_fwhm_deg } => lobe_sigma_rad(lobe_fwhm_deg),
         };
-        let r0 = fresnel_unpolarized(1.0, n);
+        let r0 = fresnel_reflectance(1.0, n);
         match cover.coupling.value {
             CoverCoupling::Bonded => vec![SpecularLayer {
                 ior: n,
@@ -214,6 +171,8 @@ impl DisplayPanel {
                 scale: 1.0,
             }],
             // Both faces of the plate reflect (2R / (1 + R)); the ink's front is seen through it.
+            // The plate's own reflectance and transmittance at normal incidence stay here until
+            // `etendue-radiometry` exports the per-direction plate behind `PrintTransfer::air_gap`.
             CoverCoupling::AirGap => vec![
                 SpecularLayer {
                     ior: n,
@@ -273,28 +232,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hemispherical_fresnel_reflectance_of_glass() {
-        // Tabulated: 0.0918 for n = 1.5 (e.g. Duntley 1942, Saunderson's K₁).
-        assert!((fresnel_hemispherical(1.5) - 0.0918).abs() < 5e-4);
-        assert!((fresnel_unpolarized(1.0, 1.5) - 0.04).abs() < 1e-12);
-    }
-
-    #[test]
     fn bonded_cover_traps_about_half_of_the_ink_light() {
         let panel = DisplayPanel::inkpad_lite_nominal();
-        let n: f64 = 1.5;
-        let r_d = fresnel_hemispherical(n);
-        let r_i = 1.0 - (1.0 - r_d) / (n * n);
         // A perfect white under the cover returns everything that entered: with ρ = 1 the
-        // hemispherical exitance is (1 − R_d) E, so the normal-view factor is (1 − R_d)·
-        // (1 − R₀) / (n² (1 − R_i)) = 1 − R₀.
-        assert!((panel.diffuse_factor(1.0, 1.0) - 0.96).abs() < 1e-9);
+        // normal-view factor is 1 − R₀ (Saunderson).
+        assert!((panel.diffuse_factor(1.0, 1.0) - 0.96).abs() < 1e-12);
+        // The bonded cover is etendue-radiometry's: 0.088 at ρ = 0.2 (etendue ADR 0013).
+        let leaf = PrintTransfer::covered(1.5).factor(0.2, 1.0) * 0.2;
         let white = panel.diffuse_factor(0.20, 1.0);
-        assert!((white - 0.2 * (1.0 - r_d) * 0.96 / (2.25 * (1.0 - 0.2 * r_i))).abs() < 1e-12);
+        assert_eq!(white, leaf);
         assert!(white > 0.085 && white < 0.092, "{white}");
         // The contrast ratio falls a little (inter-reflection favours white).
         let black = panel.diffuse_factor(0.025, 1.0);
         assert!(white / black > 8.0 && white / black < 9.2);
+    }
+
+    /// The ink's glossy front (n = 1.57) loses its reflection on the way in and out when no
+    /// cover is bonded to it: the bare panel is 0.854 ρ at normal view, not ρ (etendue ADR 0013,
+    /// the 15 % the old model left out).
+    #[test]
+    fn bare_and_air_gap_panels_lose_the_ink_front() {
+        let mut bare = DisplayPanel::inkpad_lite_nominal();
+        bare.cover = None;
+        let f = bare.diffuse_factor(0.2, 1.0) / 0.2;
+        assert!((f - 0.854).abs() < 1e-3, "{f}");
+        let gap = DisplayPanel::inkpad_lite(CoverFinish::Clear, CoverCoupling::AirGap, 0.2);
+        let g = gap.diffuse_factor(0.2, 1.0) / 0.2;
+        let expected = PrintTransfer::air_gap(1.5)
+            .with_front(1.57)
+            .factor(0.2, 1.0);
+        assert!((g / expected - 1.0).abs() < 1e-12, "{g} {expected}");
+        assert!(g < f, "{g} {f}");
     }
 
     #[test]
@@ -317,7 +285,6 @@ mod tests {
         assert!((gap[0].scale - 2.0 / 1.04).abs() < 1e-12 && gap[1].ior == 1.57);
         let mut bare = DisplayPanel::inkpad_lite_nominal();
         bare.cover = None;
-        assert_eq!(bare.diffuse_factor(0.2, 0.7), 0.2);
         assert_eq!(bare.specular_layers().len(), 1);
     }
 

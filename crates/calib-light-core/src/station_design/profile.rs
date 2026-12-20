@@ -3,16 +3,8 @@
 
 use std::f64::consts::PI;
 
+use etendue_radiometry::raised_cosine_ramp;
 use serde::{Deserialize, Serialize};
-
-/// Raised-cosine ramp: `0` at `dist = 0`, `1` from `dist = width` on (`1` for a hard edge).
-pub(crate) fn ramp(dist: f64, width: f64) -> f64 {
-    if width <= 0.0 || dist >= width {
-        1.0
-    } else {
-        0.5 * (1.0 - (PI * (dist / width).clamp(0.0, 1.0)).cos())
-    }
-}
 
 /// Window in horizontal radius: `1` inside `r_m`, rising from `0` over `taper_m` at each end, `0`
 /// outside. Several segments of one curved surface share it, so its edges stay smooth across
@@ -30,7 +22,7 @@ impl RadialWindow {
         if r < a || r > b {
             return 0.0;
         }
-        ramp(r - a, self.taper_m[0]) * ramp(b - r, self.taper_m[1])
+        raised_cosine_ramp(r - a, self.taper_m[0]) * raised_cosine_ramp(b - r, self.taper_m[1])
     }
 }
 

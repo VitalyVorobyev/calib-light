@@ -545,8 +545,9 @@ fn reference_light(
     let mut unit = camera.clone();
     unit.exposure_ms = 1.0;
     let dist = p_cam.coords.norm().max(1e-3);
-    let per_ms =
-        unit.electrons_per_unit_radiance((p_cam.z / dist).clamp(0.0, 1.0), p_cam.z.max(1e-3), wl);
+    let per_ms = unit
+        .photometry()
+        .electrons_per_unit_radiance((p_cam.z / dist).clamp(0.0, 1.0), wl);
     let exposure = if per_ms > 0.0 {
         fill * camera.full_well_e.value / per_ms
     } else {

@@ -44,9 +44,9 @@ pub use light_map::{
 pub use mirror::{fixed_sector_pattern, mirror_hit_radii_m};
 pub use panel::{
     CoverCoupling, CoverFinish, DisplayPanel, PanelCover, SpecularLayer, feature_radius_m,
-    fresnel_hemispherical, fresnel_unpolarized, ring_grid_16x10, ring_grid_25x15, ring_grid_33x19,
+    ring_grid_16x10, ring_grid_25x15, ring_grid_33x19,
 };
-pub use polarization::{FilmPair, SOURCE_AXIS, fresnel_amplitudes};
+pub use polarization::{FilmPair, SOURCE_AXIS};
 pub use poses::{
     DesignPose, LATERAL_LIMIT_RADIUS_M, PoseGroup, WorkingRange, range_poses, real_envelope_rig3,
     real_envelope_rig6,

@@ -1,5 +1,3 @@
-use std::f64::consts::PI;
-
 use nalgebra::{Matrix3, Point2, Point3, Vector3};
 use serde::{Deserialize, Serialize};
 
@@ -8,7 +6,7 @@ use crate::geometry::Pose3;
 pub use crate::optics::{DofModelConfig, PsfKernelKind};
 use crate::serde_compat::legacy_tag_serde;
 use crate::source::PolarizationState;
-use crate::units::{HC_J_NM, SpectralCurve, Tagged};
+use crate::units::{SpectralCurve, Tagged};
 
 /// Radial-tangential lens distortion model.
 ///
@@ -445,43 +443,6 @@ impl CameraSpec {
             }
         }
         out
-    }
-
-    /// Convert surface radiance `L` (`W / (m^2 sr)`) at `wavelength_nm` into photo-electrons per pixel
-    /// for a given ray cosine (`cos_theta_cam = dir_cam.z`) and target distance `z_cam_m`.
-    pub fn electrons_per_unit_radiance(
-        &self,
-        cos_theta_cam: f64,
-        z_cam_m: f64,
-        wavelength_nm: f64,
-    ) -> f64 {
-        let f_m = self.focal_length_mm.value * 1.0e-3;
-        let mag = if z_cam_m > f_m + 1e-4 {
-            f_m / (z_cam_m - f_m)
-        } else {
-            0.0
-        };
-        let n_f = self.f_number.value.max(0.5);
-        let cos4 = if self.enable_vignetting {
-            cos_theta_cam.clamp(0.0, 1.0).powi(4)
-        } else {
-            1.0
-        };
-        let t_lens = self
-            .lens_transmission
-            .value
-            .sample(wavelength_nm)
-            .clamp(0.0, 1.0);
-        let t_filt = self.filter.transmission(wavelength_nm).clamp(0.0, 1.0);
-        let qe = self.qe.value.sample(wavelength_nm).clamp(0.0, 1.0);
-        let throughput = (PI / (4.0 * n_f * n_f * (1.0 + mag).powi(2))) * cos4 * t_lens * t_filt;
-
-        let pitch_m = self.pixel_pitch_um.value * 1.0e-6;
-        let area_pix = pitch_m * pitch_m;
-        let t_exp_s = self.exposure_ms.max(0.0) * 1.0e-3;
-        let e_photon = HC_J_NM / wavelength_nm.max(100.0);
-
-        throughput * area_pix * t_exp_s * qe / e_photon
     }
 }
 

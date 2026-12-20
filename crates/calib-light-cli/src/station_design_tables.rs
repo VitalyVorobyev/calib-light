@@ -130,7 +130,7 @@ fn footprint_md(study: &Study, panel: &DisplayPanel) -> Result<String> {
         let mut level = Vec::new();
         let mut tilted = Vec::new();
         for pose in &poses {
-            let radii = mirror_hit_radii_m(rig, pose, panel.active_m, 11)?;
+            let radii = mirror_hit_radii_m(rig, pose, panel, 11)?;
             if pose.tilt_deg == 0.0 {
                 level.extend(radii);
             } else if (pose.tilt_deg - 20.0).abs() < 1e-9 {

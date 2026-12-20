@@ -1,3 +1,4 @@
+use etendue_radiometry::readout;
 use nalgebra::{Point3, Vector3};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -328,6 +329,7 @@ pub fn render_camera_image_with_resolved(
     } else {
         ambient_nm
     };
+    let photometry = camera.photometry();
     render_target_image(
         scene,
         compiled_pattern,
@@ -350,7 +352,7 @@ pub fn render_camera_image_with_resolved(
                 ambient_nm,
                 &scene.target.material,
                 camera.polarizer,
-                |c, z, wl| camera.electrons_per_unit_radiance(c, z, wl),
+                |_, _, wl| photometry.electrons_per_unit_radiance_at(hit.pixel, wl),
             )
         },
     )
@@ -368,6 +370,7 @@ pub fn render_camera_image_with_illumination(
     opts: &RenderOptions,
     map: &TargetIlluminationMap,
 ) -> Result<SyntheticImage, CoreError> {
+    let photometry = camera.photometry();
     render_target_image(
         scene,
         compiled_pattern,
@@ -377,7 +380,7 @@ pub fn render_camera_image_with_illumination(
         map.dominant_wavelength_nm(),
         |hit| {
             map.surface_electrons(hit.p_local, hit.white_fraction, |wl| {
-                camera.electrons_per_unit_radiance(hit.cos_cam, hit.z_cam_m, wl)
+                photometry.electrons_per_unit_radiance_at(hit.pixel, wl)
             })
         },
     )
@@ -385,6 +388,8 @@ pub fn render_camera_image_with_illumination(
 
 /// Geometry of one camera ray hitting the target front face.
 struct SurfaceHit {
+    /// The image point `[u, v]` (px) of the ray.
+    pixel: [f64; 2],
     p_world: Point3<f64>,
     /// Hit point in target coordinates (m).
     p_local: [f64; 2],
@@ -450,7 +455,10 @@ where
         let mut bg = 0.0;
         if ambient_w_m2 > 0.0 {
             let l_bg = (ambient_w_m2 * 0.02) / std::f64::consts::PI;
-            bg += l_bg * camera.electrons_per_unit_radiance(1.0, 0.5, ambient_nm);
+            bg += l_bg
+                * camera
+                    .photometry()
+                    .electrons_per_unit_radiance(1.0, ambient_nm);
         }
         bg
     };
@@ -550,6 +558,7 @@ where
                         let cos_cam = dir_cam.z.clamp(0.0, 1.0);
                         let wo_world = -dir_world;
                         let rad = surface(&SurfaceHit {
+                            pixel: [u, v],
                             p_world,
                             p_local: [p_local.x, p_local.y],
                             n_world,
@@ -633,8 +642,9 @@ where
         raw_e
     };
 
-    let read_noise = camera.read_noise_e.value.max(0.0);
-    let gain = camera.gain_dn_per_e.value.max(1e-9);
+    let chain = camera.readout();
+    let exposure_s = camera.exposure_ms.max(0.0) * 1e-3;
+    let gain = chain.gain_dn_per_e;
 
     let mut rng = StdRng::seed_from_u64(opts.seed);
     let mut raw_dn = Vec::with_capacity(w * h);
@@ -660,12 +670,12 @@ where
     let coc_crit_px = camera.dof_model.coc_criterion_px.max(0.1);
 
     for (i, acc) in pixel_accums.iter().enumerate() {
-        let readout = readout_pixel_emva1288(blurred_e[i], camera, opts.add_noise, &mut rng);
-        let is_sat = readout.saturated;
-        let e_clamped = readout.clamped_e;
-        let dn_f = readout.dn_f;
-        let dn = readout.raw_dn;
-        let u8_val = readout.gray_u8;
+        let sample = readout_pixel_emva1288(blurred_e[i], camera, opts.add_noise, &mut rng);
+        let is_sat = sample.saturated;
+        let e_clamped = sample.clamped_e;
+        let dn_f = sample.dn_f;
+        let dn = sample.raw_dn;
+        let u8_val = sample.gray_u8;
 
         raw_dn.push(dn);
         gray_u8.push(u8_val);
@@ -755,12 +765,10 @@ where
     } else {
         white_e_sum / (white_dns.len() as f64)
     };
-    let noise_white_e = (mean_white_e + read_noise * read_noise).sqrt();
-    let snr_white = if noise_white_e > 1e-9 {
-        mean_white_e / noise_white_e
-    } else {
-        0.0
-    };
+    // The white signal's SNR by EMVA 1288 (etendue-radiometry): the dark electrons the readout
+    // added are noise, not signal, and the quantisation counts.
+    let dark_e = readout(0.0, exposure_s, &chain).dark_e;
+    let snr_white = readout((mean_white_e - dark_e).max(0.0), exposure_s, &chain).snr;
 
     let (mean_glare_fraction, p95_glare_fraction) = if target_glare_vals.is_empty() {
         (0.0, 0.0)
@@ -809,7 +817,7 @@ where
     let visible_gt_features = gt_features.len();
     let crlb_proxy_px = if usable_signal_dn > 1.0 && visible_gt_features > 0 {
         let mid_e = 0.5 * (mean_white_e + (black_mean_dn / gain));
-        let sigma_dn = gain * (mid_e + read_noise * read_noise).sqrt();
+        let sigma_dn = readout(mid_e, 0.0, &chain).variance_dn2.sqrt();
         let edge_w = (2.0 * mean_psf_sigma_px.max(camera.psf_sigma_px.value)).max(1.0);
         (sigma_dn * edge_w) / (usable_signal_dn * (visible_gt_features as f64).sqrt())
     } else {

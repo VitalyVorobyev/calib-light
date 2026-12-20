@@ -1,8 +1,10 @@
 //! Where the display's cover mirrors the station plane into the cameras: the footprint a table
 //! must cover, and a fixed sector pattern that leaves the most-mirrored sectors dark.
 
+use etendue_radiometry::Plane;
 use nalgebra::{Point3, Vector3};
 
+use super::panel::DisplayPanel;
 use super::poses::DesignPose;
 use super::profile::AzimuthSectors;
 use super::rigs::DesignRig;
@@ -13,19 +15,24 @@ use crate::sector_mask::{
 use crate::target_frame::TARGET_FRONT_NORMAL;
 
 /// Radii (m) at which the mirror rays of `rig`'s cameras meet the plane `z = 0`, for an `n × n`
-/// grid of points over the active area `active_m` at `pose` that the camera sees. A ray that
-/// leaves upward or never comes down is skipped.
+/// grid of points over `panel`'s active area at `pose` that the camera sees. Each ray is mirrored
+/// where it meets the cover's outer face (`etendue-radiometry`'s `Plane`, the cover's thickness in
+/// front of the ink). A ray that leaves upward or never comes down is skipped.
 ///
 /// # Errors
 /// A camera whose field of view cannot be bounded.
 pub fn mirror_hit_radii_m(
     rig: &DesignRig,
     pose: &DesignPose,
-    active_m: [f64; 2],
+    panel: &DisplayPanel,
     n: usize,
 ) -> Result<Vec<f64>, CoreError> {
+    let active_m = panel.active_m;
     let iso = pose.station_se3_target.to_isometry();
     let normal = (iso.rotation * Vector3::from(TARGET_FRONT_NORMAL)).normalize();
+    let thickness = panel.cover.as_ref().map_or(0.0, |c| c.thickness_m.value);
+    // The front faces the target frame's −Z: the cover's face lies at z = −thickness.
+    let face = Plane::of_frame(&iso, -thickness);
     let n = n.max(2);
     let mut out = Vec::new();
     for spec in &rig.rig.cameras {
@@ -51,6 +58,7 @@ pub fn mirror_hit_radii_m(
                 if reflected.z >= -1e-9 {
                     continue;
                 }
+                let q = face.hit(&pupil, &incoming).unwrap_or(q);
                 let t = -q.z / reflected.z;
                 let hit = q + reflected * t;
                 out.push(hit.x.hypot(hit.y));
@@ -139,7 +147,8 @@ mod tests {
             .iter()
             .find(|p| p.tilt_deg == 0.0 && p.lateral_m == 0.0)
             .unwrap();
-        let radii = mirror_hit_radii_m(&rig, level, active, 11).unwrap();
+        let panel = crate::station_design::DisplayPanel::inkpad_lite_nominal();
+        let radii = mirror_hit_radii_m(&rig, level, &panel, 11).unwrap();
         assert!(!radii.is_empty());
         // The mirror image of the point under the axis is the pupil's reflection: the ray from a
         // pupil at 66 mm to the axis comes down 66 mm beyond it.
@@ -151,7 +160,7 @@ mod tests {
             .find(|p| p.tilt_deg == 24.0 && p.lateral_m == 0.0)
             .unwrap();
         let max = |v: &[f64]| v.iter().copied().fold(0.0, f64::max);
-        let tilted_radii = mirror_hit_radii_m(&rig, tilted, active, 11).unwrap();
+        let tilted_radii = mirror_hit_radii_m(&rig, tilted, &panel, 11).unwrap();
         assert!(max(&tilted_radii) > max(&radii));
     }
 

@@ -277,9 +277,9 @@ dependencies = [
 
 [[package]]
 name = "box-image-pyramid"
-version = "2.1.0"
+version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e031e4803a4caefa880dac40cd076d20f3214dc11e04f86fcb5e894e752095c8"
+checksum = "b8512448ba8d9091b94cb0e989678a65306190d576045510ffa4efb292236554"
 dependencies = [
  "rayon",
 ]
@@ -334,6 +334,7 @@ version = "0.3.0"
 dependencies = [
  "calib-light-physics",
  "calib-targets",
+ "etendue-radiometry",
  "image",
  "microlp",
  "nalgebra 0.34.2",
@@ -365,6 +366,7 @@ name = "calib-light-physics"
 version = "0.3.0"
 dependencies = [
  "etendue-optics",
+ "etendue-radiometry",
  "nalgebra 0.34.2",
  "rand 0.10.4",
  "serde",
@@ -545,9 +547,9 @@ dependencies = [
 
 [[package]]
 name = "chess-corners"
-version = "2.1.0"
+version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0f60935a4a23518060c763b18a6f4f8a096fd247fc46ece6a16408b0b286436"
+checksum = "3f1548e274956bfe293755b1423608b08057914f3f00e6194ffa38ec07e51684"
 dependencies = [
  "box-image-pyramid",
  "chess-corners-core",
@@ -558,9 +560,9 @@ dependencies = [
 
 [[package]]
 name = "chess-corners-core"
-version = "2.1.0"
+version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20b0b6ef278dad7a0fb51284e62dd41d804081716271b867f28229e547ac74db"
+checksum = "43f93f545d9b9bc813b511eee3e51a27bca53b9635722d5a47de87488de25941"
 dependencies = [
  "rayon",
  "serde",
@@ -741,7 +743,16 @@ dependencies = [
 [[package]]
 name = "etendue-optics"
 version = "0.4.0"
-source = "git+https://github.com/VitalyVorobyev/etendue?tag=v0.4.0#af1b0096e513af0fa63b1b80a4e1eb179a7bae1f"
+source = "git+https://github.com/VitalyVorobyev/etendue?rev=d95ad1969dca7343c630cc89bbf65b7cc28abab4#d95ad1969dca7343c630cc89bbf65b7cc28abab4"
+dependencies = [
+ "libm",
+ "nalgebra 0.34.2",
+]
+
+[[package]]
+name = "etendue-radiometry"
+version = "0.4.0"
+source = "git+https://github.com/VitalyVorobyev/etendue?rev=d95ad1969dca7343c630cc89bbf65b7cc28abab4#d95ad1969dca7343c630cc89bbf65b7cc28abab4"
 dependencies = [
  "libm",
  "nalgebra 0.34.2",

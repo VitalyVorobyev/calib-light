@@ -1,4 +1,4 @@
-# ADR 0006: Lens and Blur Math Come from `etendue-optics`
+# ADR 0006: Lens and Blur Math Come from `etendue-optics` (and Light Transport from `etendue-radiometry`)
 
 - **Status**: Proposed
 - **Date**: 2026-12-12
@@ -93,6 +93,61 @@ vocabulary (`PointBlur`: Σ in px² including the pixel's 1/12, `σ = √(tr Σ 
 - A camera with `m_p ≠ 1` gets the plane of best focus a real lens has.
 - The radiometric throughput (`electrons_per_unit_radiance`) still uses the thin-lens
   magnification `(1 + M)²` without `m_p`. Moving it to the crate's working f-number is a separate
-  step.
+  step (done by the amendment below).
 - `CameraSpec::defocus_coc_px`, `effective_psf_aniso_px` and `effective_psf_sigma_px` remain as
   deprecated wrappers over the new API, for vision-guidance.
+
+## Amendment 2026-12-20: light transport and readout come from `etendue-radiometry`
+
+etendue ADR 0013 sets the ecosystem's dependency rules: calib-light designs the light, etendue
+judges it, and the formulas both need live once, in two leaf crates on nalgebra 0.34 and libm only:
+`etendue-optics` (lens and blur, this ADR) and `etendue-radiometry` (light transport and readout).
+calib-light depends on etendue through these two leaves only, never on `etendue-core` or the
+rest, and etendue reads calib-light's results only as versioned documents.
+
+6. **`calib-light-physics` and `calib-light-core` call `etendue-radiometry` for every transport
+   and readout formula it has, and never reimplement one.** Adaptors that hold calib-light's
+   units and clamps are allowed (mm → m, a FWHM in degrees, a `Tagged` value); a second copy of a
+   formula is not. What moved:
+
+   | Deleted | Now |
+   |---|---|
+   | `fresnel_dielectric_sp`, `fresnel_unpolarized`, `fresnel_hemispherical`, `normal_incidence_fresnel` | `fresnel_reflectance_sp`, `fresnel_reflectance`, `fresnel_hemispherical_reflectance`, `fresnel_f0` |
+   | `fresnel_conductor_sp` | `fresnel_conductor_sp` |
+   | `fresnel_amplitudes` | `fresnel_amplitudes_sp` (a private adaptor keeps the tuple) |
+   | Schlick Fresnel of `EmpiricalDielectric` | `fresnel_reflectance` at the index its `F0` gives |
+   | GGX `D`, Schlick–Smith `G` | `ggx_ndf`, `smith_g1` (exact Smith) |
+   | lobe FWHM → GGX `α` | `principled_roughness` |
+   | `cover_double_pass_transmittance` (`LayeredDielectric`), `DiffuseOptics` (station panels) | `PrintTransfer` (`covered`, `air_gap`, `bare`, `with_front`, `with_absorption`): Saunderson under a bonded cover, the plate's exchange over an air gap, the ink's glossy front |
+   | Snell cover parallax | `cover_refraction_shift` |
+   | point-source irradiance, `cosine_exponent`, the cosine-power intensity | `point_irradiance`, `cosine_power_exponent`, `cosine_power_intensity`, `cosine_power_irradiance` |
+   | `lambertian_polygon_irradiance` (and its horizon clip) | `polygon_irradiance` |
+   | flat-ring flux and irradiance quadrature, the raised-cosine `ramp` | `tapered_annulus_area`, `tapered_annulus_irradiance_at`, `raised_cosine_ramp` |
+   | mirror at the ink plane | `Plane::of_frame(target, −t)`: the cover's top face, where etendue mirrors |
+   | `electrons_per_unit_radiance` (thin lens, magnification at the target, `cos⁴`) | `CameraSpec::photometry()`: `sensor_irradiance_per_radiance` through the `etendue-optics` lens at a pixel, or `paraxial_irradiance_per_radiance(N_w) · relative_illumination` for a chief ray; `electrons_per_radiance_s` |
+   | `HC_J_NM`, `PLANCK_H`, `SPEED_OF_LIGHT_C` | the leaf's photon energy |
+   | readout arithmetic of `readout_pixel_emva1288`, SNR and noise of the renderer and the suite | `Readout`, `readout` (dark current is noise, quantisation counts); the noise draws stay calib-light's |
+
+7. **What stays calib-light's until the leaf has it** (etendue ADR 0013, part C, and what this
+   migration found), each marked in the code as awaiting the leaf:
+   - C3 polarisers (`polarization.rs`, `polarizer.rs`); C6 the revolved emitter family beyond a
+     flat ring without windows or sectors (cones, walls, windows, sectors, overlapping ramps);
+     C7 the anti-glare lobe (Gaussian, not GGX); C8 radiosity on arbitrary patches
+     (`transport.rs`; the leaf's box solver does not fit an annular station, so its 12-sweep cap
+     stays with it).
+   - The air-gap plate's specular reflectance and transmittance per direction (the leaf keeps
+     its `plate` private), `LayeredDielectric`'s coated top face (`ar_reflectance_scale`, which
+     now scales only the specular reflection) and a directional-in print transfer (the leaf's
+     assumes diffuse light in).
+   - The ink's front under a bonded cover: the leaf's `with_front` charges the 1.57/1.5
+     interface its hemispherical reflectance (1.3 % a pass, 2.8 % darker ink at ρ = 0.2); the
+     panels take no front there, as before, until etendue decides it.
+   - The study KPIs' contrast-to-noise ratio (`study_camera_kpi`, `(e_w − e_b)/√(e_w + σ²)`) is a
+     figure of merit of its own, not the readout's SNR; it is unchanged.
+
+8. **Pins.** Both leaves come from one etendue revision, bumped together, until they are on
+   crates.io; then the release.
+
+The expected consequences were measured before and after on the nominal-rig station ranking and
+the volume study (the real-rig joint ranking was not re-run); the numbers are in
+`docs/station_design_report.md` (§12).

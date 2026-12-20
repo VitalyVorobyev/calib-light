@@ -14,8 +14,9 @@ use calib_light_core::{
     RigStationInput, StationCandidateFamily, StationTransport, SurfaceModel, Tagged,
     TargetMaterial, TargetSpec, ToolEnvelopeSpec, TransportBuildConfig, build_station_transport,
     evaluate_quadrature_convergence, evaluate_station_visibility_diagnostics, get_material_preset,
-    get_preset, lambertian_polygon_irradiance, quantize_drives,
+    get_preset, quantize_drives,
 };
+use etendue_radiometry::polygon_irradiance;
 use nalgebra::{Point3, Vector3};
 
 const R_IN: f64 = 0.125;
@@ -189,11 +190,9 @@ fn row_irradiance(
     let dir_cam = (w_se3_cam.rotation.inverse() * (-to_cam / dist)).normalize();
     let mut unit_cam = cam.clone();
     unit_cam.exposure_ms = 1.0;
-    let e_per_radiance = unit_cam.electrons_per_unit_radiance(
-        dir_cam.z.clamp(0.0, 1.0),
-        (dir_cam.z * dist).max(1e-3),
-        405.0,
-    );
+    let e_per_radiance = unit_cam
+        .photometry()
+        .electrons_per_unit_radiance(dir_cam.z.clamp(0.0, 1.0), 405.0);
     let rho = rig_in
         .target
         .material
@@ -242,12 +241,7 @@ fn analytic_irradiance(
             let drive = drives[ring * layout.n_sectors + sector];
             if drive != 0.0 {
                 let radiance = drive * cell_radiance(layout, ring, sector);
-                total += lambertian_polygon_irradiance(
-                    radiance,
-                    &cell_polygon(layout, ring, sector),
-                    p,
-                    n,
-                );
+                total += polygon_irradiance(radiance, &cell_polygon(layout, ring, sector), &p, &n);
             }
         }
     }
@@ -329,7 +323,7 @@ fn analytic_polygon_irradiance_matches_brute_force_quadrature() {
             straddles, clipped,
             "{label}: unexpected horizon configuration"
         );
-        let analytic = lambertian_polygon_irradiance(radiance, &polygon, p, n_r);
+        let analytic = polygon_irradiance(radiance, &polygon, &p, &n_r);
         let brute = brute_force_parallelogram(radiance, v0, e1, e2, p, n_r, 900);
         assert!(analytic > 0.0, "{label}: expected a positive irradiance");
         assert!(
@@ -340,10 +334,7 @@ fn analytic_polygon_irradiance_matches_brute_force_quadrature() {
 
     // A receiver behind the emitting face receives nothing.
     let behind = centroid - face * 0.05;
-    assert_eq!(
-        lambertian_polygon_irradiance(radiance, &polygon, behind, face),
-        0.0
-    );
+    assert_eq!(polygon_irradiance(radiance, &polygon, &behind, &face), 0.0);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -782,6 +773,12 @@ fn legacy_design_json_deserializes_and_flat_table_round_trips() {
 // ---------------------------------------------------------------------------------------------
 
 /// `(label, family, radiosity, d_white sum, s sum, patch flux sum, mean optical throughput)`.
+///
+/// Re-pinned when light transport and readout moved to `etendue-radiometry` (calib-light ADR
+/// 0006): `d_white` × 0.53–0.56 (the e-ink cover's diffuse transfer is the leaf's Saunderson
+/// print transfer, the old double-pass Fresnel was 1.8–1.9× too bright), `s` × 1.02–1.09 (Smith's
+/// exact GGX masking for the Schlick form), both × the camera equation at the focus setting's
+/// working f-number (±2 % over these target distances); flux and throughput unchanged.
 type LegacyPin = (
     &'static str,
     StationCandidateFamily,
@@ -799,8 +796,8 @@ fn legacy_pins() -> Vec<LegacyPin> {
             "bowl",
             bowl.clone(),
             false,
-            193814.41350365803,
-            14370.43863595717,
+            107887.30111707281,
+            15569.707869286764,
             5.192330925710297,
             0.32452068285689356,
         ),
@@ -808,8 +805,8 @@ fn legacy_pins() -> Vec<LegacyPin> {
             "bowl_radiosity",
             bowl,
             true,
-            209285.748967491,
-            15555.838128151663,
+            116503.15258571669,
+            16852.279652178266,
             5.691419462444273,
             0.35571371640276706,
         ),
@@ -822,8 +819,8 @@ fn legacy_pins() -> Vec<LegacyPin> {
                 rise_m: 0.088,
             },
             false,
-            121446.12116497755,
-            9202.608604317747,
+            67247.41684939804,
+            9929.781043181085,
             2.9180414223366733,
             0.18237758889604208,
         ),
@@ -839,8 +836,8 @@ fn legacy_pins() -> Vec<LegacyPin> {
                 n_radial_rings: 2,
             },
             false,
-            185714.36558104242,
-            13287.892492779512,
+            103346.50806561041,
+            14414.431288550286,
             4.885371937448305,
             0.30533574609051906,
         ),
@@ -856,8 +853,8 @@ fn legacy_pins() -> Vec<LegacyPin> {
                 wall_flare_deg: 8.0,
             },
             false,
-            240203.37016197224,
-            15630.154992090907,
+            135157.20152948325,
+            17070.4991056416,
             6.797327807327236,
             0.42483298795795227,
         ),
@@ -873,8 +870,8 @@ fn legacy_pins() -> Vec<LegacyPin> {
                 transmission: 0.78,
             },
             false,
-            425096.05901515647,
-            52509.3567434236,
+            231257.8755588102,
+            55753.54929039651,
             12.480000000000011,
             0.7800000000000007,
         ),
@@ -886,8 +883,8 @@ fn legacy_pins() -> Vec<LegacyPin> {
                 aim_z_m: 0.25,
             },
             false,
-            54368.79719118644,
-            55612.2553472792,
+            28881.10989846462,
+            56878.211449992916,
             0.0,
             0.0,
         ),

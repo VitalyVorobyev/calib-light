@@ -88,7 +88,7 @@ Per-group irradiance fields are tracked separately so linear superposition ($E_{
 ### 4.2 Target Surface BRDF
 At target point $(x_T, y_T)$ with pattern white fraction $w \in [0, 1]$:
 $$f_r(\hat{\mathbf{\omega}}_i, \hat{\mathbf{\omega}}_o, \lambda) = p_{\text{diff}}\,\frac{\rho_d(w, \lambda)}{\pi} + p_{\text{spec}}\,s_{\text{spec}}\,\frac{D(\mathbf{h};\alpha)\,F(\hat{\mathbf{\omega}}_o \cdot \mathbf{h}; F_0(\lambda))\,G(\hat{\mathbf{n}}, \hat{\mathbf{\omega}}_i, \hat{\mathbf{\omega}}_o;\alpha)}{4(\hat{\mathbf{n}}\cdot\hat{\mathbf{\omega}}_i)(\hat{\mathbf{n}}\cdot\hat{\mathbf{\omega}}_o)}$$
-where $\rho_d(w,\lambda) = w\,\rho_{\text{white}}(\lambda) + (1-w)\,\rho_{\text{black}}(\lambda)$, $\mathbf{h} = \mathrm{normalize}(\hat{\mathbf{\omega}}_i + \hat{\mathbf{\omega}}_o)$, $D$ is Trowbridge-Reitz GGX ($\alpha = r^2$), $F$ is Schlick Fresnel, $G$ is Smith GGX geometry, and $(p_{\text{diff}}, p_{\text{spec}})$ apply empirical unpolarized / parallel-polarized / cross-polarized attenuation factors.
+where $\rho_d(w,\lambda) = w\,\rho_{\text{white}}(\lambda) + (1-w)\,\rho_{\text{black}}(\lambda)$, $\mathbf{h} = \mathrm{normalize}(\hat{\mathbf{\omega}}_i + \hat{\mathbf{\omega}}_o)$, $D$ is Trowbridge-Reitz GGX ($\alpha = r^2$), $F$ is the exact dielectric Fresnel at the index $F_0$ gives, $G$ is the exact Smith GGX masking (all from `etendue-radiometry`, ADR 0006 amendment), and $(p_{\text{diff}}, p_{\text{spec}})$ apply empirical unpolarized / parallel-polarized / cross-polarized attenuation factors.
 
 ### 4.3 Camera Projection, Scheimpflug Tilt & Radiometric Signal
 A 3D point in camera frame $\mathbf{p}_C = (X, Y, Z)^T$ ($Z > 0$) projects through:
@@ -98,7 +98,8 @@ A 3D point in camera frame $\mathbf{p}_C = (X, Y, Z)^T$ ($Z > 0$) projects throu
 4. Pixel intrinsics: $u = f_x s_x + c_x$, $v = f_y s_y + c_y$.
 
 Sensor spectral irradiance $E_{\text{sensor}}$ at pixel off-axis angle $\theta_c$ for surface radiance $L(\lambda)$:
-$$E_{\text{sensor}}(\lambda) = L(\lambda)\,\frac{\pi}{4 N^2 (1 + m)^2}\,\cos^4\theta_c \cdot T_{\text{lens}}(\lambda) \cdot T_{\text{filter}}(\lambda),$$
+$$E_{\text{sensor}}(\lambda) = L(\lambda)\,\frac{\pi \cos\tau}{4 N_w^2}\,\cos^4\theta' \cdot T_{\text{lens}}(\lambda) \cdot T_{\text{filter}}(\lambda),\qquad \tan\theta' = \tan\theta_c / m_p,$$
+with $N_w$ the working f-number at the focus setting, $\tau$ the physical sensor tilt and $m_p$ the pupil magnification; at a known pixel the exact exit-pupil form of `etendue-radiometry` (`sensor_irradiance_per_radiance`) replaces it,
 integrated into photo-electrons over pixel area $A_{\text{pix}}$ and exposure $t_{\text{exp}}$:
 $$\mu_{e^-} = \sum_{\lambda} E_{\text{sensor}}(\lambda)\,A_{\text{pix}}\,t_{\text{exp}}\,\mathrm{QE}(\lambda)\,\frac{\lambda}{h c} + i_{\text{dark}} t_{\text{exp}},$$
 followed by optional Gaussian PSF convolution, deterministic seeded Poisson shot noise + Gaussian read noise ($\sigma_{\text{read}}$), full-well clamping, gain conversion ($g_{\text{DN}/e^-}$), black level offset, and bit-depth quantization.

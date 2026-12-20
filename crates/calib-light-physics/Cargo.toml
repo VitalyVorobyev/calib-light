@@ -7,10 +7,11 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Pure-Rust SI radiometry, BRDF/Fresnel polarization, DoF optics (etendue-optics), and EMVA 1288 sensor physics"
+description = "Pure-Rust SI radiometry, BRDF/Fresnel polarization and EMVA 1288 sensor physics on the etendue-optics and etendue-radiometry formulas"
 
 [dependencies]
 etendue-optics = { workspace = true }
+etendue-radiometry = { workspace = true }
 nalgebra = { workspace = true }
 rand = { version = "0.10", default-features = false }
 serde = { workspace = true }

@@ -18,6 +18,7 @@ use crate::geometry::Pose3;
 use crate::illumination_map::ChannelIlluminationMap;
 use crate::material::{BrdfComponents, TargetMaterial};
 use crate::patch_quadrature::{EmissionNode, SpecularLobe, emission_nodes};
+use crate::photometry::CameraPhotometry;
 use crate::polarizer::PolarizationTerms;
 use crate::scene::TargetSpec;
 use crate::sector_mask::MaskCamera;
@@ -1067,8 +1068,8 @@ fn add_patch_contributions(
 /// Per-camera constants of the response-row loop of [`build_station_transport`].
 struct RowCamera<'a> {
     cam: &'a CameraSpec,
-    /// The camera at a 1 ms exposure (exact per-ms electron rates).
-    unit_cam: CameraSpec,
+    /// The camera equation at a 1 ms exposure (exact per-ms electron rates).
+    unit_phot: CameraPhotometry,
     origin: Point3<f64>,
     pupil_world: Point3<f64>,
     rot_inv: nalgebra::UnitQuaternion<f64>,
@@ -1087,7 +1088,7 @@ impl<'a> RowCamera<'a> {
         let w_se3_cam = cam.world_se3_cam(world_se3_rig);
         Self {
             cam,
-            unit_cam,
+            unit_phot: unit_cam.photometry(),
             origin: Point3::from(w_se3_cam.translation.vector),
             pupil_world: cam.entrance_pupil_world(world_se3_rig),
             rot_inv: w_se3_cam.rotation.inverse(),
@@ -1430,16 +1431,12 @@ pub fn build_station_transport(
                     let dist_cam = to_cam.norm().max(1e-5);
                     let wo_world = to_cam / dist_cam;
                     let dir_cam = (rc.rot_inv * (-wo_world)).normalize();
-                    let z_cam_m = (dir_cam.z * dist_cam).max(1e-3);
                     let cos_cam = dir_cam.z.clamp(0.0, 1.0);
                     let e_per_rad_wls: Vec<f64> = lighting
                         .wavelengths
                         .unique_nm
                         .iter()
-                        .map(|&wl| {
-                            rc.unit_cam
-                                .electrons_per_unit_radiance(cos_cam, z_cam_m, wl)
-                        })
+                        .map(|&wl| rc.unit_phot.electrons_per_unit_radiance(cos_cam, wl))
                         .collect();
                     let rates = pose_lighting.sample_rates(
                         &SampleReceiver {
@@ -1470,16 +1467,16 @@ pub fn build_station_transport(
                             PolarizationState::LinearVertical
                             | PolarizationState::LinearHorizontal => 0.5,
                         };
-                        let cover_t = mat.cover_double_pass_transmittance(0.75, cos_cam.max(0.1));
-                        let e_amb_unit = rc.unit_cam.electrons_per_unit_radiance(
-                            cos_cam,
-                            z_cam_m,
-                            cfg.ambient_wavelength_nm,
-                        ) * pol_diff
-                            * cover_t
+                        // Ambient light is diffuse: the cover's diffuse transfer applies as it is.
+                        let cover =
+                            |rho: f64| rho * mat.cover_diffuse_factor(rho, cos_cam.max(0.1));
+                        let e_amb_unit = rc
+                            .unit_phot
+                            .electrons_per_unit_radiance(cos_cam, cfg.ambient_wavelength_nm)
+                            * pol_diff
                             * cfg.ambient_w_m2
                             / std::f64::consts::PI;
-                        (e_amb_unit * rho_w, e_amb_unit * rho_b)
+                        (e_amb_unit * cover(rho_w), e_amb_unit * cover(rho_b))
                     } else {
                         (0.0, 0.0)
                     };

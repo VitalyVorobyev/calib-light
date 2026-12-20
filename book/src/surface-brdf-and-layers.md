@@ -1,6 +1,7 @@
 # Multi-Layer Surface BRDF & Polarization
 
-*Implementation: `crates/calib-light-physics/src/material.rs`*
+*Implementation: `crates/calib-light-physics/src/material.rs`. Fresnel, GGX, Smith, the print
+under a cover and the cover's refraction shift are `etendue-radiometry`'s (ADR 0006 amendment).*
 
 ---
 
@@ -9,7 +10,7 @@
 Reflective targets differ fundamentally in how light enters and scatters:
 
 1. **`LayeredDielectric`** (e.g., **E Ink AG** satin cover glass or **E Ink Gloss** bare glass): explicitly models an air–dielectric Fresnel interface of index $n_{\text{cover}}$ and thickness $d_{\text{cover}}$, optional anti-reflection scaling $s_{\text{AR}}$, optical spacer absorption $\alpha$, and an internal depolarizing pigment/microcapsule substrate.
-2. **`EmpiricalDielectric`** (e.g., **Ceramic Matte**, **Matte Paper**): Lambertian spectral diffuse reflectance paired with a Schlick–GGX microfacet cover lobe parameterized by normal reflectance $F_0(\lambda)$.
+2. **`EmpiricalDielectric`** (e.g., **Ceramic Matte**, **Matte Paper**): Lambertian spectral diffuse reflectance paired with a GGX microfacet cover lobe parameterized by normal reflectance $F_0(\lambda)$; its Fresnel term is the exact dielectric one at the index $n = (1 + \sqrt{F_0})/(1 - \sqrt{F_0})$.
 3. **`Conductor`** (e.g., **Brushed Aluminum / Steel**): metallic reflection governed by complex refractive index $\tilde{n}(\lambda) = n(\lambda) + i k(\lambda)$. The **Brushed / Anodized Metal** preset uses aluminium constants (close to Rakić, *Appl. Opt.* 34, 4755 (1995); $R_0 \approx 0.92$), the **Brushed Steel** preset iron constants (Johnson & Christy, *Phys. Rev. B* 9, 5056 (1974); $R_0 \approx 0.51$ at 525 nm).
 
 ---
@@ -29,25 +30,33 @@ At Brewster's angle $\theta_B = \arctan(n_2)$, $R_p(\theta_B) = 0$ identically �
 
 ### Complex Conductor Fresnel
 
-For conductive metals with $(n, k)$, `fresnel_conductor_sp` evaluates the standard exact complex Fresnel equations using $a^2 + b^2 = \sqrt{(n^2 - k^2 - \sin^2\theta_i)^2 + 4 n^2 k^2}$ and $a = \sqrt{\frac{1}{2}(a^2+b^2 + n^2 - k^2 - \sin^2\theta_i)}$, capturing both high baseline reflectance and grazing-angle polarization dip without Schlick approximation error.
+For conductive metals with $(n, k)$, `etendue_radiometry::fresnel_conductor_sp` evaluates the standard exact complex Fresnel equations using $a^2 + b^2 = \sqrt{(n^2 - k^2 - \sin^2\theta_i)^2 + 4 n^2 k^2}$ and $a = \sqrt{\frac{1}{2}(a^2+b^2 + n^2 - k^2 - \sin^2\theta_i)}$, capturing both high baseline reflectance and grazing-angle polarization dip without Schlick approximation error.
 
 ---
 
-## Double-Pass Cover Transmission & Cross-Polarization
+## The Print Under the Cover & Cross-Polarization
 
-For `LayeredDielectric`, light illuminating and reflecting off the internal pigment layer traverses the cover interface **twice**: once entering at angle $\theta_i$, and once exiting toward the camera at angle $\theta_o$:
+For `LayeredDielectric`, the pigment layer is bonded to the cover: its diffuse light leaves through
+the cover's top face, and what that face reflects back inside (most of it, beyond the critical
+angle) returns to the pigment and is scattered again. `etendue-radiometry`'s `PrintTransfer`
+(Saunderson, with the cover's absorption $\alpha$ over its thickness $d$) gives the radiance over
+$\rho E / \pi$ seen at $\theta_o$:
 
 $$
-T_{\text{double}}(\theta_i, \theta_o) = \bigl(1 - R_{\text{cover}}(\theta_i)\bigr)\,\bigl(1 - R_{\text{cover}}(\theta_o)\bigr) \, \exp\!\left[-\alpha_{\text{abs}}\,d_{\text{cover}}\left(\frac{1}{\cos\theta_{t,i}} + \frac{1}{\cos\theta_{t,o}}\right)\right],
+T_{\text{print}}(\rho, \theta_o) = \frac{\bar T_{\text{in}} \, \bigl(1 - R(\theta_o)\bigr) \, \tau(\theta_o)}{n^2 \, \bigl(1 - \bar r_i \, \rho\bigr)},
 $$
 
-where $R_{\text{cover}} = s_{\text{AR}} \cdot \frac{1}{2}(R_s + R_p)$.
+with $\bar T_{\text{in}}$ the cover's transmittance to diffuse light, $\tau$ the absorption along
+the refracted ray and $\bar r_i$ the internal reflectance of the top face. At $\rho = 0.2$,
+$n = 1.5$ it is 0.44: the old double-pass $(1 - R(\theta_i))(1 - R(\theta_o))$ was 1.8–2.3× too
+bright because it let the trapped light escape. The anti-reflection scale $s_{\text{AR}}$ scales
+the specular reflection only (the leaf has no coated top face yet).
 
 The total bidirectional reflectance distribution function ($\text{sr}^{-1}$) splits cleanly into diffuse and Cook–Torrance GGX specular lobes:
 
 $$
 f_r(\hat{\omega}_i, \hat{\omega}_o, \lambda) =
-\underbrace{p_{\text{diff}} \, T_{\text{double}} \, \frac{\rho_d(w, \lambda)}{\pi}}_{\text{subsurface / substrate diffuse}}
+\underbrace{p_{\text{diff}} \, T_{\text{print}}(\rho_d, \theta_o) \, \frac{\rho_d(w, \lambda)}{\pi}}_{\text{subsurface / substrate diffuse}}
 \;+\;
 \underbrace{p_{\text{spec}} \, k_s \, \frac{D_{\text{GGX}}(\hat{\mathbf{h}}; \alpha_{\text{eff}})\,F(\hat{\mathbf{v}}\cdot\hat{\mathbf{h}})\,G_{\text{Smith}}(\hat{\mathbf{n}},\hat{\omega}_i,\hat{\omega}_o)}{4(\hat{\mathbf{n}}\cdot\hat{\omega}_i)(\hat{\mathbf{n}}\cdot\hat{\omega}_o)}}_{\text{first-surface specular glare}}.
 $$
@@ -74,7 +83,7 @@ $$
 f_d = \frac{\rho_d}{\pi}\,T(\theta_i)\,T(\theta_o), \qquad T(\theta) = \operatorname{clamp}\bigl(1 - s_{\text{spec}}\,F(\theta),\,0,\,1\bigr),
 $$
 
-with Schlick $F$ for `EmpiricalDielectric` and the exact unpolarized conductor $F$ for `Conductor` (`LayeredDielectric` already carries this factor as $T_{\text{double}}$). Any $\rho_d \le 1$ then conserves energy for $s_{\text{spec}} \le 1$ (checked over dielectric and conductor parameter sweeps). For a metal, $1 - F$ is refracted and absorbed within the skin depth, so the coupled diffuse lobe nearly vanishes; a brushed metal's broad sheen is *reflected* light scattered out of the GGX lobe, which the **Brushed Steel** preset models with the independent lobe bounded by $\rho_d \le (1 - s_{\text{spec}})\,R_0$ — its total albedo stays at or below the Fresnel reflectance of iron.
+with the exact dielectric $F$ for `EmpiricalDielectric` and the exact unpolarized conductor $F$ for `Conductor` (`LayeredDielectric` already carries the cover's losses in $T_{\text{print}}$). Any $\rho_d \le 1$ then conserves energy for $s_{\text{spec}} \le 1$ (checked over dielectric and conductor parameter sweeps). For a metal, $1 - F$ is refracted and absorbed within the skin depth, so the coupled diffuse lobe nearly vanishes; a brushed metal's broad sheen is *reflected* light scattered out of the GGX lobe, which the **Brushed Steel** preset models with the independent lobe bounded by $\rho_d \le (1 - s_{\text{spec}})\,R_0$ — its total albedo stays at or below the Fresnel reflectance of iron.
 
 ---
 

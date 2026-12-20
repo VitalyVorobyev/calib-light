@@ -11,7 +11,9 @@
 //! front face `−Z`) and its conversion to the etendue/lab-ui target frame are in
 //! [`target_frame`]. The book's *Conventions* chapter is the full reference.
 
-pub use calib_light_physics::{camera, error, geometry, material, optics, sensor, source, units};
+pub use calib_light_physics::{
+    camera, error, geometry, material, optics, photometry, sensor, source, units,
+};
 
 pub mod annular_geom;
 pub mod control;
@@ -89,9 +91,8 @@ pub use mask_pose_error::{MaskPoseErrorRow, MaskPoseOffset, mask_pose_error_stud
 pub use material::{
     BrdfAngleSample, BrdfComponents, BrdfEvalReport, BrdfEvalRequest, BrdfPolarGrid,
     BrdfSpectralSample, DiffuseCoupling, DirectionalAlbedo, MaterialPreset,
-    PolarizationComparisonRow, SurfaceModel, TargetMaterial, fresnel_conductor_sp,
-    fresnel_dielectric_sp, get_material_preset, ggx_roughness_for_lobe_fwhm_deg,
-    list_material_presets,
+    PolarizationComparisonRow, SurfaceModel, TargetMaterial, get_material_preset,
+    ggx_roughness_for_lobe_fwhm_deg, list_material_presets,
 };
 pub use metrics::{
     ComparisonDeltas, LayoutComparison, PoseEvalResult, PoseSweepResult, SweepAggregateSummary,
@@ -108,6 +109,7 @@ pub use optimize::{
 pub use pattern::{
     CompiledPattern, RingGridCoding, RingGridLattice, TargetFeatureGt, TargetPattern,
 };
+pub use photometry::CameraPhotometry;
 pub use polarizer::{CrossPolarizerSpec, PolarizerFilm};
 pub use presets::{
     PresetSummary, RigGeneratorParams, RigTopology, generate_camera_rig, get_preset, list_presets,
@@ -116,9 +118,9 @@ pub use presets::{
 pub use radiometry::{
     IrradianceGrid, IrradianceSummary, SurfaceRadianceSample, compute_target_irradiance,
     evaluate_surface_electrons, evaluate_surface_electrons_with_baffles,
-    evaluate_surface_electrons_with_occluders, is_occluded_by_baffles,
-    lambertian_polygon_irradiance, ray_hits_baffle, ray_hits_baffle_with_eps, source_irradiance_at,
-    source_irradiance_at_with_baffles, source_irradiance_at_with_occluders,
+    evaluate_surface_electrons_with_occluders, is_occluded_by_baffles, ray_hits_baffle,
+    ray_hits_baffle_with_eps, source_irradiance_at, source_irradiance_at_with_baffles,
+    source_irradiance_at_with_occluders,
 };
 pub use recommended_station::{
     RECOMMENDED_CANDIDATE_ID, RECOMMENDED_OUTER_RADIUS_M, RECOMMENDED_RING_SPLITS_M,
@@ -194,7 +196,7 @@ pub use transport::{
     evaluate_channel_illumination_map, evaluate_quadrature_convergence,
     evaluate_station_target_irradiance, evaluate_unit_irradiance_rows,
 };
-pub use units::{HC_J_NM, PLANCK_H, Provenance, SPEED_OF_LIGHT_C, SpectralCurve, Tagged};
+pub use units::{Provenance, SpectralCurve, Tagged};
 pub use visibility::{
     CameraVisibilityDiagnostic, PreparedOccluder, SegmentClass, StationVisibilityDiagnostics,
     VisibilityQueryResult, build_pose_occluders, evaluate_station_visibility_diagnostics,
@@ -704,22 +706,23 @@ mod tests {
 
     #[test]
     fn fresnel_layered_brdf_parallax_and_material_presets_behave_physically() {
-        // 1. Dielectric Fresnel at normal incidence and Brewster angle
-        let n = 1.5;
-        let (rs0, rp0) = fresnel_dielectric_sp(1.0, n);
+        // 1. Dielectric Fresnel (etendue-radiometry's) at normal incidence and Brewster angle
+        use etendue_radiometry::{fresnel_conductor_sp, fresnel_reflectance_sp};
+        let n: f64 = 1.5;
+        let [rs0, rp0] = fresnel_reflectance_sp(1.0, n);
         let expected0 = ((n - 1.0) / (n + 1.0)).powi(2);
         assert!((rs0 - expected0).abs() < 1e-12);
         assert!((rp0 - expected0).abs() < 1e-12);
 
         let brewster = n.atan();
-        let (_rs_b, rp_b) = fresnel_dielectric_sp(brewster.cos(), n);
+        let [_rs_b, rp_b] = fresnel_reflectance_sp(brewster.cos(), n);
         assert!(
             rp_b < 1e-12,
             "Rp at Brewster angle should vanish, got {rp_b}"
         );
 
         // 2. Conductor Fresnel has much higher reflectance than glass at normal incidence
-        let (rs_m, rp_m) = fresnel_conductor_sp(1.0, 1.35, 6.2);
+        let [rs_m, rp_m] = fresnel_conductor_sp(1.0, 1.35, 6.2);
         assert!(rs_m > 0.85 && rp_m > 0.85);
 
         // 3. Six built-in material presets serialize cleanly and produce valid goniometer reports

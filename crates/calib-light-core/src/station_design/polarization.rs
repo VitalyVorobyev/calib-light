@@ -7,23 +7,23 @@
 //! glare beyond the films themselves: skew rays (the two absorbing axes are not perpendicular as
 //! seen along an oblique ray), and the cover, which reflects the `s` and `p` components with
 //! different Fresnel amplitudes away from normal incidence and so turns the polarisation.
+//!
+//! The amplitudes are `etendue-radiometry`'s; the films and the field's turning stay here until
+//! the leaf has polarised reflection (etendue ADR 0013, C3).
 
+use etendue_radiometry::fresnel_amplitudes_sp;
 use nalgebra::Vector3;
 
 /// Pass axis of the source film in the station frame.
 pub const SOURCE_AXIS: [f64; 3] = [1.0, 0.0, 0.0];
 
-/// Fresnel amplitude coefficients `(r_s, r_p)` of an air–dielectric face, with `p` measured along
-/// `s × k` for each ray (so `r_s = −r_p` at normal incidence, and both keep the field's direction
-/// in space).
-pub fn fresnel_amplitudes(cos_i: f64, ior: f64) -> (f64, f64) {
-    let cos_i = cos_i.clamp(0.0, 1.0);
-    let sin2_t = (1.0 - cos_i * cos_i) / (ior * ior);
-    let cos_t = (1.0 - sin2_t).max(0.0).sqrt();
-    (
-        (cos_i - ior * cos_t) / (cos_i + ior * cos_t),
-        (ior * cos_i - cos_t) / (ior * cos_i + cos_t),
-    )
+/// Fresnel amplitude coefficients `(r_s, r_p)` of an air–dielectric face: `etendue-radiometry`'s
+/// `fresnel_amplitudes_sp` (Hecht's convention, `p` along `s × k` for each ray, so `r_s = −r_p`
+/// at normal incidence and both keep the field's direction in space). Light from air on a denser
+/// face is never totally reflected; the fallback only guards an index below one.
+fn fresnel_amplitudes(cos_i: f64, ior: f64) -> (f64, f64) {
+    let [rs, rp] = fresnel_amplitudes_sp(cos_i, ior.max(1.0)).unwrap_or([-1.0, 1.0]);
+    (rs, rp)
 }
 
 /// Unit field a film absorbing along `absorbing` passes on a ray of unit direction `k`:

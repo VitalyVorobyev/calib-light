@@ -25,15 +25,29 @@ Sensor coordinates $\mathbf{s} = (q_x/q_z, q_y/q_z)^T$ from $\mathbf{q} = H\,[d_
 
 ---
 
-## Radiometric Thin-Lens Throughput & Bandpass Filtering
+## The Camera Equation & Bandpass Filtering
 
-For a lens of focal length $f$, $f$-number $N = f/D$, pixel pitch $p$, lens transmission $T_{\text{lens}}(\lambda)$, filter transmission $T_{\text{filt}}(\lambda)$, quantum efficiency $\text{QE}(\lambda)$, exposure $t_{\text{exp}}$, and pixel ray cosine $\cos\theta_C = \hat{d}_{C,z}$, surface radiance $L$ ($\text{W}\,\text{m}^{-2}\text{sr}^{-1}$) produces expected photo-electrons per pixel:
+*Implementation: `crates/calib-light-physics/src/photometry.rs` (`CameraSpec::photometry`), on
+`etendue-radiometry`'s camera equation and `etendue-optics`' lens (ADR 0006 amendment).*
+
+Surface radiance $L$ ($\text{W}\,\text{m}^{-2}\text{sr}^{-1}$) produces expected photo-electrons
+per pixel
 
 $$
-\mu_{e^-} = L \, \underbrace{\frac{\pi}{4 N^2 (1 + M)^2} \cos^4\theta_C \, T_{\text{lens}}(\lambda)\,T_{\text{filt}}(\lambda)}_{\text{optical throughput } (\text{sr})} \, \frac{p^2 \, t_{\text{exp}} \, \text{QE}(\lambda)}{hc / \lambda},
+\mu_{e^-} = L \, \frac{E}{L} \, T_{\text{lens}}(\lambda)\,T_{\text{filt}}(\lambda) \, \frac{p^2 \, t_{\text{exp}} \, \text{QE}(\lambda)}{hc / \lambda},
 $$
 
-where paraxial lateral magnification is $M = f / (z_C - f)$. Bandpass filters use Gaussian FWHM transmission floored by out-of-band rejection $10^{-\text{OD}}$.
+with pixel pitch $p$, exposure $t_{\text{exp}}$ and the sensor irradiance per unit radiance $E/L$
+(sr). At a pixel, $E/L$ is the exit pupil (diameter $D'$) seen from the pixel's point on the
+physical, possibly tilted sensor at distance $\rho$:
+$E/L = \pi (D'/2)^2 \cos\theta_p \cos\theta_s / \rho^2$. For a chief ray at $\theta$ off the
+axis without a pixel, it is the axis value $\pi \cos\tau / (4 N_w^2)$ times the relative
+illumination $\cos^4\theta'$, $\tan\theta' = \tan\theta / m_p$. $N_w$ is the working
+f-number at the lens's focus setting (the image distance does not follow the target), $\tau$ the
+sensor's physical tilt and $m_p$ the pupil magnification. With vignetting off, every pixel takes the
+axis value.
+
+Bandpass filters use Gaussian FWHM transmission floored by out-of-band rejection $10^{-\text{OD}}$.
 
 ---
 

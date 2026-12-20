@@ -6,20 +6,27 @@
 //! fine grid: the camera ray is reflected by the cover and looked up in the station, averaged
 //! over the lobe of the face and over the camera's pupil (the image of the station is out of
 //! focus when the camera is focused on the target).
+//!
+//! The cover mirrors at its outer face, `thickness` in front of the ink (etendue's mirror plane,
+//! `etendue-radiometry`'s `Plane`): the camera ray to an ink point is reflected where it meets
+//! that face. The ink's diffuse light comes through `etendue-radiometry`'s print transfer and the
+//! faces reflect by its Fresnel reflectance.
 
 use std::f64::consts::PI;
 
-use nalgebra::{Point3, Vector3};
+use etendue_radiometry::{Plane, PrintTransfer, fresnel_reflectance};
+use nalgebra::{Isometry3, Point3, Vector3};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::design::StationDesign;
 use super::emitter::scene_radiance_along;
-use super::panel::{DiffuseOptics, DisplayPanel, SpecularLayer, fresnel_unpolarized};
+use super::panel::{DisplayPanel, SpecularLayer};
 use super::polarization::FilmPair;
 use crate::camera::{CameraRig, CameraSpec};
 use crate::geometry::Pose3;
 use crate::illumination_map::{IlluminationLayer, TargetIlluminationMap};
+use crate::photometry::CameraPhotometry;
 
 /// Front normal of the target in its own frame.
 const FRONT_NORMAL: [f64; 3] = [0.0, 0.0, -1.0];
@@ -66,8 +73,8 @@ pub struct PointRadiance {
 /// What a light map needs to know about one camera.
 struct Viewer<'a> {
     camera: &'a CameraSpec,
-    /// The camera at 1 ms of exposure.
-    unit: CameraSpec,
+    /// The camera equation at 1 ms of exposure.
+    unit: CameraPhotometry,
     world_se3_rig: &'a Pose3,
     pupil: Point3<f64>,
     axis: Vector3<f64>,
@@ -77,8 +84,9 @@ struct Viewer<'a> {
 impl<'a> Viewer<'a> {
     fn new(rig: &'a CameraRig, camera: &'a CameraSpec) -> Self {
         let world_se3_cam = camera.world_se3_cam(&rig.world_se3_rig);
-        let mut unit = camera.clone();
-        unit.exposure_ms = 1.0;
+        let mut unit_cam = camera.clone();
+        unit_cam.exposure_ms = 1.0;
+        let unit = unit_cam.photometry();
         Self {
             camera,
             unit,
@@ -104,26 +112,32 @@ impl<'a> Viewer<'a> {
         if !(-0.5..w - 0.5).contains(&u) || !(-0.5..h - 0.5).contains(&v) {
             return 0.0;
         }
-        let d = p - self.pupil;
-        let z = d.dot(&self.axis);
         self.unit
-            .electrons_per_unit_radiance(z / d.norm().max(1e-9), z, wavelength_nm)
+            .electrons_per_unit_radiance_at([u, v], wavelength_nm)
     }
 }
 
-/// What is constant over the points of one panel under one station.
+/// What is constant over the points of one panel at one pose under one station.
 struct Surface<'a> {
     station: &'a StationDesign,
-    diffuse: DiffuseOptics,
+    diffuse: PrintTransfer,
     layers: Vec<SpecularLayer>,
     films: Option<FilmPair>,
     white: f64,
     black: f64,
+    /// The face that mirrors the station: the cover's outer face, or the ink's front without a
+    /// cover.
+    mirror_plane: Plane,
 }
 
 impl<'a> Surface<'a> {
-    fn new(station: &'a StationDesign, panel: &DisplayPanel) -> Self {
+    fn new(
+        station: &'a StationDesign,
+        panel: &DisplayPanel,
+        world_se3_target: &Isometry3<f64>,
+    ) -> Self {
         let wl = station.wavelength_nm;
+        let thickness = panel.cover.as_ref().map_or(0.0, |c| c.thickness_m.value);
         Self {
             station,
             diffuse: panel.diffuse_optics(),
@@ -131,6 +145,8 @@ impl<'a> Surface<'a> {
             films: station.film_pair(),
             white: panel.ink_white.value.sample(wl),
             black: panel.ink_black.value.sample(wl),
+            // The front faces the target frame's −Z: the cover's face lies at z = −thickness.
+            mirror_plane: Plane::of_frame(world_se3_target, -thickness),
         }
     }
 }
@@ -149,6 +165,11 @@ fn specular_radiance(
         return 0.0;
     }
     let mirror = normal * (2.0 * cos_v) - to_viewer;
+    // Where the camera ray to the ink point `p` meets the mirroring face.
+    let origin = surface
+        .mirror_plane
+        .hit(&viewer.pupil, &(p - viewer.pupil))
+        .unwrap_or(*p);
     let t1 = mirror.cross(normal);
     let t1 = if t1.norm() > 1e-9 {
         t1.normalize()
@@ -174,12 +195,12 @@ fn specular_radiance(
             let (s, c) = (i as f64 * GOLDEN_ANGLE).sin_cos();
             let dir = (mirror + (t1 * c + t2 * s) * rho).normalize();
             if dir.dot(normal) > 0.0 {
-                sum += scene_radiance_along(&station.emitters, p, &dir);
+                sum += scene_radiance_along(&station.emitters, &origin, &dir);
             }
         }
         let reflectance = match &surface.films {
             Some(pair) => pair.specular_reflectance(&(-mirror), normal, layer.ior, &viewer.axis),
-            None => fresnel_unpolarized(cos_v, layer.ior),
+            None => fresnel_reflectance(cos_v, layer.ior),
         };
         total += layer.scale * reflectance * sum / n as f64;
     }
@@ -203,7 +224,7 @@ fn point_radiance(
     let films = surface
         .films
         .map_or(1.0, |pair| pair.diffuse_transmission(opts.depolarization));
-    let diffuse = |rho: f64| surface.diffuse.factor(rho, cos_v) * e / PI * films;
+    let diffuse = |rho: f64| rho * surface.diffuse.factor(rho, cos_v) * e / PI * films;
     PointRadiance {
         irradiance_w_m2: e,
         white: diffuse(surface.white),
@@ -238,7 +259,14 @@ pub fn probe_point(
     let viewer = Viewer::new(rig, camera);
     let e = station_irradiance(station, &p, &normal);
     (
-        point_radiance(&Surface::new(station, panel), &p, &normal, e, &viewer, opts),
+        point_radiance(
+            &Surface::new(station, panel, &iso),
+            &p,
+            &normal,
+            e,
+            &viewer,
+            opts,
+        ),
         viewer.gain_e_per_ms(&p, station.wavelength_nm),
     )
 }
@@ -264,7 +292,7 @@ pub fn station_view_map(
     let normal = iso.rotation * Vector3::from(FRONT_NORMAL);
     let [width, height] = panel.active_m;
     let viewer = Viewer::new(rig, camera);
-    let surface = Surface::new(station, panel);
+    let surface = Surface::new(station, panel, &iso);
     let at = |i: usize, n: usize, extent: f64| (i as f64 / (n - 1) as f64 - 0.5) * extent;
 
     let [ex, ey] = opts.irradiance_nodes.map(|n| n.max(2));
@@ -428,10 +456,11 @@ mod tests {
     use super::*;
     use crate::station_design::{RigKind, nominal_rig};
 
-    /// A level target at height `h` mirrors the table plane as seen from the pupil `C`: the
-    /// target point `p` shows the table point `C_xy + (p − C)_xy (2h − C_z) / (h − C_z)`. Inside
-    /// the annulus' image the glare is the Fresnel reflectance times the table's radiance,
-    /// outside it is nothing.
+    /// A level target at height `h` mirrors the table plane as seen from the pupil `C` in its
+    /// cover's face, `t` below the ink: the target point `p` shows the table point
+    /// `C_xy + (p − C)_xy (2(h − t) − C_z) / (h − C_z)` (the mirror was at the ink, `t = 0`, before
+    /// the face moved to the cover's top). Inside the annulus' image the glare is the Fresnel
+    /// reflectance times the table's radiance, outside it is nothing.
     #[test]
     fn a_level_target_mirrors_the_annulus_at_the_closed_form_radii() {
         let rig = nominal_rig(RigKind::SixCamera);
@@ -447,7 +476,8 @@ mod tests {
         let opts = LightMapOptions::default();
         let viewer = Viewer::new(&rig.rig, camera);
         let c = viewer.pupil;
-        let scale = (2.0 * h - c.z) / (h - c.z);
+        let t = panel.cover.as_ref().unwrap().thickness_m.value;
+        let scale = (2.0 * (h - t) - c.z) / (h - c.z);
         let (mut inside, mut outside) = (0, 0);
         for i in 0..=40 {
             for j in 0..=40 {
@@ -456,7 +486,7 @@ mod tests {
                     probe_point(&station, &panel, &pose, &rig.rig, camera, xy, &opts);
                 let r = (c.x + (xy[0] - c.x) * scale).hypot(c.y + (xy[1] - c.y) * scale);
                 let d = (Point3::new(xy[0], xy[1], h) - c).normalize();
-                let fresnel = fresnel_unpolarized(-d.dot(&Vector3::new(0.0, 0.0, -1.0)), 1.5);
+                let fresnel = fresnel_reflectance(-d.dot(&Vector3::new(0.0, 0.0, -1.0)), 1.5);
                 if r > 0.135 && r < 0.340 {
                     inside += 1;
                     assert!(

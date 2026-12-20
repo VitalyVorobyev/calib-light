@@ -1,12 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-/// Planck constant in J*s.
-pub const PLANCK_H: f64 = 6.626_070_15e-34;
-/// Speed of light in vacuum in m/s.
-pub const SPEED_OF_LIGHT_C: f64 = 299_792_458.0;
-/// `h * c` in J*nm for direct conversion `E_photon(nm) = HC_J_NM / lambda_nm`.
-pub const HC_J_NM: f64 = PLANCK_H * SPEED_OF_LIGHT_C * 1.0e9;
-
 /// Provenance of a physical parameter so measured data is kept distinct from assumptions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]

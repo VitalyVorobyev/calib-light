@@ -182,6 +182,7 @@ pub fn evaluate_exclusion_analysis(
         for cam in &rig.cameras {
             let mut unit_cam = cam.clone();
             unit_cam.exposure_ms = 1.0;
+            let unit_phot = unit_cam.photometry();
             let w_se3_cam = cam.world_se3_cam(&rig.world_se3_rig);
             let cam_rot_inv = w_se3_cam.rotation.inverse();
             let pupil = cam.entrance_pupil_world(&rig.world_se3_rig);
@@ -227,7 +228,6 @@ pub fn evaluate_exclusion_analysis(
                     }
 
                     let dir_cam = (cam_rot_inv * (-wo_world)).normalize();
-                    let z_cam = (dir_cam.z * dist_cam).max(1e-3);
                     let cos_cam = dir_cam.z.clamp(0.0, 1.0);
                     let pupil_half_ang = (cam.entrance_pupil_radius_m / dist_cam).atan();
 
@@ -283,7 +283,7 @@ pub fn evaluate_exclusion_analysis(
                             fwhm_deg: patch.material.scatter_fwhm_deg.clamp(30.0, 170.0),
                         };
                         // Brightness-independent glare sensitivity: e- / (ms * W_patch)
-                        let sens = unit_cam.electrons_per_unit_radiance(cos_cam, z_cam, wl)
+                        let sens = unit_phot.electrons_per_unit_radiance(cos_cam, wl)
                             * beam.normalized_intensity(cos_emit)
                             * cos_inc
                             / r2
@@ -311,11 +311,9 @@ pub fn evaluate_exclusion_analysis(
                                 cam.polarizer,
                                 patch_half_ang,
                             );
-                            glare_e_ms += unit_cam.electrons_per_unit_radiance(
-                                cos_cam,
-                                z_cam,
-                                ch.wavelength_nm,
-                            ) * flux
+                            glare_e_ms += unit_phot
+                                .electrons_per_unit_radiance(cos_cam, ch.wavelength_nm)
+                                * flux
                                 * beam.normalized_intensity(cos_emit)
                                 * cos_inc
                                 / r2
@@ -397,12 +395,12 @@ pub fn evaluate_exclusion_analysis(
                             cam.polarizer,
                             led_half_ang,
                         );
-                        let e_unit =
-                            unit_cam.electrons_per_unit_radiance(cos_cam, z_cam, ch.wavelength_nm)
-                                * ch.beam.normalized_intensity(cos_emit)
-                                * cos_inc
-                                / r2
-                                * brdf.specular_sr_inv;
+                        let e_unit = unit_phot
+                            .electrons_per_unit_radiance(cos_cam, ch.wavelength_nm)
+                            * ch.beam.normalized_intensity(cos_emit)
+                            * cos_inc
+                            / r2
+                            * brdf.specular_sr_inv;
                         let sens = e_unit;
                         let glare_e_ms = e_unit * ch.optical_w_per_unit_drive * d;
 

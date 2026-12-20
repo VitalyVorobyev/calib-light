@@ -309,6 +309,7 @@ fn acceptance_transport_materials_radiosity_superposition_and_convergence() {
     let cam0 = &rig_in.rig.cameras[0];
     let mut unit_cam = cam0.clone();
     unit_cam.exposure_ms = 1.0;
+    let unit_phot = unit_cam.photometry();
     let w_se3_cam = cam0.world_se3_cam(&rig_in.rig.world_se3_rig);
     let cam_origin = Point3::from(w_se3_cam.translation.vector);
     let cam_rot_inv = w_se3_cam.rotation.inverse();
@@ -367,7 +368,7 @@ fn acceptance_transport_materials_radiosity_superposition_and_convergence() {
             cfg_rad.ambient_wavelength_nm,
             &rig_in.target.material,
             cam0.polarizer,
-            |cos_cam, z_m, wl_nm| unit_cam.electrons_per_unit_radiance(cos_cam, z_m, wl_nm) * 2.5,
+            |cos_cam, _, wl_nm| unit_phot.electrons_per_unit_radiance(cos_cam, wl_nm) * 2.5,
         );
         let dw_fwd = surf_w.active_diffuse_e;
         let sp_fwd = surf_w.active_specular_e;

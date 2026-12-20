@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
+use etendue_radiometry::{cosine_power_exponent, cosine_power_intensity};
 use nalgebra::{Isometry3, Point3, Rotation3, Unit, Vector3};
 use serde::{Deserialize, Serialize};
 
@@ -26,11 +27,10 @@ pub enum BeamProfile {
 }
 
 impl BeamProfile {
-    /// Cosine-power exponent `m` for `CosinePower`.
+    /// Cosine-power exponent `m` for `CosinePower`: `etendue-radiometry`'s
+    /// `cosine_power_exponent` (the width held to 1° … 179.9°).
     pub fn cosine_exponent(fwhm_deg: f64) -> f64 {
-        let half_rad = (fwhm_deg.clamp(1.0, 179.9) * 0.5).to_radians();
-        let c = half_rad.cos().clamp(1e-6, 0.999_999_9);
-        (-2.0_f64.ln() / c.ln()).max(0.0)
+        cosine_power_exponent(fwhm_deg.to_radians())
     }
 
     /// Approximate FWHM angle in radians for 3D gizmo visualization.
@@ -72,8 +72,7 @@ impl BeamProfile {
         }
         match self {
             BeamProfile::CosinePower { fwhm_deg } => {
-                let m = Self::cosine_exponent(*fwhm_deg);
-                ((m + 1.0) / (2.0 * PI)) * cos_theta.min(1.0).powf(m)
+                cosine_power_intensity(1.0, Self::cosine_exponent(*fwhm_deg), cos_theta)
             }
             BeamProfile::TabulatedPolar {
                 angles_deg,
@@ -711,24 +710,10 @@ fn build_reflector_patches(
     }
 }
 
-/// Evaluate single-source direct irradiance onto a surface point (helper used by reflector radiosity).
+/// Evaluate single-source direct irradiance onto a surface point (helper used by reflector
+/// radiosity): [`crate::radiometry::source_irradiance_at`], unoccluded.
 fn raw_source_irradiance(src: &ResolvedSource, p_world: Point3<f64>, n_world: Vector3<f64>) -> f64 {
-    let to_surf = p_world - Point3::from(src.position_world_m);
-    let r2 = to_surf.norm_squared();
-    if r2 <= 1e-12 {
-        return 0.0;
-    }
-    let dir_out = to_surf / r2.sqrt();
-    let aim = Vector3::from(src.aim_world);
-    let cos_emit = dir_out.dot(&aim);
-    if cos_emit <= 0.0 {
-        return 0.0;
-    }
-    let cos_inc = n_world.dot(&(-dir_out));
-    if cos_inc <= 0.0 {
-        return 0.0;
-    }
-    src.effective_power_w * src.beam.normalized_intensity(cos_emit) * cos_inc / r2
+    crate::radiometry::source_irradiance_at(src, p_world, n_world)
 }
 
 /// Resolve all enabled sources, optical modifiers (diffusers & 1-bounce reflectors), and opaque baffles

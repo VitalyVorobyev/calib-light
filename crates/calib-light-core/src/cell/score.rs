@@ -6,8 +6,9 @@
 //!   Cramér–Rao bound over the whole markers, what the sensor's noise does to a ring centre; κ
 //!   is the detector's
 //!   efficiency against the bound, one number for every set-up.
-//! - **Light bias** (px, per axis): the RMS of the centre shift the light's gradients cause,
-//!   after each view's affine part, which a calibration absorbs, is removed.
+//! - **Light structure** (px, per axis): the RMS of the centre shift the light's structure at
+//!   the marker scale causes ([`super::structure`]), after each view's affine part, which a
+//!   calibration absorbs, is removed.
 //! - **Light error** = `√(noise² + bias²)`: what the light adds to a ring centre's error that a
 //!   calibration cannot take out. The detector's own distortion bias, the same under any light,
 //!   is not part of it.

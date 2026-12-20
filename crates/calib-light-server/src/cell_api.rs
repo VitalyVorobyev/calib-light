@@ -1,8 +1,11 @@
 //! The cell objective over HTTP, for the studio: score one cell, and run the light search in the
 //! background with its best-so-far polled.
 //!
-//! - `POST /api/cell/score`: `{cell, station, divisions?, kappa?, structure?}` →
-//!   `{score, views, solve_ms, predict_ms, outside_validated}`.
+//! - `POST /api/cell/score`: `{cell, station, divisions?, kappa?, structure?, exposure?,
+//!   switching?, switch_margin_m?, entry_fresnel?, noise_of_found?, per_marker?}` →
+//!   `{score, views, solve_ms, predict_ms, outside_validated}`. Each view carries the exposure it
+//!   was predicted at and, with switching, the lights on for it; `per_marker` adds every
+//!   marker's levels, veil, saturation, bound and decoding chance.
 //! - `POST /api/cell/optimize/start`: `{rigs: [{name, station}], cell?, options?}` → job status.
 //! - `GET /api/cell/optimize/{job_id}`: the job status with `best` (the best so far) and, once
 //!   finished, `result`.
@@ -26,9 +29,10 @@ use calib_light_core::cell::search::{
     SearchOptions, SearchProgress, SearchResult, SearchRig, search,
 };
 use calib_light_core::cell::space::outside_validated;
+use calib_light_core::cell::switching::{Switching, predict_switched, switch_plan};
 use calib_light_core::cell::{
-    CellDocument, CellScore, EtendueStation, ScoredView, SolveOptions, SolvedCell, ViewOptions,
-    import_station, predict_volume, score,
+    CellDocument, CellScore, EtendueStation, Exposure, ScoredView, SolveOptions, SolvedCell,
+    ViewOptions, import_station, predict_volume, score,
 };
 use serde::{Deserialize, Serialize};
 
@@ -90,6 +94,30 @@ pub struct CellScoreRequest {
     pub kappa: f64,
     #[serde(default = "default_true")]
     pub structure: bool,
+    /// The exposure rule (default: the cameras' own).
+    #[serde(default = "default_exposure")]
+    pub exposure: Exposure,
+    /// Lights switched per pose or per camera (default: all on).
+    #[serde(default = "default_switching")]
+    pub switching: Switching,
+    #[serde(default = "default_switch_margin")]
+    pub switch_margin_m: f64,
+    #[serde(default)]
+    pub entry_fresnel: bool,
+    #[serde(default)]
+    pub noise_of_found: bool,
+    #[serde(default)]
+    pub per_marker: bool,
+}
+
+fn default_exposure() -> Exposure {
+    Exposure::AsGiven
+}
+fn default_switching() -> Switching {
+    Switching::Static
+}
+fn default_switch_margin() -> f64 {
+    0.030
 }
 
 fn default_divisions() -> usize {
@@ -126,16 +154,40 @@ async fn cell_score(
         let start = Instant::now();
         let options = ViewOptions {
             structure: req.structure,
+            exposure: req.exposure,
+            entry_fresnel: req.entry_fresnel,
+            noise_of_found: req.noise_of_found,
+            per_marker: req.per_marker,
             ..ViewOptions::default()
         };
-        let views = predict_volume(
-            &solved,
-            &station.cameras,
-            &station.target,
-            &station.poses,
-            station.wavelength_nm,
-            &options,
-        );
+        let views = if req.switching == Switching::Static {
+            predict_volume(
+                &solved,
+                &station.cameras,
+                &station.target,
+                &station.poses,
+                station.wavelength_nm,
+                &options,
+            )
+        } else {
+            let poses: Vec<usize> = (0..station.poses.len()).collect();
+            let on = switch_plan(
+                &station.cell,
+                &station,
+                &poses,
+                req.switching,
+                req.switch_margin_m,
+            );
+            predict_switched(
+                &station.cell,
+                &station,
+                &poses,
+                &on,
+                &options,
+                req.divisions.clamp(2, 32),
+                None,
+            )
+        };
         let predict_ms = start.elapsed().as_secs_f64() * 1e3;
         Ok(CellScoreResponse {
             score: score(&views, req.kappa, &solved),

@@ -32,6 +32,9 @@ pub const DEFAULT_KAPPA: f64 = 1.0;
 pub struct ScoredView {
     pub pose: usize,
     pub prediction: ViewPrediction,
+    /// The lights on for this view when they are switched per pose or camera (empty: all).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lights: Vec<String>,
 }
 
 /// The aggregate score.
@@ -99,6 +102,7 @@ pub fn predict_volume(
                 ScoredView {
                     pose: *i,
                     prediction,
+                    lights: Vec::new(),
                 }
             })
         })

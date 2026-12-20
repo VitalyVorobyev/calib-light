@@ -37,7 +37,9 @@
 //! exact codeword. The band is `r_o − r_i − w` wide (0.056 pitch on the station's targets), so
 //! blur takes its contrast first: `C = ΔI · mean_k [T_b(r_k) − T_w(r_k)]`. A marker decodes
 //! with probability `Φ((C − C_min)/(√2 σ_s)) · (1 − Φ(−C/(2σ_s)))¹⁶`, `σ_s` the noise of a
-//! sector mean.
+//! sector mean. **This is no longer the predictor's yield**: it made yield grow with the level,
+//! which a render at 2.5 × the exposure refuted. The predictor's chance that a marker is found is
+//! [`super::yield_model`]'s, refitted on renders; `p_detect` here is kept as a diagnostic.
 
 use std::f64::consts::{PI, SQRT_2};
 
@@ -93,7 +95,8 @@ pub struct MarkerResult {
     pub crb_px: f64,
     /// The code band's sector contrast (DN).
     pub decode_contrast_dn: f64,
-    /// Probability that the marker is decoded.
+    /// Probability that the marker is decoded under the code-band contrast model (a diagnostic:
+    /// the predictor's yield is [`super::yield_model`]'s).
     pub p_detect: f64,
     /// The 90th and 10th percentiles of the pixels within 0.6 pitch of the centre (DN).
     pub p90_dn: f64,

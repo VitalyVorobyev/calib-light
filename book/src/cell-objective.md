@@ -82,16 +82,32 @@ sampled on the four ink edges `r_e` (signs `s_e`, weights `w_e`),
 Over a view, the part of these shifts that is affine in the image is absorbed by a calibration;
 the rest is the **light structure** error.
 
-**Detectability.** ringgrid reads the code band on circles at 0.9, 1 and 1.1 of its middle
-radius, 16 sectors, and rejects a marker whose sector contrast is under 3 % of full scale. Blur
-takes the band's contrast first: `C = ΔI · mean [T_black − T_white]` on those circles. A marker
-decodes with probability `Φ((C − C_min)/(√2 σ_s)) · (1 − Φ(−C/(2σ_s)))¹⁶`.
+**Whether it is found.** The chance that a marker is found was refitted on etendue's renders
+of the soft-table arm, at its exposure and at 2.5 × it, 9974 markers (`cell::yield_model`, the
+record `docs/measurements/cell_yield_refit.md`). It is a logistic function of four things:
+
+- the **relative blur** `r = σ / (outer radius in px along the marker's most foreshortened
+  axis)`, piecewise linear with hinges at 0.16 and 0.25. Markers are found almost always below
+  r ≈ 0.15, half the time near 0.27, and never above 0.3;
+- whether the marker's paper level **clips**;
+- the **veil step** across its footprint, as a share of its white–black difference (where a
+  mirrored edge crosses it);
+- the **obliquity** of its line of sight.
+
+The level matters only through clipping and a floor of 3 % of full scale on the white–black
+difference. The decoding model this replaced (the code band keeping 3 % of full scale after
+blur, `cell::marker`, kept as a diagnostic) made the yield grow with exposure, and a render at
+2.5 × the exposure refuted that.
+
+**Where the camera sees it.** etendue's ground truth places each printed point where its
+refracted ray leaves the target's clear cover, and so does the predictor (`view::cover`).
+Projecting the print directly put the markers 2 px off (median).
 
 ## The score
 
 Over a working volume (every camera at every target pose):
 
-- **expected yield**: the share of whole markers expected to decode;
+- **expected yield**: the share of whole markers expected to be found;
 - **centre noise**: κ × the Cramér–Rao RMS over the whole markers;
 - **light structure**: the RMS of the light's centre shifts after each view's affine part;
 - **light error** = `√(noise² + structure²)`: what the light adds to a centre that a
@@ -108,7 +124,9 @@ kit; two rigs) and prints the comparison. The measured record is
 `docs/measurements/cell_objective_p29.md`. In short: levels, contrast and veil follow the
 renders; the six-camera rig's loss at the far end and the soft table's lead on both rigs are
 predicted; the three-camera rig's ranking is reproduced; the six-camera white-kit arm is not
-(the predictor ranks it second, the renders last).
+(the predictor ranks it second, the renders last). With the refitted yield model, the predicted
+share of markers found is within 3.3 points of the renders for each of the eight arms, against
+8–15 points high before. Only one arm was in the fit.
 
 ## Searching the light
 
@@ -189,4 +207,37 @@ search per seed and ranks their finalists together. The measured record is
 The server exposes the same for the studio: `POST /api/cell/score` (a cell document and an
 etendue station's files in, the score components and every view's figures out) and
 `POST /api/cell/optimize/start`, `GET /api/cell/optimize/{job_id}` (status, the best set-up so
-far, the finished result) and `POST /api/cell/optimize/{job_id}/cancel`.
+far, the finished result) and `POST /api/cell/optimize/{job_id}/cancel`. The score endpoint
+also takes the bar search's switching and exposure: `exposure` (`as_given`, `scaled`, or
+`auto` with `white_dn` and `max_ms`), `switching` (`static`, `per_pose`, `per_camera`) with
+`switch_margin_m`, `entry_fresnel`, `noise_of_found` and `per_marker`. Every view in the response
+carries the exposure it was predicted at, the lights on for it when they are switched, and with
+`per_marker` every marker's levels, veil, saturation, bound and decoding chance.
+
+## Exposure, switching and the yield against the marker pitch
+
+The predictor can also do the following:
+
+- **Choose each view's exposure** (`ViewOptions::exposure`). `Auto` sets the median paper level
+  of the markers in view (white ink plus veil, above black) to a target, 200 DN by default. It
+  lowers it until no marker clips, with the peak veil included, and stops at a ceiling (100 ms
+  by default, `DEFAULT_MAX_EXPOSURE_MS`). The camera stands still while it captures, so time
+  costs little, and ambient light is taken as cut by the band-pass filter. One frame with the
+  station light off at the working exposure checks that. Exposure buys no yield. It keeps
+  markers below clipping and lowers the noise.
+- **Weight each light by the cover's entry loss at its own incidence** (`entry_fresnel`). The
+  validated transfer uses the hemispherical average. Grazing light loses 15–40 % more than
+  that.
+- **Weight the noise by the chance of being found** (`noise_of_found`).
+- **Return every marker** (`per_marker`): pixel, levels, veil and its step, blur, scale,
+  foreshortening, obliquity, distance to the nearest emitter image, bound, and chance of being
+  found. `calib-light cell markers` writes them for a station, to fit against a rendered
+  dataset.
+- **Switch lights per pose or per camera** (`cell::switching`). A light is off for a view when
+  the camera would see it mirrored within a margin of the pattern.
+
+`calib-light cell pitch --plans <plans.json> --rigs rig6,rig3` tabulates the share and the number
+of markers found per view, and the noise-limited centre error per marker, for other pitches of
+the same display area. The e-reader shows any pattern, so the pitch is free. The table covers
+each rig's full pose plan with its own light at its present exposure; it is a table, not a
+search. The measured table, and what it cannot say, is in `docs/measurements/cell_yield_refit.md`.

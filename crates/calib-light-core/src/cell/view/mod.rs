@@ -9,15 +9,23 @@
 //! marker's precision, bias and decodability ([`super::marker`]).
 
 use etendue_optics::{BlurSettings, CameraOptics};
-use etendue_radiometry::{PrintTransfer, Readout, fresnel_reflectance, readout};
+use etendue_radiometry::PrintTransfer;
 use nalgebra::{Isometry3, Matrix2, Point2, Point3, Vector3};
 use serde::{Deserialize, Serialize};
 
+mod context;
+mod cover;
+mod exposure;
+
+pub use exposure::{DEFAULT_MAX_EXPOSURE_MS, Exposure, exposure_scale};
+
+use context::{Context, PointLight};
+
 use super::marker::{MarkerImage, RingGeometry, analyse};
-use super::solve::{SeenKind, SolvedCell};
+use super::solve::SolvedCell;
 use super::structure::{sample_offsets, structure_bias};
+use super::yield_model::{MarkerFeatures, found_probability};
 use crate::camera::CameraSpec;
-use crate::photometry::CameraPhotometry;
 
 /// A camera as the predictor needs it.
 #[derive(Debug, Clone)]
@@ -72,45 +80,50 @@ pub const VALIDATED_STEP_SHARE: f64 = 0.37;
 /// Emitter images checked for a veil step per view, at most.
 const STEP_POINTS: usize = 96;
 
-/// Veil samples per footprint radius along each diameter ([`Context::veil_step`]).
-const STEP_SAMPLES: u32 = 4;
-
-/// A field `f` (its value `centre` at `(x, y)`) over the disc of `radius_m` there, sampled along
-/// four diameters at [`STEP_SAMPLES`] points per radius: its steepest step (the largest change
-/// between neighbouring samples) and its spread (largest minus smallest).
-fn footprint_step(
-    f: &dyn Fn(f64, f64) -> f64,
-    centre: f64,
-    [x, y]: [f64; 2],
-    radius_m: f64,
-) -> (f64, f64) {
-    let (mut step, mut lo, mut hi) = (0.0_f64, centre, centre);
-    for k in 0..4 {
-        let a = std::f64::consts::FRAC_PI_4 * f64::from(k);
-        let mut last: Option<f64> = None;
-        for t in 0..=2 * STEP_SAMPLES {
-            let v = if t == STEP_SAMPLES {
-                centre
-            } else {
-                let s = radius_m * (f64::from(t) / f64::from(STEP_SAMPLES) - 1.0);
-                f(x + s * a.cos(), y + s * a.sin())
-            };
-            if let Some(u) = last {
-                step = step.max((v - u).abs());
-            }
-            last = Some(v);
-            (lo, hi) = (lo.min(v), hi.max(v));
-        }
-    }
-    (step, hi - lo)
+/// One marker's figures (with [`ViewOptions::per_marker`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MarkerPrediction {
+    /// Its index in the target's marker list.
+    pub index: usize,
+    pub pixel: [f64; 2],
+    pub whole: bool,
+    /// Paper and ink levels with the veil (DN, unblurred), and the veil (DN above black).
+    pub white_dn: f64,
+    pub black_dn: f64,
+    pub veil_dn: f64,
+    pub saturated: bool,
+    /// Its centre's Cramér–Rao bound (px, per axis; infinite when unmeasurable) and the chance
+    /// it is decoded.
+    pub crb_px: f64,
+    pub p_detect: f64,
+    /// Its blur σ (px, the lens's budget with the floor and the pixel).
+    #[serde(default)]
+    pub sigma_px: f64,
+    /// Its scale (px per m of target, the root of the projection's determinant) and its
+    /// foreshortening (the projection's least over largest singular value).
+    #[serde(default)]
+    pub scale_px_per_m: f64,
+    #[serde(default)]
+    pub aspect: f64,
+    /// The angle between its line of sight and the target's normal (degrees).
+    #[serde(default)]
+    pub obliquity_deg: f64,
+    /// The veil's steepest step across its footprint (DN, over a quarter radius), that step's
+    /// share of its white–black difference, and the veil's spread over the footprint (DN).
+    #[serde(default)]
+    pub veil_step_dn: f64,
+    #[serde(default)]
+    pub veil_step_share: f64,
+    #[serde(default)]
+    pub veil_spread_dn: f64,
+    /// Its distance (m, target frame) to the nearest point of an emitter's mirror image within
+    /// 50 mm of the pattern (infinite when there is none).
+    #[serde(default)]
+    pub mirror_distance_m: f64,
 }
 
-/// What the veil does across one marker's footprint.
-struct VeilStep {
-    step_dn: f64,
-    share: f64,
-    spread_dn: f64,
-}
+/// How far beyond the pattern the per-marker mirror-image distance looks (m).
+const MARKER_MIRROR_MARGIN_M: f64 = 0.05;
 
 /// How finely a view is sampled.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -131,6 +144,18 @@ pub struct ViewOptions {
     /// A veil step within one marker's footprint larger than this share of the marker's
     /// white–black difference makes the view a veil-step view ([`VEIL_STEP_MAX_SHARE`]).
     pub veil_step_max_share: f64,
+    /// The exposure rule.
+    pub exposure: Exposure,
+    /// Weight each light's direct irradiance by the cover's entry loss at its own incidence
+    /// instead of the diffuse mean ([`SolvedCell::direct_entry`]); off by default, which is how
+    /// the predictor was validated.
+    pub entry_fresnel: bool,
+    /// Return every marker's figures.
+    pub per_marker: bool,
+    /// The precision of the markers expected to be found: each marker's Cramér–Rao bound
+    /// weighted by its chance of being decoded (off by default, as validated: every measurable
+    /// whole marker alike).
+    pub noise_of_found: bool,
 }
 
 impl Default for ViewOptions {
@@ -142,6 +167,10 @@ impl Default for ViewOptions {
             headroom: 1.0,
             glare_margin_m: 0.0,
             veil_step_max_share: VEIL_STEP_MAX_SHARE,
+            exposure: Exposure::AsGiven,
+            entry_fresnel: false,
+            per_marker: false,
+            noise_of_found: false,
         }
     }
 }
@@ -197,6 +226,12 @@ pub struct ViewPrediction {
     /// small bright source on the pattern.
     #[serde(default)]
     pub veil_step: bool,
+    /// The exposure the view was predicted at (ms).
+    #[serde(default)]
+    pub exposure_ms: f64,
+    /// Every marker in view (with [`ViewOptions::per_marker`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<MarkerPrediction>,
 }
 
 fn median(v: &mut [f64]) -> f64 {
@@ -224,153 +259,6 @@ impl CellCamera {
     fn inside(&self, px: &[f64; 2]) -> bool {
         (-0.5..=f64::from(self.spec.width_px) - 0.5).contains(&px[0])
             && (-0.5..=f64::from(self.spec.height_px) - 0.5).contains(&px[1])
-    }
-}
-
-/// The light at one target point toward one camera.
-struct PointLight {
-    /// Electrons over the exposure of the white and black ink and of the veil.
-    white_e: f64,
-    black_e: f64,
-    veil_e: f64,
-    glare: bool,
-}
-
-struct Context<'a> {
-    cell: &'a SolvedCell,
-    photometry: CameraPhotometry,
-    readout: Readout,
-    exposure_s: f64,
-    wavelength_nm: f64,
-    transfer: PrintTransfer,
-    print: PrintModel,
-    eye: Point3<f64>,
-    normal: Vector3<f64>,
-    station_se3_target: Isometry3<f64>,
-    /// The walls' return on the lattice, row by row, and its rectangle.
-    lattice: Vec<f64>,
-    shade: Vec<f64>,
-    n: usize,
-    rect: [f64; 4],
-}
-
-impl Context<'_> {
-    fn returned(&self, x: f64, y: f64) -> f64 {
-        let [x0, y0, x1, y1] = self.rect;
-        let last = (self.n - 1) as f64;
-        let g = |v: f64, a: f64, b: f64| ((v - a) / (b - a)).clamp(0.0, 1.0) * last;
-        let (gx, gy) = (g(x, x0, x1), g(y, y0, y1));
-        let (i, j) = ((gx as usize).min(self.n - 2), (gy as usize).min(self.n - 2));
-        let (fx, fy) = (gx - i as f64, gy - j as f64);
-        let e = |i: usize, j: usize| self.lattice[j * self.n + i];
-        (e(i, j) * (1.0 - fx) + e(i + 1, j) * fx) * (1.0 - fy)
-            + (e(i, j + 1) * (1.0 - fx) + e(i + 1, j + 1) * fx) * fy
-    }
-
-    /// The light at target point `(x, y)` toward the camera; with `pupil` (the entrance pupil's
-    /// two half-axes in the station frame) the veil is the mean over four points of its rim.
-    fn light(
-        &self,
-        x: f64,
-        y: f64,
-        pixel: [f64; 2],
-        pupil: Option<[Vector3<f64>; 2]>,
-    ) -> PointLight {
-        let p = self.station_se3_target * Point3::new(x, y, 0.0);
-        let e = self.cell.direct(&p, &self.normal) + self.returned(x, y);
-        let to_eye = self.eye - p;
-        let cos_v = (to_eye.dot(&self.normal) / to_eye.norm()).clamp(0.0, 1.0);
-        let lw = self.print.white * e / std::f64::consts::PI
-            * self.transfer.factor(self.print.white, cos_v);
-        let lb = self.print.black * e / std::f64::consts::PI
-            * self.transfer.factor(self.print.black, cos_v);
-        let (veil, glare) = self.mirrored(&p, cos_v, pupil);
-        let k = self
-            .photometry
-            .electrons_per_unit_radiance_at(pixel, self.wavelength_nm);
-        PointLight {
-            white_e: lw * k,
-            black_e: lb * k,
-            veil_e: veil * k,
-            glare,
-        }
-    }
-
-    /// The radiance the cover mirrors toward the camera at the station point `p` of the print
-    /// (`cos_v` the view's cosine there), and whether an emitter is in it; with `pupil`, the mean
-    /// over four points of the pupil's rim.
-    fn mirrored(
-        &self,
-        p: &Point3<f64>,
-        cos_v: f64,
-        pupil: Option<[Vector3<f64>; 2]>,
-    ) -> (f64, bool) {
-        let Some([index, thickness]) = self.print.cover else {
-            return (0.0, false);
-        };
-        let top = p + self.normal * thickness;
-        let eyes: Vec<Point3<f64>> = match pupil {
-            None => vec![self.eye],
-            Some([a, b]) => vec![self.eye + a, self.eye - a, self.eye + b, self.eye - b],
-        };
-        let (mut sum, mut glare) = (0.0, false);
-        for eye in &eyes {
-            let d = (top - eye).normalize();
-            let r = d - self.normal * (2.0 * d.dot(&self.normal));
-            let (radiance, kind) = self.cell.seen_shaded(&top, &r, Some(&self.shade));
-            sum += radiance;
-            glare |= kind == SeenKind::Emitter && radiance > 0.0;
-        }
-        (
-            fresnel_reflectance(cos_v, index) * sum / eyes.len() as f64,
-            glare,
-        )
-    }
-
-    /// The veil's electrons at target point `(x, y)` through the pupil (as [`Self::light`]'s).
-    fn veil_e(&self, x: f64, y: f64, pixel: [f64; 2], pupil: [Vector3<f64>; 2]) -> f64 {
-        let p = self.station_se3_target * Point3::new(x, y, 0.0);
-        let to_eye = self.eye - p;
-        let cos_v = (to_eye.dot(&self.normal) / to_eye.norm()).clamp(0.0, 1.0);
-        let k = self
-            .photometry
-            .electrons_per_unit_radiance_at(pixel, self.wavelength_nm);
-        self.mirrored(&p, cos_v, Some(pupil)).0 * k
-    }
-
-    /// The veil over the footprint (radius `radius_m`) of a marker centred at `(x, y)`, sampled
-    /// along four diameters at a quarter of the radius: its steepest step (the largest change
-    /// between neighbouring samples, DN), that step's share of the marker's white–black
-    /// difference there, and its spread over the whole footprint (DN).
-    fn veil_step(
-        &self,
-        [x, y]: [f64; 2],
-        radius_m: f64,
-        pixel: [f64; 2],
-        pupil: [Vector3<f64>; 2],
-    ) -> VeilStep {
-        let c = self.light(x, y, pixel, Some(pupil));
-        let contrast = self.dn(c.white_e + c.veil_e) - self.dn(c.black_e + c.veil_e);
-        let centre = self.dn(c.veil_e);
-        let veil = |px: f64, py: f64| self.dn(self.veil_e(px, py, pixel, pupil));
-        let (step, spread) = footprint_step(&veil, centre, [x, y], radius_m);
-        VeilStep {
-            step_dn: step,
-            // A clipped or contrastless marker counts its step against one DN.
-            share: step / contrast.max(1.0),
-            spread_dn: spread,
-        }
-    }
-
-    fn dn(&self, electrons: f64) -> f64 {
-        readout(electrons, self.exposure_s, &self.readout).mean_dn
-    }
-
-    fn variance(&self, level_dn: f64) -> f64 {
-        let k = self.readout.gain_dn_per_e;
-        let dark = self.readout.dark_current_e_per_s * self.exposure_s;
-        let signal = ((level_dn - self.readout.black_level_dn) / k - dark).max(0.0);
-        readout(signal, self.exposure_s, &self.readout).variance_dn2
     }
 }
 
@@ -426,11 +314,20 @@ pub fn predict_view(
         Some([index, _]) => PrintTransfer::covered(index),
         None => PrintTransfer::bare(),
     };
-    let ctx = Context {
+    let entry = match (options.entry_fresnel, target.print.cover) {
+        (true, Some([index, _])) => Some([
+            index,
+            1.0 - etendue_radiometry::fresnel_hemispherical_reflectance(index),
+        ]),
+        _ => None,
+    };
+    let mut ctx = Context {
         cell,
         photometry: camera.spec.photometry(),
         readout: camera.spec.readout(),
         exposure_s: camera.spec.exposure_ms * 1e-3,
+        e_scale: 1.0,
+        entry,
         wavelength_nm,
         transfer,
         print: target.print,
@@ -445,8 +342,19 @@ pub fn predict_view(
     let max_dn = ctx.readout.max_dn();
     let settings =
         BlurSettings::new(wavelength_nm * 1e-9).with_floor_sigma_px(camera.floor_sigma_px);
+    // A point on the cover's top (target frame `(x, y)`), and a printed point where the camera
+    // sees it through the cover (as etendue's ground truth places it).
+    let thickness = target.print.cover.map_or(0.0, |c| c[1]);
     let project_target = |x: f64, y: f64| {
-        camera.project(&(cam_se3_station * (station_se3_target * Point3::new(x, y, 0.0))))
+        camera.project(&(cam_se3_station * (station_se3_target * Point3::new(x, y, thickness))))
+    };
+    let eye_target = station_se3_target.inverse_transform_point(&eye);
+    let through_cover = |x: f64, y: f64| match target.print.cover {
+        Some([index, t]) => cover::exit_point(&eye_target, [x, y], index, t),
+        None => Point3::new(x, y, 0.0),
+    };
+    let project_print = |x: f64, y: f64| {
+        camera.project(&(cam_se3_station * (station_se3_target * through_cover(x, y))))
     };
     let pupil = {
         let radius = 0.5e-3 * camera.spec.focal_length_mm.value / camera.spec.f_number.value;
@@ -468,23 +376,37 @@ pub fn predict_view(
     let (mut crb2, mut bias2, mut weight) = (0.0, 0.0, 0.0);
     let mut affine_rows: Vec<([f64; 2], [f64; 2], f64)> = Vec::new();
     let (mut saturated, mut glare_n) = (0usize, 0usize);
-    for m in target.markers.iter().step_by(options.stride.max(1)) {
+    // The geometry and the light of every marker in view, at the camera's own exposure.
+    struct Seen {
+        index: usize,
+        m: [f64; 2],
+        px: [f64; 2],
+        jac: Matrix2<f64>,
+        scale: f64,
+        whole: bool,
+        sigma: f64,
+        light: PointLight,
+    }
+    let mut seen: Vec<Seen> = Vec::new();
+    let step = options.stride.max(1);
+    for (index, m) in target.markers.iter().enumerate().step_by(step) {
+        let m = *m;
         let p = station_se3_target * Point3::new(m[0], m[1], 0.0);
         if (eye - p).dot(&normal) <= 0.0 {
             continue;
         }
         let p_cam = cam_se3_station * p;
-        let Some(px) = camera.project(&p_cam).filter(|px| camera.inside(px)) else {
+        let Some(px) = project_print(m[0], m[1]).filter(|px| camera.inside(px)) else {
             continue;
         };
         out.visible += 1;
         // The projection's Jacobian (px per m of target), by central differences.
         let d = 2e-4;
         let (Some(xp), Some(xm), Some(yp), Some(ym)) = (
-            project_target(m[0] + d, m[1]),
-            project_target(m[0] - d, m[1]),
-            project_target(m[0], m[1] + d),
-            project_target(m[0], m[1] - d),
+            project_print(m[0] + d, m[1]),
+            project_print(m[0] - d, m[1]),
+            project_print(m[0], m[1] + d),
+            project_print(m[0], m[1] - d),
         ) else {
             continue;
         };
@@ -510,7 +432,42 @@ pub fn predict_view(
             .blur
             .blur_budget(&p_mech, &settings)
             .map_or(4.0, |b| b.sigma_px());
-        let c = ctx.light(m[0], m[1], px, None);
+        let light = ctx.light(m[0], m[1], px, None);
+        seen.push(Seen {
+            index,
+            m,
+            px,
+            jac,
+            scale,
+            whole,
+            sigma,
+            light,
+        });
+    }
+    // The exposure: DN above black are linear in the exposure time (signal and dark current
+    // alike) until they clip.
+    let e_scale = {
+        let gain = ctx.readout.gain_dn_per_e;
+        let dark = ctx.readout.dark_current_e_per_s * ctx.exposure_s;
+        let mut paper: Vec<f64> = seen
+            .iter()
+            .map(|s| gain * (s.light.white_e + s.light.veil_e + dark))
+            .collect();
+        let top =
+            (ctx.readout.max_dn() - 1.0) / options.headroom.max(1.0) - ctx.readout.black_level_dn;
+        exposure_scale(options.exposure, &mut paper, top, camera.spec.exposure_ms)
+    };
+    ctx.e_scale = e_scale;
+    ctx.exposure_s = camera.spec.exposure_ms * 1e-3 * e_scale;
+    out.exposure_ms = camera.spec.exposure_ms * e_scale;
+    for s in &seen {
+        let c = PointLight {
+            white_e: s.light.white_e * e_scale,
+            black_e: s.light.black_e * e_scale,
+            veil_e: s.light.veil_e * e_scale,
+            glare: s.light.glare,
+        };
+        let (m, px, jac, sigma, whole) = (s.m, s.px, s.jac, s.sigma, s.whole);
         let black_level = ctx.readout.black_level_dn;
         let (w0, b0, v0) = (
             ctx.dn(c.white_e) - black_level,
@@ -520,15 +477,33 @@ pub fn predict_view(
         let white_dn = ctx.dn(c.white_e + c.veil_e);
         let black_dn = ctx.dn(c.black_e + c.veil_e);
         let image = MarkerImage {
-            scale_px_per_m: scale,
+            scale_px_per_m: s.scale,
             sigma_px: sigma,
             white_dn,
             black_dn,
         };
         let res = analyse(&target.rings, &image, &|l| ctx.variance(l), max_dn);
+        // The chance it is found (`yield_model`): its blur against its own size, clipping, the
+        // veil's step across it and the obliquity; not its level.
+        let step = ctx.veil_step(m, target.rings.outer_ink_m(), px, pupil);
+        let point = station_se3_target * Point3::new(m[0], m[1], 0.0);
+        let obliquity_deg = (eye - point)
+            .normalize()
+            .dot(&normal)
+            .clamp(-1.0, 1.0)
+            .acos()
+            .to_degrees();
+        let sv = jac.svd(false, false).singular_values;
+        let p_found = found_probability(&MarkerFeatures {
+            relative_blur: sigma / (sv.min() * target.rings.outer_radius_m).max(1e-12),
+            clipped: white_dn >= max_dn,
+            veil_step_share: step.share,
+            obliquity_deg,
+            contrast_share: (white_dn - black_dn) / max_dn,
+        });
         if whole {
             out.whole += 1;
-            out.expected_found += res.p_detect;
+            out.expected_found += p_found;
         }
         whites.push(res.p90_dn);
         blacks.push(res.p10_dn);
@@ -536,20 +511,45 @@ pub fn predict_view(
         inks_w.push(w0 + v0);
         inks_b.push(b0 + v0);
         sigmas.push(sigma);
-        if white_dn * options.headroom >= max_dn {
+        let clipped = white_dn * options.headroom >= max_dn;
+        if clipped {
             saturated += 1;
         }
         if c.glare {
             glare_n += 1;
+        }
+        if options.per_marker {
+            out.markers.push(MarkerPrediction {
+                sigma_px: sigma,
+                scale_px_per_m: s.scale,
+                aspect: sv.min() / sv.max().max(1e-12),
+                obliquity_deg,
+                veil_step_dn: step.step_dn,
+                veil_step_share: step.share,
+                veil_spread_dn: step.spread_dn,
+                mirror_distance_m: f64::INFINITY,
+                index: s.index,
+                pixel: px,
+                whole,
+                white_dn,
+                black_dn,
+                veil_dn: v0,
+                saturated: clipped,
+                crb_px: res.crb_px,
+                p_detect: if whole { p_found } else { 0.0 },
+            });
         }
         // Precision over the whole markers, each alike: the same set under every light, so that
         // set-ups compare on the light and not on which markers they lose.
         // A clipped marker is counted in the saturation share, not in the precision (its bound
         // says nothing about a clipped fit); one without contrast is lost.
         let measurable = whole && res.crb_px.is_finite() && white_dn < max_dn;
+        // With `noise_of_found`, each marker weighs by its chance of being decoded: a marker
+        // that is lost adds to the lost yield, not to the noise.
+        let w = if options.noise_of_found { p_found } else { 1.0 };
         if measurable && !options.structure {
-            crb2 += res.crb_px * res.crb_px;
-            weight += 1.0;
+            crb2 += w * res.crb_px * res.crb_px;
+            weight += w;
         } else if measurable {
             // The paper level (the white ink and the veil) on the edge circles, the veil seen
             // through the pupil's extent (the camera's defocus of the mirrored cell).
@@ -561,9 +561,9 @@ pub fn predict_view(
                 })
                 .collect();
             let bias = structure_bias(&target.rings, &jac, sigma, white_dn - black_dn, &values);
-            crb2 += res.crb_px * res.crb_px;
-            bias2 += (bias[0].powi(2) + bias[1].powi(2)) / 2.0;
-            weight += 1.0;
+            crb2 += w * res.crb_px * res.crb_px;
+            bias2 += w * (bias[0].powi(2) + bias[1].powi(2)) / 2.0;
+            weight += w;
             affine_rows.push((px, bias, 1.0));
         }
     }
@@ -613,6 +613,23 @@ pub fn predict_view(
         if !images.is_empty() {
             glare_n = glare_n.max(1);
         }
+        if options.per_marker {
+            let near = super::glare::mirror_images(
+                cell,
+                &eye,
+                station_se3_target,
+                thickness,
+                extent,
+                MARKER_MIRROR_MARGIN_M,
+            );
+            for mk in &mut out.markers {
+                let m = target.markers[mk.index];
+                mk.mirror_distance_m = near
+                    .iter()
+                    .map(|q| (q[0] - m[0]).hypot(q[1] - m[1]))
+                    .fold(f64::INFINITY, f64::min);
+            }
+        }
         let footprint = target.rings.outer_ink_m();
         let stride = images.len().div_ceil(STEP_POINTS).max(1);
         for q in images.iter().step_by(stride) {
@@ -631,7 +648,7 @@ pub fn predict_view(
     }
     out.glare = glare_n > 0;
     out.glare_share = glare_n as f64 / count;
-    if weight > 0.0 {
+    if weight > 1e-9 {
         out.crb_rms_px = (crb2 / weight).sqrt();
         out.bias_rms_px = (bias2 / weight).sqrt();
         out.bias_after_affine_px = affine_residual(&affine_rows);
@@ -666,23 +683,4 @@ fn affine_residual(rows: &[([f64; 2], [f64; 2], f64)]) -> f64 {
         }
     }
     (ss / (2.0 * wsum)).sqrt()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::footprint_step;
-
-    #[test]
-    fn a_ramp_spreads_but_does_not_step_and_an_edge_steps() {
-        let r = 0.0024;
-        // A soft table seen at grazing incidence: 110 DN across the footprint, no edge.
-        let ramp = |x: f64, _: f64| 55.0 + 110.0 * x / (2.0 * r);
-        let (step, spread) = footprint_step(&ramp, ramp(0.0, 0.0), [0.0, 0.0], r);
-        assert!((spread - 110.0).abs() < 1e-9);
-        assert!((step - 110.0 / 8.0).abs() < 1e-9);
-        // A hard edge of 50 DN through the footprint: the whole of it in one step.
-        let edge = |x: f64, _: f64| if x > 0.3 * r { 50.0 } else { 0.0 };
-        let (step, spread) = footprint_step(&edge, 0.0, [0.0, 0.0], r);
-        assert_eq!((step, spread), (50.0, 50.0));
-    }
 }

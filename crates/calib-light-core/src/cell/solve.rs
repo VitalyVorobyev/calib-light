@@ -333,6 +333,21 @@ impl SolvedCell {
             .sum()
     }
 
+    /// [`Self::direct`] with the cover's entry loss at each light's incidence
+    /// ([`Source::irradiance_entry`]).
+    pub fn direct_entry(
+        &self,
+        p: &Point3<f64>,
+        normal: &Vector3<f64>,
+        index: f64,
+        t_mean: f64,
+    ) -> f64 {
+        self.sources
+            .iter()
+            .map(|(_, s)| s.irradiance_entry(p, normal, index, t_mean))
+            .sum()
+    }
+
     /// The irradiance (W/m²) the walls and the discs return to an element at `p` with unit
     /// `normal` (station frame); 0 in an open room without discs.
     pub fn returned(&self, p: &Point3<f64>, normal: &Vector3<f64>) -> f64 {

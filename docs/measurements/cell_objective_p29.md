@@ -1,5 +1,11 @@
 # Cell objective against etendue's rendered P29 arms
 
+> **2026-12-20.** The yield model in this record (the code-band contrast) has been replaced by a
+> model refitted on renders, and the predictor now places markers where they are seen through
+> the cover. The predicted yields below are the old model's. See
+> `docs/measurements/cell_yield_refit.md`: with the new model the predicted share of markers
+> found is within 3.3 points of the renders for each arm.
+
 Measured at calib-light commit `5b60c959b275b7f129af219adccae52e8f9c9ea0` (etendue leaf crates
 at `d95ad1969dca7343c630cc89bbf65b7cc28abab4`), radiosity 16 divisions, 2.2 s for all eight
 arm-rigs on a laptop (solve 0.2–0.3 s per cell, 17–140 ms per volume of views; 8 divisions

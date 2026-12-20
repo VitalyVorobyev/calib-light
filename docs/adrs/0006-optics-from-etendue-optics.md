@@ -148,5 +148,6 @@ rest, and etendue reads calib-light's results only as versioned documents.
 8. **Pins.** Both leaves come from one etendue revision, bumped together, until they are on
    crates.io; then the release.
 
-The expected consequences were measured before and after on the station rankings; the numbers are
-in `docs/station_design_report.md` (§12).
+The expected consequences were measured before and after on the nominal-rig station ranking and
+the volume study (the real-rig joint ranking was not re-run); the numbers are in
+`docs/station_design_report.md` (§12).

@@ -341,7 +341,88 @@ cargo run --release -p calib-light-cli -- station-design --variants --target-exp
 The second seed: `--sensors <six-camera ring only> --seed 12`. Without `--rig` a sensor uses its
 nominal rig.
 
-## 12. Limits
+## 12. Light transport from `etendue-radiometry`: before → after
+
+Calib-light's light-transport and readout formulas moved to `etendue-radiometry` (ADR 0006
+amendment, etendue ADR 0013) in commit `6b7a46f`. The numbers above (Sections 1–9) are from
+the code before that commit. The same commands were run with the binary before (`origin/main`
+at `8d9297f`) and after (`6b7a46f`); aggregates only. Expected movements, from etendue ADR 0013's
+migration list:
+- the e-ink material's cover (`LayeredDielectric`) was 1.8–2.3× too bright;
+- the bare and air-gap panels were 15 % too bright (the ink's glossy front was missing);
+- the Schlick form of Smith masking was low (×0.60 at 60°/60°);
+- the SNR left out the dark current;
+- the camera equation took the magnification at the target, not the working f-number at the
+  focus setting (2.8 % more electrons at f = 8 mm, focus 0.15 m, target 0.20 m);
+- mirror points move from the ink plane to the cover's top face (about 2 mm).
+
+**The real-rig joint ranking (Section 1) was not re-run.** The tables below are the nominal rigs
+(Section 11's second command) and the volume study.
+
+**Nominal rigs, one station × three sensors** (joint loss %, worst sensor six-camera ring in
+every row; electrical W for 20 ms target frames):
+
+| panel | station | before: loss (rank) | after: loss (rank) | W before → after |
+|---|---|---|---|---|
+| clear | soft table r 90 … 740, 525 nm | 2.7 (1) | 3.2 (2) | 72 → 75 |
+| clear | table r 90 … 250, crossed polarisers | 2.8 (2) | 3.1 (1) | 334 → 348 |
+| clear | ring of 24 LEDs, r 200 | 3.5 (3) | 3.5 (3) | 9 → 9 |
+| clear | soft table r 90 … 350 | 5.5 (4) | 4.9 (4) | 39 → 40 |
+| anti-glare | crossed polarisers / 740 at 525 nm / 350 / ring | 2.4 / 2.7 / 3.3 / 19.3 | 2.6 / 3.0 / 3.8 / 18.6 | 345 / 72 / 42 / 9 → 359 / 77 / 44 / 9 |
+| air gap | crossed polarisers / 740 at 525 nm / 350 / ring | 2.5 / 3.7 / 6.7 / 19.6 | 3.1 / 3.6 / 7.3 / 18.5 | 166 / 38 / 16 / 5 → 184 / 42 / 18 / 5 |
+
+- The order is unchanged on the anti-glare and air-gap panels.
+- On the clear panel, the top two swap by 0.1 points. That is well below the noise of about a
+  point (Section 4), so the winner is not resolved, as before.
+- Power rises 3–4 % on the bonded panel. That comes from the camera equation; the bonded
+  panel's diffuse transfer is unchanged. Power rises about 10 % over an air gap, from the ink's
+  glossy front.
+- The committed station documents in `docs/assets/station_design/` are regenerated with the
+  new code. Their emitter power and predicted levels follow the new camera equation, panel
+  transfer and readout; the old ones were reproduced byte for byte by the old binary.
+
+**Volume study** (`volume-study --candidates extended --sample-grid 17`, real rigs). Severe and
+degraded shares are in %, worst target and sensor:
+
+| candidate / policy | before: rank, severe, degraded | after: rank, severe, degraded |
+|---|---|---|
+| T1 table n16 m3 r400 / per-camera (upper bound) | 1, 0.0, 0.3 | 1, 0.1, 1.3 |
+| T1 table n12 m2 r350 / per-camera (upper bound) | 3, 0.1, 1.1 | 2, 0.2, 3.4 |
+| H1 table n8 m2 r350 + rim / all on (top single shot before) | 4, 0.4, 5.5 | 12, 5.7, 8.1 |
+| recommended table 8×3 r350 / balanced oracle (top single shot after) | 6, 0.4, 2.4 | 6, 3.2, 9.3 |
+| recommended table 8×3 r350 / all on | 10, 0.5, 6.9 | 14, 5.9, 9.4 |
+| T0 single-channel table r350 / all on | 11, 0.5, 7.1 | 17, 5.9, 9.4 |
+| crossed-polariser table n16 r400 / all on | 28, 8.2, 19.1 | 22, 8.6, 19.1 |
+| bowl with side wall h34 / all on | 38, 23.2, 12.1 | 39, 31.3, 11.9 |
+| direct ring r160 / all on | 56, 42.2, 28.4 | 60, 47.1, 25.7 |
+
+- The volume study's e-ink material is the `LayeredDielectric` cover. Its diffuse light falls to
+  ×0.53–0.56 while its specular rises ×1.02–1.09 (exact Smith). The glare-to-diffuse ratio
+  roughly doubles, and the CNR at a fixed well fill drops.
+- The severe shares of the leading single-shot designs rise from about 0.5 % to 3–6 %. The top
+  single-shot design changes from the table with a rim (all on) to the recommended 8 × 3 table
+  (balanced oracle).
+- **The severity limits (Section 2.2 of `volume_study_report.md`: CNR 31.6, GDR 1.77, …) were
+  fitted on detector runs under the old cover model. They must be refitted before this
+  ranking is trusted.**
+
+**Still calib-light's, awaiting the leaf:**
+- C3: polarisers.
+- C6: the revolved emitter family beyond a flat ring without windows, sectors or overlapping
+  ramps.
+- C7: the anti-glare lobe (Gaussian, not GGX).
+- C8: radiosity on arbitrary patches. The box solver does not fit an annular station, so its
+  12-sweep cap stays.
+- The air-gap plate's specular reflectance and transmittance per direction (the leaf keeps
+  `plate` private).
+- A coated cover top face (`ar_reflectance_scale` now scales the specular reflection only).
+- A print transfer for directional light in (the leaf's assumes diffuse light).
+
+**Bonded panels take no ink front**, pending an etendue decision on `PrintTransfer::with_front`
+under a bonded cover. It charges the 1.57/1.5 interface its hemispherical reflectance: 1.3 % a
+pass, not "a few 1e-4" as its documentation says, which makes the ink 2.8 % darker at ρ = 0.2.
+
+## 13. Limits
 
 - **Synthetic detector results**, one noise realisation per view: they rank stations under one
   image model; differences below about a point are noise (Section 4).

@@ -32,6 +32,7 @@ chess-corners = { version = "=2.1.1", default-features = false }
 etendue-optics = { git = "https://github.com/VitalyVorobyev/etendue", rev = "d95ad1969dca7343c630cc89bbf65b7cc28abab4" }
 etendue-radiometry = { git = "https://github.com/VitalyVorobyev/etendue", rev = "d95ad1969dca7343c630cc89bbf65b7cc28abab4" }
 clap = { version = "4", features = ["derive"] }
+libm = "0.2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 microlp = "0.8"
 nalgebra = { version = "0.34", features = ["serde-serialize"] }

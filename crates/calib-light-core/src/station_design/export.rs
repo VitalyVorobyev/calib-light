@@ -13,7 +13,8 @@ use super::rigs::DesignRig;
 use crate::geometry::Pose3;
 
 /// Version of [`StationDocument`].
-pub const STATION_DOCUMENT_VERSION: u32 = 1;
+/// Version 2 adds the optional `cell` (version 1 documents read unchanged).
+pub const STATION_DOCUMENT_VERSION: u32 = 2;
 
 /// The station frame, spelled out for the reader of the document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -129,6 +130,10 @@ pub struct StationDocument {
     pub pose_levels: Vec<NamedPoseLevels>,
     /// What the numbers rest on.
     pub assumptions: Vec<String>,
+    /// The cell around the station (enclosure, discs, absorbers, free lights), for the cell
+    /// objective ([`crate::cell`]); absent for a station judged without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<crate::cell::CellDocument>,
 }
 
 impl StationDesign {
@@ -225,6 +230,7 @@ pub fn station_document(
         exposures,
         pose_levels,
         assumptions,
+        cell: None,
     }
 }
 

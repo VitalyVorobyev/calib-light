@@ -12,8 +12,10 @@ description = "Radiometric illumination, camera rig, and calibration target simu
 [dependencies]
 calib-light-physics = { workspace = true }
 calib-targets = { workspace = true }
+etendue-optics = { workspace = true }
 etendue-radiometry = { workspace = true }
 image = { workspace = true }
+libm = { workspace = true }
 microlp = { workspace = true }
 nalgebra = { workspace = true }
 rand = { workspace = true }

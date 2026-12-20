@@ -2440,12 +2440,53 @@ export interface CellViewPrediction {
   veil_spread_dn: number;
   /** `veil_step_share` above the limit: a glint, a hard edge, a small bright source. */
   veil_step: boolean;
+  /** The exposure the view was predicted at (ms). */
+  exposure_ms: number;
+  /** Every marker in view (with `per_marker`). */
+  markers?: CellMarkerPrediction[];
+}
+
+/** One marker's figures (DN unblurred; the veil above black). */
+export interface CellMarkerPrediction {
+  index: number;
+  pixel: [number, number];
+  whole: boolean;
+  white_dn: number;
+  black_dn: number;
+  veil_dn: number;
+  saturated: boolean;
+  /** Its centre's Cramér–Rao bound (px per axis; null when unmeasurable). */
+  crb_px: number | null;
+  /** The chance it is found (relative blur, clipping, veil step, obliquity). */
+  p_detect: number;
+  sigma_px: number;
+  scale_px_per_m: number;
+  /** Least over largest singular value of the projection (foreshortening). */
+  aspect: number;
+  obliquity_deg: number;
+  veil_step_dn: number;
+  veil_step_share: number;
+  veil_spread_dn: number;
+  /** Distance to the nearest emitter mirror image (m; null when none within 50 mm). */
+  mirror_distance_m: number | null;
 }
 
 export interface CellScoredView {
   pose: number;
   prediction: CellViewPrediction;
+  /** The lights on for this view when they are switched (absent: all). */
+  lights?: string[];
 }
+
+/** How a view's exposure is set. */
+export type CellExposure =
+  | { type: "as_given" }
+  | { type: "scaled"; scale: number }
+  /** Per view: the median paper level at `white_dn` above black, no marker clipping, at most `max_ms`. */
+  | { type: "auto"; white_dn: number; max_ms: number };
+
+/** Lights switched off where a camera would see them mirrored over the pattern. */
+export type CellSwitching = "static" | "per_pose" | "per_camera";
 
 export interface CellScore {
   views: number;
@@ -2483,6 +2524,14 @@ export interface CellScoreRequest {
   divisions?: number;
   kappa?: number;
   structure?: boolean;
+  exposure?: CellExposure;
+  switching?: CellSwitching;
+  switch_margin_m?: number;
+  /** The cover's entry loss at each light's own incidence. */
+  entry_fresnel?: boolean;
+  /** Noise of the markers expected to be found (bounds weighted by the decoding chance). */
+  noise_of_found?: boolean;
+  per_marker?: boolean;
 }
 
 export interface CellScoreResponse {

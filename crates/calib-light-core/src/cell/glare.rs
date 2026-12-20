@@ -79,6 +79,25 @@ pub fn mirror_images(
     extent: [f64; 4],
     margin: f64,
 ) -> Vec<[f64; 2]> {
+    source_images(
+        cell.sources(),
+        eye,
+        station_se3_target,
+        thickness,
+        extent,
+        margin,
+    )
+}
+
+/// [`mirror_images`] of the lights `sources` (one light, to tell which to switch off).
+pub fn source_images<'a>(
+    sources: impl IntoIterator<Item = &'a Source>,
+    eye: &Point3<f64>,
+    station_se3_target: &Isometry3<f64>,
+    thickness: f64,
+    extent: [f64; 4],
+    margin: f64,
+) -> Vec<[f64; 2]> {
     let n = station_se3_target.rotation * Vector3::z();
     let top = station_se3_target * Point3::new(0.0, 0.0, thickness);
     let [x0, y0, x1, y1] = extent;
@@ -112,7 +131,7 @@ pub fn mirror_images(
             && local.y <= y1 + margin;
         (inside && shines(&(hit - p).normalize())).then_some([local.x, local.y])
     };
-    for s in cell.sources() {
+    for s in sources {
         match s {
             Source::Leds(leds) => out.extend(
                 leds.iter()

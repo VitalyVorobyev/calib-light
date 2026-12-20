@@ -1,5 +1,28 @@
 # Illumination concepts: a first-principles comparison before tuning
 
+> **Correction, 2026-12-20.** A render refuted this study's central claim (that the station is
+> under-exposed and a perfect light would find 99 % of the six-camera rig's markers at 200 DN).
+> The soft-table arm was rendered again at 2.5 × its exposure. In the views where nothing
+> clipped, white rose from 69 to 171 DN and the share of markers found did not move (87 % →
+> 86 %). Where something clipped, the markers were lost.
+>
+> The decoding model this study rests on (a marker is read when its code band keeps 3 % of full
+> scale after blur) was wrong about the level, and it has been replaced by a model refitted on
+> the renders (`docs/measurements/cell_yield_refit.md`). Yield follows the blur relative to the
+> marker's size, plus clipping, a veil step and the obliquity. Exposure buys none.
+>
+> For these rigs and this target, the soft table at its present exposure is at the illumination
+> ceiling. Its mirror image costs about 1–3 points of the yield in the 24° views and at most about
+> 1.5 points overall. The dark-field bar search built on this study was stopped for that reason.
+>
+> What still stands:
+> - the mirror map (section 3: which lights the cover mirrors into the cameras);
+> - the ranking of the poor options (the white cell and its variants are the line to stop);
+> - precision is not an illumination problem;
+> - per-pose exposure is worth having, but only to stay below clipping.
+>
+> Section 2's ceiling and the "short of photons" conclusion do not stand.
+
 **In short.** The soft table is a reasonable light and nothing found here says it was a wrong
 design: at the level it was rendered at, it finds as many markers as a perfect light would, and
 its centre error is at the detector's own floor. But two things were not looked at before

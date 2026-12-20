@@ -1,6 +1,7 @@
 //! `cell` command: a station's light judged on the light field (the book's *Cell objective*
 //! chapter). `validate` checks the predictor against etendue's rendered arms; `optimize`
-//! searches the lights.
+//! searches the lights; `pitch` tabulates the yield for other marker pitches; `markers` writes
+//! every marker's figures.
 
 use std::fs;
 use std::path::PathBuf;
@@ -38,11 +39,77 @@ pub enum CellCommand {
     /// The free light search on the validated objective (yield and centre noise; the structure
     /// term is a diagnostic only), ranked finalists written as station documents.
     Optimize(crate::cell_optimize::OptimizeArgs),
+    /// The share and number of markers found per view and the centre noise for other marker
+    /// pitches of the same display area, over each rig's full pose plan with its own light.
+    Pitch(crate::cell_pitch::PitchArgs),
+    /// Every marker of every view of an etendue station as the predictor sees it (levels, veil
+    /// and its step, blur, foreshortening, mirror images, bound, decoding chance), as JSON: for
+    /// fitting the yield against a rendered dataset of the same station.
+    Markers {
+        #[arg(long)]
+        scene: PathBuf,
+        #[arg(long)]
+        scenario: PathBuf,
+        #[arg(long)]
+        photometric: PathBuf,
+        #[arg(long)]
+        robot_meshes: Option<PathBuf>,
+        #[arg(long, default_value_t = 16)]
+        divisions: usize,
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 pub fn run(args: CellArgs) -> Result<()> {
     match args.command {
         CellCommand::Optimize(a) => crate::cell_optimize::run(a)?,
+        CellCommand::Pitch(a) => crate::cell_pitch::run(a)?,
+        CellCommand::Markers {
+            scene,
+            scenario,
+            photometric,
+            robot_meshes,
+            divisions,
+            out,
+        } => {
+            use calib_light_core::cell::plan::{height_m, tilt_deg};
+            use calib_light_core::cell::{
+                SolveOptions, SolvedCell, ViewOptions, import_station, predict_volume,
+            };
+            let st = import_station(&scene, &scenario, &photometric, robot_meshes.as_deref())?;
+            let cell = SolvedCell::new(&st.cell, SolveOptions { divisions })?;
+            let options = ViewOptions {
+                structure: false,
+                per_marker: true,
+                ..ViewOptions::default()
+            };
+            let views = predict_volume(
+                &cell,
+                &st.cameras,
+                &st.target,
+                &st.poses,
+                st.wavelength_nm,
+                &options,
+            );
+            let rows: Vec<serde_json::Value> = views
+                .iter()
+                .map(|v| {
+                    serde_json::json!({
+                        "pose": v.pose,
+                        "camera": v.prediction.camera,
+                        "height_m": height_m(&st.poses[v.pose]),
+                        "tilt_deg": tilt_deg(&st.poses[v.pose]),
+                        "exposure_ms": v.prediction.exposure_ms,
+                        "expected_found": v.prediction.expected_found,
+                        "whole": v.prediction.whole,
+                        "markers": v.prediction.markers,
+                    })
+                })
+                .collect();
+            fs::write(&out, serde_json::to_string(&rows)?)?;
+            println!("{} views written", rows.len());
+        }
         CellCommand::Validate {
             manifest,
             divisions,

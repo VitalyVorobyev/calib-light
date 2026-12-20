@@ -6,7 +6,8 @@ much light falls on each marker, how bright its white and black print are throug
 what the cover mirrors into the camera, how blurred the marker is, and how much sensor noise
 rides on it. `calib_light_core::cell` computes these per marker, in milliseconds per view, and
 turns them into numbers with a physical meaning. `calib-light cell validate` checks them
-against etendue's rendered stations.
+against etendue's rendered stations; `calib-light cell optimize` searches the light on what
+validated.
 
 Every formula comes from etendue's leaf crates (`etendue-radiometry` for light transport and
 readout, `etendue-optics` for the lens and blur). What the leaves do not yet have is written in
@@ -107,5 +108,85 @@ kit; two rigs) and prints the comparison. The measured record is
 `docs/measurements/cell_objective_p29.md`. In short: levels, contrast and veil follow the
 renders; the six-camera rig's loss at the far end and the soft table's lead on both rigs are
 predicted; the three-camera rig's ranking is reproduced; the six-camera white-kit arm is not
-(the predictor ranks it second, the renders last). The free search of the lights waits until
-it is.
+(the predictor ranks it second, the renders last).
+
+## Searching the light
+
+`calib-light cell optimize --manifest <manifest.json> --rigs rig6,rig3 --out <dir>` searches the
+light of one station serving every rig named, on the parts of the predictor that validated, and
+leaves out the part that did not.
+
+**The objective** is the expected yield of whole markers and the noise part of the centre error
+(κ × the Cramér–Rao RMS), worst rig first:
+`loss = max over rigs [100 (1 − yield) + 1000 · noise_px] + penalties`, so one point of yield
+weighs as much as 0.001 px of noise. The penalties are the constraints:
+
+- glare is judged by what it does to the image, not by geometry. A mirrored emitter's radiance
+  is part of the veil, and so of the levels, the contrast, the yield, the noise and the veil
+  ceiling below; its saturation counts in the saturation limit; and where its mirror image puts
+  a **step** on the pattern the view is penalised near-hard. The step is looked for at the
+  emitters' mirror images: each LED and points spread over each flat emitter (an annulus's
+  edges, its tapers' middles and its middle; a panel's centre and perimeter) are reflected in
+  the cover's plane and the camera's line of sight to the image is met with the plane
+  (`cell::glare`), with the pattern widened by 10 mm so that a set-up does not sit on the edge
+  of a step. There, the veil (through four points of the pupil's rim, as the validated veil) is
+  sampled along four diameters of a marker's footprint at a quarter of its radius; a step is the
+  largest change between neighbouring samples, and a view has a veil step when it exceeds
+  **0.5 of the marker's white–black difference** there (`--veil-step-max-share`). An LED or a
+  small bright source is many times over (the first search's LED ring: 255 DN, the full scale;
+  a hard 4 cm ring: 4–6 × the contrast), a hard-edged table about 1 ×, arm A's soft table at
+  most 0.37 × (rig 6; 0.23 on rig 3), and A was best in the renders on both rigs. The veil's
+  spread over a whole footprint cannot tell these apart: where A's outer taper is mirrored onto
+  the pattern at grazing incidence a 5 mm marker spans 5–10 cm of the table, the taper's own
+  scale, and the veil rises by up to 110 DN across it, as much as at a hard edge, but without a
+  step. It is printed as a diagnostic, and so is whether an emitter is mirrored at all;
+- saturation: at most 1 % of the markers clipped, judged with a 10 % drive margin (a marker
+  whose white level × 1.1 reaches full scale counts); near-hard;
+- a veil ceiling (25 DN, the median over the views), soft;
+- an electrical power cap (60 W by default, `--power-cap-w`);
+- the keep-outs: the cameras' views of the target over every pose (the box the target plate
+  spans and the rig's top, padded), the robot's base (a column 0.10 m in radius: arm A's table
+  passed 0.11 m from its axis in the twin), the robot's wrist at every capture (a capsule 0.10 m
+  in radius from the flange 0.25 m back along the tool's axis: the predictor has no kinematics),
+  the enclosure, and a panel facing an enclosure face from closer than 0.12 m (one radiosity
+  patch at 8 divisions: the grid cannot resolve the spot it lights); near-hard. Every finalist's
+  least distance from an emitter to the target plate and to the flange over the captures is
+  printed.
+
+**The light structure is not in it.** The structure term (the light's non-affine part moving a
+centre) is computed for every finalist and printed as a diagnostic column, because the
+validation found it about twice too large on the white cells and wrong for the white kit. A
+search on it would chase a model error.
+
+**What varies**: one to four emitters, each a soft annulus table about the rig's axis (radii,
+height and both tapers), a
+rectangular panel anywhere in the enclosure in any orientation, or a ring of LEDs about the axis
+(radius, height, aim, beam width), with its position, size and radiant power; each wall's and
+the floor's reflectance (walls and ceiling may be open); a dark disc on the floor under the rig
+(radius and reflectance). **What does not**: the kit's and the robot's finishes, which stay as
+the base cell has them, because the predictor mis-ranks a white kit.
+
+**How**: calib-light's hybrid minimiser (a Latin hypercube in parallel, then bounded
+Nelder–Mead in parallel from the best samples that lie apart), deterministic from its seed,
+on a unit-cube encoding
+(`cell::space`); the cell is solved at 8 radiosity divisions in the loop. The best distinct
+set-ups are then solved again at 16 divisions, with the structure diagnostic, and judged once
+more under eight perturbations (each emitter moved by up to ±10 mm per axis, its power scaled
+by up to ±10 %): a set-up whose score falls apart there is a knife-edge, not a winner. Each is
+also checked against the region the predictor was validated in (white cell walls at ρ 0.9,
+strips facing up, the dark disc of B90d, a soft table without an enclosure, 6.9–40 W radiant,
+veil steps up to arm A's 0.37 of a marker's contrast),
+and every departure is printed and written into its station document's assumptions. The
+finalists are written as station documents (version 2, the light in `cell`), and the four known
+arms are scored on the same predictor beside them. For a station serving several rigs,
+`--start-from <rig6_search.json>,<rig3_search.json>` adds each rig's own finalists to the
+samples, so that the joint search judges them too (each rig's keep-outs and veil steps apply
+to all: a winner of one rig may stand in another's working volume); `--start-arms A` adds a
+known arm's light, encoded on the base (a table-lit arm), and `--seeds 29,30,31` runs one
+search per seed and ranks their finalists together. The measured record is
+`docs/measurements/cell_search_p29.md`.
+
+The server exposes the same for the studio: `POST /api/cell/score` (a cell document and an
+etendue station's files in, the score components and every view's figures out) and
+`POST /api/cell/optimize/start`, `GET /api/cell/optimize/{job_id}` (status, the best set-up so
+far, the finished result) and `POST /api/cell/optimize/{job_id}/cancel`.

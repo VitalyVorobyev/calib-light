@@ -736,7 +736,7 @@ impl Serialize for SharedSummary {
 
 /// Serializes a shared job result without cloning it.
 #[derive(Clone)]
-pub struct Shared<T>(Arc<T>);
+pub struct Shared<T>(pub Arc<T>);
 
 impl<T: Serialize> Serialize for Shared<T> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {

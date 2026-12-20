@@ -4,6 +4,10 @@ import type {
   BrdfEvalReport,
   BrdfEvalRequest,
   CameraRig,
+  CellOptimizeRequest,
+  CellOptimizeStatusResponse,
+  CellScoreRequest,
+  CellScoreResponse,
   CompareResponse,
   ControlConstraints,
   ControlPolicy,
@@ -288,6 +292,22 @@ export const api = {
       `/api/station/flat-table-search/${encodeURIComponent(jobId)}/cancel`,
       { method: "POST" },
     ),
+  scoreCell: (req: CellScoreRequest) =>
+    requestJson<CellScoreResponse>("/api/cell/score", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+  startCellOptimize: (req: CellOptimizeRequest) =>
+    requestJson<JobStatus>("/api/cell/optimize/start", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
+  getCellOptimizeStatus: (jobId: string) =>
+    requestJson<CellOptimizeStatusResponse>(`/api/cell/optimize/${encodeURIComponent(jobId)}`),
+  cancelCellOptimize: (jobId: string) =>
+    requestJson<JobStatus>(`/api/cell/optimize/${encodeURIComponent(jobId)}/cancel`, {
+      method: "POST",
+    }),
   exportStationReplay: (
     design: AnnularStationDesign,
     controlSolution: ControlSolution,

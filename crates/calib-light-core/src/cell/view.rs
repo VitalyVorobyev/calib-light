@@ -56,6 +56,62 @@ pub struct CellTarget {
     pub print: PrintModel,
 }
 
+/// The steepest veil step within one marker's footprint (over a quarter of its radius) that is
+/// not a glare, as a share of the marker's white–black difference there. A hard panel edge, an
+/// LED or a small bright source mirrored onto the pattern steps the veil by about the marker's
+/// contrast or many times it; arm A's soft table, best in the renders on both rigs, by at most
+/// [`VALIDATED_STEP_SHARE`]. (Its spread over a whole footprint is larger, up to 1.5 of the
+/// contrast where its outer taper is seen at grazing incidence, as much as a hard edge's, so the
+/// spread cannot tell the two apart.)
+pub const VEIL_STEP_MAX_SHARE: f64 = 0.5;
+
+/// The largest veil step share among the validated arms (arm A, rig 6): a set-up above it is
+/// outside the validated region.
+pub const VALIDATED_STEP_SHARE: f64 = 0.37;
+
+/// Emitter images checked for a veil step per view, at most.
+const STEP_POINTS: usize = 96;
+
+/// Veil samples per footprint radius along each diameter ([`Context::veil_step`]).
+const STEP_SAMPLES: u32 = 4;
+
+/// A field `f` (its value `centre` at `(x, y)`) over the disc of `radius_m` there, sampled along
+/// four diameters at [`STEP_SAMPLES`] points per radius: its steepest step (the largest change
+/// between neighbouring samples) and its spread (largest minus smallest).
+fn footprint_step(
+    f: &dyn Fn(f64, f64) -> f64,
+    centre: f64,
+    [x, y]: [f64; 2],
+    radius_m: f64,
+) -> (f64, f64) {
+    let (mut step, mut lo, mut hi) = (0.0_f64, centre, centre);
+    for k in 0..4 {
+        let a = std::f64::consts::FRAC_PI_4 * f64::from(k);
+        let mut last: Option<f64> = None;
+        for t in 0..=2 * STEP_SAMPLES {
+            let v = if t == STEP_SAMPLES {
+                centre
+            } else {
+                let s = radius_m * (f64::from(t) / f64::from(STEP_SAMPLES) - 1.0);
+                f(x + s * a.cos(), y + s * a.sin())
+            };
+            if let Some(u) = last {
+                step = step.max((v - u).abs());
+            }
+            last = Some(v);
+            (lo, hi) = (lo.min(v), hi.max(v));
+        }
+    }
+    (step, hi - lo)
+}
+
+/// What the veil does across one marker's footprint.
+struct VeilStep {
+    step_dn: f64,
+    share: f64,
+    spread_dn: f64,
+}
+
 /// How finely a view is sampled.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewOptions {
@@ -63,6 +119,18 @@ pub struct ViewOptions {
     pub lattice: usize,
     /// Use every `stride`-th marker (1: all).
     pub stride: usize,
+    /// Compute the light's structure at the marker scale (the costliest part; a diagnostic,
+    /// off inside the light search).
+    pub structure: bool,
+    /// A marker counts as saturated when its white level times this reaches full scale: `1.1`
+    /// leaves the drive a 10 % margin (the light search judges saturation so).
+    pub headroom: f64,
+    /// Emitter images are looked for within this (m) of the pattern ([`super::glare`]); the
+    /// light search keeps its set-ups this far from a veil step.
+    pub glare_margin_m: f64,
+    /// A veil step within one marker's footprint larger than this share of the marker's
+    /// white–black difference makes the view a veil-step view ([`VEIL_STEP_MAX_SHARE`]).
+    pub veil_step_max_share: f64,
 }
 
 impl Default for ViewOptions {
@@ -70,6 +138,10 @@ impl Default for ViewOptions {
         Self {
             lattice: 5,
             stride: 1,
+            structure: true,
+            headroom: 1.0,
+            glare_margin_m: 0.0,
+            veil_step_max_share: VEIL_STEP_MAX_SHARE,
         }
     }
 }
@@ -104,10 +176,27 @@ pub struct ViewPrediction {
     pub crb_rms_px: f64,
     pub bias_rms_px: f64,
     pub bias_after_affine_px: f64,
-    /// A light's emitting surface is mirrored into the camera over the pattern.
+    /// A light's emitting surface is mirrored into the camera over the pattern (a diagnostic: a
+    /// mirrored emitter is judged by its veil, its saturation and [`Self::veil_step`]).
     pub glare: bool,
     /// Its share of the markers in view.
     pub glare_share: f64,
+    /// The steepest veil step within one marker's footprint (DN, over a quarter of its radius)
+    /// at the emitters' mirror images (the veil through the pupil; the check stops at the first
+    /// step over the limit).
+    #[serde(default)]
+    pub veil_step_dn: f64,
+    /// The largest such step as a share of the marker's white–black difference there.
+    #[serde(default)]
+    pub veil_step_share: f64,
+    /// The veil's largest spread over one marker's whole footprint there (DN, a diagnostic: a
+    /// soft table seen at grazing incidence spreads as much as a hard edge, but without a step).
+    #[serde(default)]
+    pub veil_spread_dn: f64,
+    /// `veil_step_share` above [`ViewOptions::veil_step_max_share`]: a glint, a hard edge, a
+    /// small bright source on the pattern.
+    #[serde(default)]
+    pub veil_step: bool,
 }
 
 fn median(v: &mut [f64]) -> f64 {
@@ -195,23 +284,7 @@ impl Context<'_> {
             * self.transfer.factor(self.print.white, cos_v);
         let lb = self.print.black * e / std::f64::consts::PI
             * self.transfer.factor(self.print.black, cos_v);
-        let (mut veil, mut glare) = (0.0, false);
-        if let Some([index, thickness]) = self.print.cover {
-            let top = p + self.normal * thickness;
-            let eyes: Vec<Point3<f64>> = match pupil {
-                None => vec![self.eye],
-                Some([a, b]) => vec![self.eye + a, self.eye - a, self.eye + b, self.eye - b],
-            };
-            let mut sum = 0.0;
-            for eye in &eyes {
-                let d = (top - eye).normalize();
-                let r = d - self.normal * (2.0 * d.dot(&self.normal));
-                let (radiance, kind) = self.cell.seen_shaded(&top, &r, Some(&self.shade));
-                sum += radiance;
-                glare |= kind == SeenKind::Emitter && radiance > 0.0;
-            }
-            veil = fresnel_reflectance(cos_v, index) * sum / eyes.len() as f64;
-        }
+        let (veil, glare) = self.mirrored(&p, cos_v, pupil);
         let k = self
             .photometry
             .electrons_per_unit_radiance_at(pixel, self.wavelength_nm);
@@ -220,6 +293,72 @@ impl Context<'_> {
             black_e: lb * k,
             veil_e: veil * k,
             glare,
+        }
+    }
+
+    /// The radiance the cover mirrors toward the camera at the station point `p` of the print
+    /// (`cos_v` the view's cosine there), and whether an emitter is in it; with `pupil`, the mean
+    /// over four points of the pupil's rim.
+    fn mirrored(
+        &self,
+        p: &Point3<f64>,
+        cos_v: f64,
+        pupil: Option<[Vector3<f64>; 2]>,
+    ) -> (f64, bool) {
+        let Some([index, thickness]) = self.print.cover else {
+            return (0.0, false);
+        };
+        let top = p + self.normal * thickness;
+        let eyes: Vec<Point3<f64>> = match pupil {
+            None => vec![self.eye],
+            Some([a, b]) => vec![self.eye + a, self.eye - a, self.eye + b, self.eye - b],
+        };
+        let (mut sum, mut glare) = (0.0, false);
+        for eye in &eyes {
+            let d = (top - eye).normalize();
+            let r = d - self.normal * (2.0 * d.dot(&self.normal));
+            let (radiance, kind) = self.cell.seen_shaded(&top, &r, Some(&self.shade));
+            sum += radiance;
+            glare |= kind == SeenKind::Emitter && radiance > 0.0;
+        }
+        (
+            fresnel_reflectance(cos_v, index) * sum / eyes.len() as f64,
+            glare,
+        )
+    }
+
+    /// The veil's electrons at target point `(x, y)` through the pupil (as [`Self::light`]'s).
+    fn veil_e(&self, x: f64, y: f64, pixel: [f64; 2], pupil: [Vector3<f64>; 2]) -> f64 {
+        let p = self.station_se3_target * Point3::new(x, y, 0.0);
+        let to_eye = self.eye - p;
+        let cos_v = (to_eye.dot(&self.normal) / to_eye.norm()).clamp(0.0, 1.0);
+        let k = self
+            .photometry
+            .electrons_per_unit_radiance_at(pixel, self.wavelength_nm);
+        self.mirrored(&p, cos_v, Some(pupil)).0 * k
+    }
+
+    /// The veil over the footprint (radius `radius_m`) of a marker centred at `(x, y)`, sampled
+    /// along four diameters at a quarter of the radius: its steepest step (the largest change
+    /// between neighbouring samples, DN), that step's share of the marker's white–black
+    /// difference there, and its spread over the whole footprint (DN).
+    fn veil_step(
+        &self,
+        [x, y]: [f64; 2],
+        radius_m: f64,
+        pixel: [f64; 2],
+        pupil: [Vector3<f64>; 2],
+    ) -> VeilStep {
+        let c = self.light(x, y, pixel, Some(pupil));
+        let contrast = self.dn(c.white_e + c.veil_e) - self.dn(c.black_e + c.veil_e);
+        let centre = self.dn(c.veil_e);
+        let veil = |px: f64, py: f64| self.dn(self.veil_e(px, py, pixel, pupil));
+        let (step, spread) = footprint_step(&veil, centre, [x, y], radius_m);
+        VeilStep {
+            step_dn: step,
+            // A clipped or contrastless marker counts its step against one DN.
+            share: step / contrast.max(1.0),
+            spread_dn: spread,
         }
     }
 
@@ -397,7 +536,7 @@ pub fn predict_view(
         inks_w.push(w0 + v0);
         inks_b.push(b0 + v0);
         sigmas.push(sigma);
-        if white_dn >= max_dn {
+        if white_dn * options.headroom >= max_dn {
             saturated += 1;
         }
         if c.glare {
@@ -405,7 +544,13 @@ pub fn predict_view(
         }
         // Precision over the whole markers, each alike: the same set under every light, so that
         // set-ups compare on the light and not on which markers they lose.
-        if whole {
+        // A clipped marker is counted in the saturation share, not in the precision (its bound
+        // says nothing about a clipped fit); one without contrast is lost.
+        let measurable = whole && res.crb_px.is_finite() && white_dn < max_dn;
+        if measurable && !options.structure {
+            crb2 += res.crb_px * res.crb_px;
+            weight += 1.0;
+        } else if measurable {
             // The paper level (the white ink and the veil) on the edge circles, the veil seen
             // through the pupil's extent (the camera's defocus of the mirrored cell).
             let values: Vec<f64> = sample_offsets(&target.rings)
@@ -443,6 +588,47 @@ pub fn predict_view(
         0.0
     };
     out.saturated = saturated as f64 / count;
+    // The emitters' mirror images over the pattern: a glare as such is judged by the veil it
+    // adds (above) and by the step it puts across a marker.
+    if let Some([_, thickness]) = target.print.cover {
+        let (lo, hi) = target
+            .markers
+            .iter()
+            .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), m| {
+                (
+                    [lo[0].min(m[0]), lo[1].min(m[1])],
+                    [hi[0].max(m[0]), hi[1].max(m[1])],
+                )
+            });
+        let r = target.rings.outer_radius_m;
+        let extent = [lo[0] - r, lo[1] - r, hi[0] + r, hi[1] + r];
+        let images = super::glare::mirror_images(
+            cell,
+            &eye,
+            station_se3_target,
+            thickness,
+            extent,
+            options.glare_margin_m,
+        );
+        if !images.is_empty() {
+            glare_n = glare_n.max(1);
+        }
+        let footprint = target.rings.outer_ink_m();
+        let stride = images.len().div_ceil(STEP_POINTS).max(1);
+        for q in images.iter().step_by(stride) {
+            let Some(px) = project_target(q[0], q[1]) else {
+                continue;
+            };
+            let v = ctx.veil_step(*q, footprint, px, pupil);
+            out.veil_step_dn = out.veil_step_dn.max(v.step_dn);
+            out.veil_step_share = out.veil_step_share.max(v.share);
+            out.veil_spread_dn = out.veil_spread_dn.max(v.spread_dn);
+            if v.share > options.veil_step_max_share {
+                out.veil_step = true;
+                break;
+            }
+        }
+    }
     out.glare = glare_n > 0;
     out.glare_share = glare_n as f64 / count;
     if weight > 0.0 {
@@ -480,4 +666,23 @@ fn affine_residual(rows: &[([f64; 2], [f64; 2], f64)]) -> f64 {
         }
     }
     (ss / (2.0 * wsum)).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::footprint_step;
+
+    #[test]
+    fn a_ramp_spreads_but_does_not_step_and_an_edge_steps() {
+        let r = 0.0024;
+        // A soft table seen at grazing incidence: 110 DN across the footprint, no edge.
+        let ramp = |x: f64, _: f64| 55.0 + 110.0 * x / (2.0 * r);
+        let (step, spread) = footprint_step(&ramp, ramp(0.0, 0.0), [0.0, 0.0], r);
+        assert!((spread - 110.0).abs() < 1e-9);
+        assert!((step - 110.0 / 8.0).abs() < 1e-9);
+        // A hard edge of 50 DN through the footprint: the whole of it in one step.
+        let edge = |x: f64, _: f64| if x > 0.3 * r { 50.0 } else { 0.0 };
+        let (step, spread) = footprint_step(&edge, 0.0, [0.0, 0.0], r);
+        assert_eq!((step, spread), (50.0, 50.0));
+    }
 }

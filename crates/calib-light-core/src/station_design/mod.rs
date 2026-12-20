@@ -30,7 +30,7 @@ pub use design::{StationDesign, StationFamily, wire_grid_film};
 pub use emitter::{LedRingEmitter, RevolvedEmitter, StationEmitter, scene_radiance_along};
 pub use export::{
     FrameExposure, NamedPoseLevels, ProbeLevels, STATION_DOCUMENT_VERSION, StationDocument,
-    StationFrame, station_document,
+    StationFrame, StationPower, station_document,
 };
 pub use gates::{
     MIN_CLEARANCE_M, MIN_DIRECT_MARGIN_DEG, StationGates, direct_view_margin_deg, evaluate_gates,

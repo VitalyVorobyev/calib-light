@@ -50,6 +50,7 @@ The physics derivations, explicit model boundaries, automated verification matri
 - **[Station design report](docs/station_design_report.md)**: one static light station for three sensors (each in its own working range) and the display target, with station documents in [`docs/assets/station_design/`](docs/assets/station_design)
 - **[Illumination concepts](docs/illumination_concepts.md)**: what a ring centre needs from light, what the target's glossy cover mirrors into the cameras, and a dozen ways to light a station compared from first principles before any tuning
 - **[Cell objective record](docs/measurements/cell_objective_p29.md)**: a station's light judged analytically on the light field (`calib-light cell validate`), checked against rendered stations
+- **[Cell light search record](docs/measurements/cell_search_p29.md)**: the light searched on what the cell objective validated (`calib-light cell optimize`), against the known stations on the same predictor
 - **[Development & Release Roadmap](docs/ROADMAP.md)**
 - **[Problem Scope](docs/PROBLEM.md)** · **[Research Notes](docs/RESEARCH.md)** · **[Architecture Decision Records](docs/adrs/)**
 

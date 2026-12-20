@@ -2329,3 +2329,269 @@ export interface FlatTableSearchResult {
 export interface FlatTableSearchStatusResponse extends JobStatus {
   result?: FlatTableSearchResult;
 }
+
+// ---- The cell objective: /api/cell/* (calib_light_core::cell) ----------------
+
+export type EnclosureFace = { kind: "open" } | { kind: "matte"; reflectance: number };
+
+export interface EnclosureFaces {
+  x_min?: EnclosureFace;
+  x_max?: EnclosureFace;
+  y_min?: EnclosureFace;
+  y_max?: EnclosureFace;
+  floor?: EnclosureFace;
+  ceiling?: EnclosureFace;
+}
+
+export interface CellEnclosure {
+  station_se3_enclosure: Pose3;
+  size_m: [number, number, number];
+  reflectance: number;
+  faces?: EnclosureFaces;
+}
+
+export interface CellDisc {
+  id?: string;
+  centre_m: [number, number, number];
+  radius_m: number;
+  reflectance: number;
+}
+
+export interface CellAbsorber {
+  id?: string;
+  area_m2: number;
+  reflectance: number;
+}
+
+export type CellLightShape =
+  | {
+      kind: "annulus";
+      inner_radius_m: number;
+      outer_radius_m: number;
+      edge_taper?: { inner_width_m: number; outer_width_m: number };
+    }
+  | { kind: "area"; size_m: [number, number] }
+  | {
+      kind: "led_ring";
+      radius_m: number;
+      count: number;
+      aim_elevation_deg: number;
+      fwhm_deg: number;
+      phase_deg?: number;
+      emitter_radius_m?: number;
+    };
+
+export interface CellLight {
+  id?: string;
+  station_se3_light: Pose3;
+  /** Radiant power leaving the light (W). */
+  power_w: number;
+  optical_efficiency?: number;
+  shape: CellLightShape;
+}
+
+/** A station's light as the cell objective sees it (version 1). */
+export interface CellDocument {
+  version?: number;
+  id?: string;
+  enclosure?: CellEnclosure;
+  discs?: CellDisc[];
+  absorbers?: CellAbsorber[];
+  lights: CellLight[];
+  wall_plug_efficiency?: number;
+  wavelength_nm?: number;
+}
+
+/** An etendue station by its local files (read in place by the local server). */
+export interface CellStationFiles {
+  scene: string;
+  scenario: string;
+  photometric: string;
+  robot_meshes?: string | null;
+}
+
+export interface CellViewPrediction {
+  camera: string;
+  visible: number;
+  whole: number;
+  expected_found: number;
+  white_dn: number;
+  black_dn: number;
+  veil_dn: number;
+  veil_max_dn: number;
+  ink_white_dn: number;
+  ink_black_dn: number;
+  michelson: number;
+  saturated: number;
+  nonuniformity: number;
+  blur_sigma_px: number;
+  crb_rms_px: number;
+  /** Light structure (a diagnostic, not in the search objective). */
+  bias_rms_px: number;
+  bias_after_affine_px: number;
+  /** An emitter is mirrored over the pattern (a diagnostic; judged by veil, saturation and step). */
+  glare: boolean;
+  glare_share: number;
+  /** Steepest veil step within a marker's footprint at an emitter image (DN, over a quarter radius). */
+  veil_step_dn: number;
+  /** That step's share of the marker's white–black difference. */
+  veil_step_share: number;
+  /** The veil's largest spread over one marker's footprint there (DN, a diagnostic). */
+  veil_spread_dn: number;
+  /** `veil_step_share` above the limit: a glint, a hard edge, a small bright source. */
+  veil_step: boolean;
+}
+
+export interface CellScoredView {
+  pose: number;
+  prediction: CellViewPrediction;
+}
+
+export interface CellScore {
+  views: number;
+  whole: number;
+  expected_yield: number;
+  views_lost: number;
+  crb_rms_px: number;
+  noise_px: number;
+  /** Light structure (a diagnostic, not in the search objective). */
+  bias_px: number;
+  light_error_px: number;
+  worst_view: [number, string] | null;
+  worst_light_error_px: number;
+  white_dn: number;
+  black_dn: number;
+  michelson: number;
+  michelson_p10: number;
+  veil_dn: number;
+  saturated: number;
+  glare_views: number;
+  veil_step_views: number;
+  veil_step_max_dn: number;
+  veil_step_max_share: number;
+  veil_spread_max_dn: number;
+  blur_sigma_px: number;
+  electrical_power_w: number;
+  radiant_power_w: number;
+}
+
+// ---- POST /api/cell/score ----------------------------------------------------
+
+export interface CellScoreRequest {
+  cell: CellDocument;
+  station: CellStationFiles;
+  divisions?: number;
+  kappa?: number;
+  structure?: boolean;
+}
+
+export interface CellScoreResponse {
+  score: CellScore;
+  views: CellScoredView[];
+  solve_ms: number;
+  predict_ms: number;
+  outside_validated: string[];
+}
+
+// ---- /api/cell/optimize/* ----------------------------------------------------
+
+export type CellLightKind = "annulus" | "panel" | "led_ring";
+
+export interface CellSearchSpace {
+  max_lights?: number;
+  kinds?: CellLightKind[];
+  power_w?: [number, number];
+  reflectance?: [number, number];
+  open_faces?: boolean;
+  disc_radius_m?: [number, number];
+}
+
+export interface CellSearchObjective {
+  w_yield?: number;
+  w_noise?: number;
+  kappa?: number;
+  saturation_max?: number;
+  headroom?: number;
+  glare_margin_m?: number;
+  /** The largest veil step within a marker's footprint, as a share of its white–black difference. */
+  veil_step_max_share?: number;
+  veil_max_dn?: number;
+  power_cap_w?: number;
+}
+
+export interface CellSearchOptions {
+  space?: CellSearchSpace;
+  objective?: CellSearchObjective;
+  samples?: number;
+  polishes?: number;
+  polish_evals?: number;
+  seed?: number;
+  coarse_divisions?: number;
+  fine_divisions?: number;
+  finalists?: number;
+  perturbations?: number;
+  /** Points of the unit cube evaluated with the samples (earlier finalists' `u`). */
+  starts?: number[][];
+}
+
+export interface CellOptimizeRequest {
+  rigs: { name: string; station: CellStationFiles }[];
+  /** Replaces each rig's base cell (enclosure, kit, robot) when given. */
+  cell?: CellDocument | null;
+  options?: CellSearchOptions | null;
+}
+
+export interface CellPenalties {
+  veil_step: number;
+  saturation: number;
+  veil: number;
+  power: number;
+  keep_out: number;
+}
+
+export interface CellJudged {
+  loss: number;
+  penalties: CellPenalties;
+  rigs: [string, CellScore][];
+  electrical_power_w: number;
+  radiant_power_w: number;
+}
+
+export interface CellRobustness {
+  coarse_loss: number;
+  fine_loss: number;
+  objective_range: [number, number];
+  penalty_max: CellPenalties;
+  yield_range: [string, [number, number]][];
+  noise_range_px: [string, [number, number]][];
+}
+
+export interface CellFinalist {
+  u: number[];
+  cell: CellDocument;
+  judged: CellJudged;
+  robustness: CellRobustness;
+  outside_validated: string[];
+  violations: string[];
+  /** Per rig, the least distance (m) from any emitter to the target plate and the robot flange. */
+  clearances: [string, { plate_m: number; flange_m: number }][];
+}
+
+export interface CellSearchResult {
+  finalists: CellFinalist[];
+  evaluations: number;
+  elapsed_s: number;
+  cancelled: boolean;
+}
+
+export interface CellSearchProgress {
+  evaluations: number;
+  planned: number;
+  best_loss: number;
+  best: CellDocument | null;
+}
+
+export interface CellOptimizeStatusResponse extends JobStatus {
+  best?: CellSearchProgress;
+  result?: CellSearchResult;
+}

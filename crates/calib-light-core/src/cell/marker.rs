@@ -162,7 +162,11 @@ pub fn analyse(
     let threshold = MIN_DECODE_CONTRAST * max_dn;
     let p_contrast = phi((contrast - threshold) / (SQRT_2 * sigma_s));
     let p_bits = (1.0 - phi(-contrast / (2.0 * sigma_s))).powi(16);
-    let p_detect = p_contrast * p_bits;
+    let p_detect = if delta > 0.0 {
+        p_contrast * p_bits
+    } else {
+        0.0
+    };
 
     // Area-weighted percentiles within 0.6 pitch.
     let r_win = 0.6 * k * rings.pitch_m;

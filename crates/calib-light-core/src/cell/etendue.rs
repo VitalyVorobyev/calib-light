@@ -40,6 +40,10 @@ pub struct EtendueStation {
     pub target: CellTarget,
     /// Each capture's target pose (station frame, ecosystem target frame).
     pub poses: Vec<Isometry3<f64>>,
+    /// Each capture's robot flange (`tool0`, station frame), when the target hangs from a robot.
+    pub flanges: Vec<Isometry3<f64>>,
+    /// The robot's base (station frame), when the target hangs from a robot.
+    pub robot_base_m: Option<[f64; 3]>,
     pub wavelength_nm: f64,
     /// What was approximated or left out.
     pub notes: Vec<String>,
@@ -418,7 +422,10 @@ pub fn import_station(
         .unwrap_or("")
         .to_string();
     let world_se3_base = frames.get(&robot_id)?;
+    let base = (station_se3_world * world_se3_base).translation.vector;
+    let robot_base_m = (!robot_id.is_empty()).then(|| [base.x, base.y, base.z]);
     let mut poses = Vec::new();
+    let mut flanges = Vec::new();
     let mut last: Option<Isometry3<f64>> = None;
     for step in scenario["steps"].as_array().into_iter().flatten() {
         if step["base_se3_tool"].is_object() {
@@ -427,7 +434,9 @@ pub fn import_station(
         if step["type"].as_str() == Some("capture")
             && let Some(base_se3_tool) = last
         {
-            poses.push(station_se3_world * world_se3_base * base_se3_tool * tool_se3_target);
+            let flange = station_se3_world * world_se3_base * base_se3_tool;
+            poses.push(flange * tool_se3_target);
+            flanges.push(flange);
         }
     }
     Ok(EtendueStation {
@@ -435,6 +444,8 @@ pub fn import_station(
         cameras,
         target,
         poses,
+        flanges,
+        robot_base_m,
         wavelength_nm,
         notes,
     })

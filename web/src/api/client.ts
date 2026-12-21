@@ -52,6 +52,7 @@ import type {
   SystemOptimizationResult,
   VolumeIlluminationField,
 } from "../types/api";
+import type { StationDocView } from "../types/stationDoc";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -292,6 +293,11 @@ export const api = {
       `/api/station/flat-table-search/${encodeURIComponent(jobId)}/cancel`,
       { method: "POST" },
     ),
+  /** The current design: the soft-edged flat light table (the committed station document). */
+  getSoftTableDesign: () => requestJson<StationDocView>("/api/station-design/soft-table"),
+  /** Any station document (`calib-light station-design --export`), as its JSON text. */
+  openStationDocument: (text: string) =>
+    requestJson<StationDocView>("/api/station-design/open", { method: "POST", body: text }),
   scoreCell: (req: CellScoreRequest) =>
     requestJson<CellScoreResponse>("/api/cell/score", {
       method: "POST",

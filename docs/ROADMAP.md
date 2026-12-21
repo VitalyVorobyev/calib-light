@@ -58,6 +58,7 @@ This roadmap tracks the incremental vertical slices from initial architecture th
 - [ ] Empirical BRDF & spectral reflectance fitting from captured cobot + LED + reference-target frame sequences (moving parameters from `Assumed` to `Measured`, with goniometer JSON/CSV import in Surface Lab).
 - [ ] Pose-dependent per-group LED power optimization across full pose sweeps for Pareto frontiers (exposure vs power vs worst-case localization error).
 - [ ] Laser-line / illumination cross-talk checks and optional external ray-tracing validation (Mitsuba 3 / Optiland) for secondary reflectors and baffles.
+- [x] **Current design in the Station workspace**: the soft-edged flat light table (`docs/assets/station_design/table_r90_350_z0_soft.json`, served embedded by `GET /api/station-design/soft-table`) opens by default as hardware in 3-D (diffuser with its radiance profile, sensor head, e-reader target, breadboard; working range, fields of view, mirror rays and a cutaway as toggles), with its rendered evidence and the light's levels over each rig's working range; any station document opens from a file (`POST /api/station-design/open`). The volume study's 8×3 table and the other candidates stay under *Earlier studies*.
 
 ## Phase 8 — Packaging, Cross-Platform Installers & Release Strategy
 - [x] **Standalone Single-Binary Server & CLI**:

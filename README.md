@@ -110,7 +110,7 @@ cd web && bun install && bun run build && cd ..
 cargo run --release -p calib-light-server -- --static-dir web/dist
 ```
 
-Open `http://127.0.0.1:3030`.
+Open `http://127.0.0.1:3030`. The **Station** workspace opens on the current design, the soft-edged flat light table (luminous r 90–350 mm, 405 nm), drawn as hardware in 3-D with its rendered evidence and the levels its light gives each rig; *Open station document…* reads any document `calib-light station-design --export` writes.
 
 ### 4. Headless CLI
 

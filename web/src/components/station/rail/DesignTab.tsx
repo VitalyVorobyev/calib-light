@@ -19,7 +19,11 @@ import { TableGeometryFields } from "./TableGeometryFields";
 import { SensorFields, TargetFields } from "./TargetSensorFields";
 
 const GROUPS: { id: CandidateGroup; label: string; hint: string }[] = [
-  { id: "recommended", label: "Recommended", hint: "The server's recommended station design." },
+  {
+    id: "recommended",
+    label: "Volume study's pick (superseded)",
+    hint: "The 8×3 sector table the volume study recommended; superseded by the soft light table (Current design).",
+  },
   { id: "table", label: "Table", hint: "Flat, flush, sectorized Lambertian table. Cells switch individually." },
   { id: "reflector", label: "Reflector", hint: "Indirect bowl and cone reflectors of the earlier study." },
   { id: "reference", label: "Reference", hint: "Direct LED ring, kept as the baseline." },

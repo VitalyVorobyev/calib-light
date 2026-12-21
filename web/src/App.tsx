@@ -11,6 +11,9 @@ import { SceneControls } from "./components/SceneControls";
 import { SurfaceChartsPanel } from "./components/SurfaceChartsPanel";
 import { SurfaceControls } from "./components/SurfaceControls";
 import { SurfaceGoniometer3D } from "./components/SurfaceGoniometer3D";
+import { DesignMain } from "./components/station/design/main/DesignMain";
+import { DesignPanel } from "./components/station/design/panel/DesignPanel";
+import { useDesignStatus } from "./components/station/design/useDesignStatus";
 import { StationMain } from "./components/station/main/StationMain";
 import { StationPanel } from "./components/station/panel/StationPanel";
 import { StationRail } from "./components/station/rail/StationRail";
@@ -19,6 +22,7 @@ import { SweepPanel } from "./components/SweepPanel";
 import { Toolbar } from "./components/Toolbar";
 import { Viewport3D } from "./components/Viewport3D";
 import { useCalibLightStore, type WorkspaceTab } from "./store/useCalibLightStore";
+import { useStationDocStore } from "./store/useStationDocStore";
 
 export function App() {
   const init = useCalibLightStore((s) => s.init);
@@ -38,10 +42,16 @@ export function App() {
 
   const isSurfaceTab = workspaceTab === "surface";
   const isStationTab = workspaceTab === "station";
-  useStationInit(isStationTab);
-  const stationStatus = useStationStatus();
+  const stationMode = useStationDocStore((s) => s.mode);
+  const isDesign = isStationTab && stationMode === "design";
+  useStationInit(isStationTab && !isDesign);
+  const studyStatus = useStationStatus();
+  const designStatus = useDesignStatus();
+  const stationStatus = isDesign ? designStatus : studyStatus;
 
-  const rightPanel = isStationTab ? (
+  const rightPanel = isDesign ? (
+    <DesignPanel />
+  ) : isStationTab ? (
     <StationPanel />
   ) : isSurfaceTab ? (
     <SurfaceChartsPanel />
@@ -67,6 +77,8 @@ export function App() {
   const mainSurface =
     workspaceTab === "studio" ? (
       <Viewport3D />
+    ) : isDesign ? (
+      <DesignMain />
     ) : isStationTab ? (
       <StationMain />
     ) : workspaceTab === "surface" ? (

@@ -316,7 +316,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "calib-light-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "calib-light-core",
@@ -330,7 +330,7 @@ dependencies = [
 
 [[package]]
 name = "calib-light-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "calib-light-physics",
  "calib-targets",
@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "calib-light-eval"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "calib-light-core",
  "calib-targets",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "calib-light-physics"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "etendue-optics",
  "etendue-radiometry",
@@ -378,7 +378,7 @@ dependencies = [
 
 [[package]]
 name = "calib-light-server"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "base64",

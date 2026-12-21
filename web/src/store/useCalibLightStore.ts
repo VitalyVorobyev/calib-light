@@ -32,6 +32,18 @@ import type {
 } from "../types/api";
 
 export type WorkspaceTab = "studio" | "station" | "surface" | "sweep" | "fleet" | "optimize" | "compare";
+
+const WORKSPACE_TABS: readonly WorkspaceTab[] = ["studio", "station", "surface", "sweep", "fleet", "optimize", "compare"];
+
+/** The tab a link opens on (`?tab=station`, as etendue's studio frames the Station tab), else Studio. */
+export function initialWorkspaceTab(): WorkspaceTab {
+  try {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    return WORKSPACE_TABS.find((t) => t === tab) ?? "studio";
+  } catch {
+    return "studio";
+  }
+}
 export type AnalysisTab = "irradiance" | "camera";
 export type UiMode = "simple" | "expert";
 export type SurfacePolMode = "unpolarized" | "parallel" | "cross";
@@ -225,7 +237,7 @@ export const useCalibLightStore = create<CalibLightState>((set, get) => ({
   scene: null,
   baselineScene: null,
   activeCameraId: "cam_0",
-  workspaceTab: "studio",
+  workspaceTab: initialWorkspaceTab(),
   analysisTab: "camera",
   uiMode: "simple",
   keepTargetOnRigSwitch: false,

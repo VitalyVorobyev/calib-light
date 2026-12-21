@@ -22,6 +22,12 @@ The concept study that followed (`docs/illumination_concepts.md`) stops the whit
 this search is kept as infrastructure (the objective, the glare rule, the endpoints). The joint
 station search and further seeds were not run under the rule below.
 
+> **Correction, 2026-12-21.** The white cell was re-judged in etendue (etendue's `docs/measurements/p29_white_cell_rejudged.md`): it is not
+> rejected on accuracy. Every rendered set-up calibrates the six-camera rig to the same model
+> error against the truth; the cells lose to the soft table on marker-centre error (0.063–0.099
+> against 0.048 px after each view's affine part, driven by the cover's veil), on power and on
+> the walls' reflectance. The soft table stays the recommendation. This search stays stopped.
+
 ## The objective and the glare rule
 
 `max over rigs [100 (1 − yield) + 1000 · noise_px]` (κ = 1.18) plus penalties. "Near-hard"

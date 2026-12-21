@@ -10,6 +10,7 @@ export const SOURCES = {
   pitch: "etendue docs/measurements/p29_exposure_and_pitch.md",
   refit: "calib-light docs/measurements/cell_yield_refit.md",
   arms: "calib-light docs/measurements/cell_objective_p29.md",
+  rejudged: "etendue docs/measurements/p29_white_cell_rejudged.md",
 } as const;
 
 /** One rendered capture of the six-camera rig: share of whole markers found. */

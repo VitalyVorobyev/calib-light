@@ -158,7 +158,8 @@ export function EvidenceSections() {
         <p className="mt-1.5 text-[10px] leading-snug text-fg-muted">
           The white cells find as many markers (67–71 %) but leave more centre error after the per-view affine part
           (0.065–0.086 px against 0.048 px) and need 2–6 × the radiant power. The predictor puts their extra error on
-          the edges of the bright walls mirrored in the cover; the white kit's part is not explained.
+          the edges of the bright walls mirrored in the cover; the white kit's part is not explained. Against the truth
+          they calibrate as well as the table: the light moves the centre error, not the calibrated model.
         </p>
         <Source>{SOURCES.arms}</Source>
       </Section>

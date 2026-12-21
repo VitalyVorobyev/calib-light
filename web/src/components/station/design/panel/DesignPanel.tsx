@@ -1,16 +1,26 @@
 import { Callout, Disclosure, Section, SkeletonRows } from "@vitavision/ui";
 import { useShownDoc, useShownPose, useShownRig, useStationDocStore } from "../../../../store/useStationDocStore";
-import { SOFT_TABLE_ID } from "../model/evidence";
+import { SOFT_TABLE_ID, SOURCES } from "../model/evidence";
 import { rigLabel } from "../model/labels";
 import { EvidenceSections } from "./EvidenceSections";
 import { LevelsTable } from "./LevelsTable";
 
-/** The design's verdict in four lines, from the measurement records. */
+/** The design's verdict, from the measurement records. */
 function Verdict() {
   return (
     <div className="flex flex-col gap-1.5">
       <div className="text-xs font-semibold text-fg">Why this is the current design</div>
       <ul className="list-disc space-y-1 pl-4 text-[11px] leading-snug text-fg-muted">
+        <li>
+          <span className="text-fg">The cleanest images at the lowest power.</span> The best centre error of every
+          rendered light (0.048 px after the per-view affine part, against 0.063–0.099 px in white cells) for 13 W,
+          against 32–88 W for an enclosure.
+        </li>
+        <li>
+          <span className="text-fg">Enclosures calibrate as well against the truth.</span> Every rendered light gives
+          the same model error (0.089–0.091 px plain, 0.059–0.062 px distortion-aware); a white cell costs centre error
+          and power, and depends on its walls&apos; reflectance.
+        </li>
         <li>
           <span className="text-fg">At the illumination ceiling.</span> Rendered at 2.5 × the light, it found the same
           share where nothing clipped (87 % → 86 %): more light buys no markers.
@@ -19,14 +29,16 @@ function Verdict() {
           <span className="text-fg">Its mirror image costs little:</span> 1–3 points in the 24° views, under 1.5 overall.
         </li>
         <li>
-          <span className="text-fg">Best centre error of the four rendered lights</span> (0.048 px after the per-view
-          affine part) with the least power.
-        </li>
-        <li>
           <span className="text-fg">The yield lever is the pattern, not the light:</span> blur relative to the marker
           sets the share found; a 6 mm pitch raised it from 69 % to 80 %.
         </li>
+        <li>
+          <span className="text-fg">Serviceable size:</span> with a 150 mm service keep-out round the sensor the table
+          is luminous from r 160 to 420 mm (100 / 120 mm ramps), 30 mm below the pupil plane, 13.0 W (outer 360 mm to
+          clear the robot&apos;s pedestal). This document and the evidence below are the earlier r 90–350 mm table.
+        </li>
       </ul>
+      <p className="font-mono text-[10px] text-fg-subtle">Source: {SOURCES.rejudged}</p>
     </div>
   );
 }

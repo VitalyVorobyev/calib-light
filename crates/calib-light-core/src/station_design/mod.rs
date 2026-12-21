@@ -11,6 +11,8 @@
 pub mod annulus_lights;
 pub mod candidates;
 pub mod design;
+pub mod document_levels;
+pub mod document_view;
 pub mod emitter;
 pub mod export;
 pub mod gates;
@@ -27,6 +29,13 @@ pub mod sensors;
 pub use annulus_lights::{AnnulusLight, annulus_lights};
 pub use candidates::{HEAD_RADIUS_M, candidate_stations, panel_variants, wavelength_variants};
 pub use design::{StationDesign, StationFamily, wire_grid_film};
+pub use document_levels::{
+    CameraLevels, LEVELS_NODE_STEP_M, PoseLevels, RigLevels, document_levels,
+};
+pub use document_view::{
+    CameraDrawing, EmitterDrawing, camera_drawings, emitter_drawings, pattern_raster,
+    validate_document,
+};
 pub use emitter::{LedRingEmitter, RevolvedEmitter, StationEmitter, scene_radiance_along};
 pub use export::{
     FrameExposure, NamedPoseLevels, ProbeLevels, STATION_DOCUMENT_VERSION, StationDocument,

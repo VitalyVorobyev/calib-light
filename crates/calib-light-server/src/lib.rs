@@ -1,6 +1,7 @@
 mod cell_api;
 mod jobs;
 mod lru;
+mod station_doc_api;
 mod station_study_api;
 
 use std::collections::HashMap;
@@ -79,6 +80,10 @@ impl ApiError {
 
     fn internal(msg: impl Into<String>) -> Self {
         Self::with_status(StatusCode::INTERNAL_SERVER_ERROR, msg)
+    }
+
+    fn message(&self) -> &str {
+        &self.message
     }
 }
 
@@ -435,7 +440,11 @@ fn select_camera<'a>(
     }
 }
 
-fn encode_gray_png_base64(gray_u8: &[u8], width: u32, height: u32) -> Result<String, ApiError> {
+pub(crate) fn encode_gray_png_base64(
+    gray_u8: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<String, ApiError> {
     let mut png_bytes = Vec::new();
     let encoder = PngEncoder::new(Cursor::new(&mut png_bytes));
     encoder
@@ -1335,6 +1344,7 @@ pub fn build_router(static_dir: Option<PathBuf>) -> Router {
         .route("/api/station/replay/export", post(station_replay_export))
         .merge(station_study_api::routes())
         .merge(cell_api::routes())
+        .merge(station_doc_api::routes())
         .with_state(state);
 
     let app = match static_dir {

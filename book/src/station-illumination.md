@@ -494,3 +494,5 @@ Select **Station** in the workspace navigation rail. The explorer calls `/api/st
   - **Search**: flat-table search results; select a row to load it into the Design tab.
 
   The `[` and `]` keys cycle through the cameras.
+
+**References:** [NI lighting guide (vendor note)](references.md#ni-lighting); [Edmund Optics dome lights (vendor note)](references.md#edmund-dome).

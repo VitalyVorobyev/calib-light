@@ -241,3 +241,5 @@ of markers found per view, and the noise-limited centre error per marker, for ot
 the same display area. The e-reader shows any pattern, so the pitch is free. The table covers
 each rig's full pose plan with its own light at its present exposure; it is a table, not a
 search. The measured table, and what it cannot say, is in `docs/measurements/cell_yield_refit.md`.
+
+**References:** [Goral et al. 1984](references.md#goral1984).

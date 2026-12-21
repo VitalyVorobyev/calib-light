@@ -136,3 +136,5 @@ The parity measurement (`docs/etendue_optics_parity.md`) has the per-preset numb
 To apply spatially varying defocus without seams, the stack builds blur levels using the semigroup
 property ($\sigma_{\Delta,k} = \sqrt{\sigma_k^2 - \sigma_{k-1}^2}$) and interpolates each pixel
 linearly between its bracketing levels.
+
+**References:** [Brown 1966](references.md#brown1966); [Conrady 1919](references.md#conrady1919); [Steger 2017](references.md#steger2017); [OpenCV `calib3d`](references.md#opencv); [Zhang 2000](references.md#zhang2000); [Bell et al. 2016](references.md#bell2016).

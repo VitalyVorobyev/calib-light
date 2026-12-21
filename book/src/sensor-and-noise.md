@@ -42,3 +42,5 @@ $$
 $$
 
 This captures the physical trade-off directly: closing down aperture $N$ reduces defocus blur $w_{\text{edge}}$ up to the diffraction limit $\sigma_{\text{diff}}$, beyond which lost photon flux shrinks usable signal $\text{DN}_W - \text{DN}_B$ and raises noise floor $\sigma_{\text{CRLB}}$.
+
+**References:** [EMVA 1288](references.md#emva1288).

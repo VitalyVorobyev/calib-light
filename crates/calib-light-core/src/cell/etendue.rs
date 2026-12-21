@@ -13,7 +13,7 @@
 //! is round or square is a disc (its top face) plus an absorber (its sides); any other piece is
 //! an absorber of its area. The robot is an absorber of its links' area.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use etendue_optics::{CameraOptics, FocusReference, Lens};
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion, Vector3};
@@ -108,6 +108,38 @@ struct Frames {
 }
 
 impl Frames {
+    /// The static frames of `scene` (its `frames`, rigs, enclosures and robots) in the world,
+    /// each through its parent chain as etendue's frame tree composes it. A frame hanging from a
+    /// robot's link moves with it and is left out.
+    fn of(scene: &Value) -> Result<Self, CoreError> {
+        let mut pending = Vec::new();
+        for list in ["frames", "rigs", "enclosures", "robots"] {
+            for f in scene[list].as_array().into_iter().flatten() {
+                let id = f["id"].as_str().unwrap_or("").to_string();
+                let parent = f["parent"].as_str().unwrap_or("world").to_string();
+                pending.push((id, parent, iso(&f["parent_se3_self"])?));
+            }
+        }
+        let mut frames = Self {
+            world_se3: Vec::new(),
+        };
+        loop {
+            let before = pending.len();
+            pending.retain(|(id, parent, local)| match frames.get(parent) {
+                Ok(world_se3_parent) => {
+                    frames
+                        .world_se3
+                        .push((id.clone(), world_se3_parent * local));
+                    false
+                }
+                Err(_) => true,
+            });
+            if pending.len() == before {
+                return Ok(frames);
+            }
+        }
+    }
+
     fn get(&self, id: &str) -> Result<Isometry3<f64>, CoreError> {
         if id == "world" {
             return Ok(Isometry3::identity());
@@ -121,7 +153,8 @@ impl Frames {
 }
 
 /// Read the station of `scene`, `scenario` and `photometric`; the robot's link meshes from
-/// `robot_meshes` when given (else beside its manifest).
+/// `robot_meshes` when given (else beside its manifest). The scene's paths (a part's `mesh`, a
+/// robot's `manifest`) are relative to the scene's folder, as etendue reads them.
 ///
 /// # Errors
 /// A file that cannot be read or lacks what the predictor needs.
@@ -132,28 +165,20 @@ pub fn import_station(
     robot_meshes: Option<&Path>,
 ) -> Result<EtendueStation, CoreError> {
     let scene = read(scene_path)?;
+    let scene_dir = scene_path.parent().unwrap_or(Path::new(""));
     let scenario = read(scenario_path)?;
     let photometric = read(photometric_path)?;
     let mut notes = Vec::new();
     let rig = &scene["rigs"][0];
     let rig_id = rig["id"].as_str().unwrap_or("rig").to_string();
-    let world_se3_rig = iso(&rig["parent_se3_self"])?;
+    let frames = Frames::of(&scene)?;
+    let world_se3_rig = frames.get(&rig_id).map_err(|_| {
+        bad(format!(
+            "rig `{rig_id}` hangs from `{}`: the predictor takes a rig that stands still",
+            rig["parent"].as_str().unwrap_or("world")
+        ))
+    })?;
     let station_se3_world = world_se3_rig.inverse();
-    let mut frames = Frames {
-        world_se3: vec![(rig_id.clone(), world_se3_rig)],
-    };
-    for e in scene["enclosures"].as_array().into_iter().flatten() {
-        frames.world_se3.push((
-            e["id"].as_str().unwrap_or("").into(),
-            iso(&e["parent_se3_self"])?,
-        ));
-    }
-    for r in scene["robots"].as_array().into_iter().flatten() {
-        frames.world_se3.push((
-            r["id"].as_str().unwrap_or("").into(),
-            iso(&r["parent_se3_self"])?,
-        ));
-    }
     let to_station = |parent: &Value, local: &Value| -> Result<Isometry3<f64>, CoreError> {
         let world = frames.get(parent.as_str().unwrap_or("world"))? * iso(local)?;
         Ok(station_se3_world * world)
@@ -236,7 +261,7 @@ pub fn import_station(
             let id = part["id"].as_str().unwrap_or("").to_string();
             let rho = part["reflectance"].as_f64().unwrap_or(0.5);
             let pose = to_station(&part["parent"], &part["parent_se3_self"])?;
-            let mesh = PathBuf::from(part["mesh"].as_str().unwrap_or(""));
+            let mesh = scene_dir.join(part["mesh"].as_str().unwrap_or(""));
             match mesh_pieces(&mesh) {
                 Ok(pieces) => add_kit(&mut cell, &id, rho, &pose, &pieces),
                 Err(e) => notes.push(format!("part `{id}` left out: {e}")),
@@ -248,7 +273,7 @@ pub fn import_station(
             let dir = robot_meshes.map(Path::to_path_buf).or_else(|| {
                 robot["manifest"]
                     .as_str()
-                    .and_then(|m| Path::new(m).parent().map(|p| p.join("meshes")))
+                    .and_then(|m| scene_dir.join(m).parent().map(|p| p.join("meshes")))
             });
             let area: f64 = dir
                 .and_then(|d| std::fs::read_dir(d).ok())
@@ -503,5 +528,38 @@ fn add_kit(
                 reflectance: rho,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn at(x: f64, y: f64, z: f64) -> Value {
+        json!({"rotation": [0.0, 0.0, 0.0, 1.0], "translation": [x, y, z]})
+    }
+
+    #[test]
+    fn frames_compose_through_their_parents_and_skip_robot_links() {
+        // A rig on a stand that stands on the floor frame, listed before its parents.
+        let scene = json!({
+            "rigs": [{"id": "rig", "parent": "stand", "parent_se3_self": at(0.0, 0.0, 0.55)}],
+            "frames": [
+                {"id": "stand", "parent": "floor", "parent_se3_self": at(0.45, -0.75, 0.0)},
+                {"id": "floor", "parent_se3_self": at(0.0, 0.0, -0.1)},
+                {"id": "tool", "parent": "ur5e/tool0", "parent_se3_self": at(0.0, 0.0, 0.1)}
+            ],
+            "robots": [{"id": "ur5e", "parent": "world", "parent_se3_self": at(1.0, 0.0, 0.0)}]
+        });
+        let frames = Frames::of(&scene).unwrap();
+        let rig = frames.get("rig").unwrap().translation.vector;
+        assert!(
+            (rig - Vector3::new(0.45, -0.75, 0.45)).norm() < 1e-12,
+            "{rig}"
+        );
+        assert!((frames.get("ur5e").unwrap().translation.vector.x - 1.0).abs() < 1e-12);
+        assert!(frames.get("tool").is_err());
+        assert!(frames.get("world").is_ok());
     }
 }

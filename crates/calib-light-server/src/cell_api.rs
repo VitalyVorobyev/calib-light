@@ -1,9 +1,11 @@
 //! The cell objective over HTTP, for the studio: score one cell, and run the light search in the
 //! background with its best-so-far polled.
 //!
-//! - `POST /api/cell/score`: `{cell, station, divisions?, kappa?, structure?, exposure?,
+//! - `POST /api/cell/score`: `{cell?, station, divisions?, kappa?, structure?, exposure?,
 //!   switching?, switch_margin_m?, entry_fresnel?, noise_of_found?, per_marker?}` →
-//!   `{score, views, solve_ms, predict_ms, outside_validated}`. Each view carries the exposure it
+//!   `{score, views, solve_ms, predict_ms, outside_validated, notes}`. Without `cell` the station
+//!   is scored with its own cell, as its scene describes it (etendue's studio scores the open
+//!   cell so); `notes` are what the import approximated or left out. Each view carries the exposure it
 //!   was predicted at and, with switching, the lights on for it; `per_marker` adds every
 //!   marker's levels, veil, saturation, bound and decoding chance.
 //! - `POST /api/cell/optimize/start`: `{rigs: [{name, station}], cell?, options?}` → job status.
@@ -86,7 +88,9 @@ impl StationFiles {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct CellScoreRequest {
-    pub cell: CellDocument,
+    /// The cell to score the station in (default: the station's own, from its scene).
+    #[serde(default)]
+    pub cell: Option<CellDocument>,
     pub station: StationFiles,
     #[serde(default = "default_divisions")]
     pub divisions: usize,
@@ -137,13 +141,15 @@ pub struct CellScoreResponse {
     pub solve_ms: f64,
     pub predict_ms: f64,
     pub outside_validated: Vec<String>,
+    /// What reading the station approximated or left out.
+    pub notes: Vec<String>,
 }
 
 async fn cell_score(
     Json(req): Json<CellScoreRequest>,
 ) -> Result<Json<CellScoreResponse>, ApiError> {
     let out = tokio::task::spawn_blocking(move || -> Result<CellScoreResponse, ApiError> {
-        let station = req.station.import(Some(&req.cell))?;
+        let station = req.station.import(req.cell.as_ref())?;
         let solved = SolvedCell::new(
             &station.cell,
             SolveOptions {
@@ -194,7 +200,8 @@ async fn cell_score(
             views,
             solve_ms: solved.solve_ms,
             predict_ms,
-            outside_validated: outside_validated(&req.cell),
+            outside_validated: outside_validated(&station.cell),
+            notes: station.notes.clone(),
         })
     })
     .await
@@ -347,6 +354,14 @@ mod tests {
             "POST",
             "/api/cell/score",
             serde_json::json!({"cell": {"lights": []}, "station": station}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        // Without a cell the request reads (the station's own cell): the missing files refuse it.
+        let (status, body) = call(
+            "POST",
+            "/api/cell/score",
+            serde_json::json!({"station": station}),
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");

@@ -2519,7 +2519,8 @@ export interface CellScore {
 // ---- POST /api/cell/score ----------------------------------------------------
 
 export interface CellScoreRequest {
-  cell: CellDocument;
+  /** The lights to score; without it, the station's own (its photometric document's). */
+  cell?: CellDocument;
   station: CellStationFiles;
   divisions?: number;
   kappa?: number;
@@ -2540,6 +2541,8 @@ export interface CellScoreResponse {
   solve_ms: number;
   predict_ms: number;
   outside_validated: string[];
+  /** What the station's import approximated or left out. */
+  notes: string[];
 }
 
 // ---- /api/cell/optimize/* ----------------------------------------------------

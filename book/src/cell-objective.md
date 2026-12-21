@@ -204,15 +204,19 @@ known arm's light, encoded on the base (a table-lit arm), and `--seeds 29,30,31`
 search per seed and ranks their finalists together. The measured record is
 `docs/measurements/cell_search_p29.md`.
 
-The server exposes the same for the studio: `POST /api/cell/score` (a cell document and an
-etendue station's files in, the score components and every view's figures out) and
+The server exposes the same for the studio: `POST /api/cell/score` (an etendue station's files
+and, optionally, a cell document to score it in instead of its own; the score components, every
+view's figures, the cell's departures from the validated region and the import's notes out) and
 `POST /api/cell/optimize/start`, `GET /api/cell/optimize/{job_id}` (status, the best set-up so
 far, the finished result) and `POST /api/cell/optimize/{job_id}/cancel`. The score endpoint
 also takes the bar search's switching and exposure: `exposure` (`as_given`, `scaled`, or
 `auto` with `white_dn` and `max_ms`), `switching` (`static`, `per_pose`, `per_camera`) with
 `switch_margin_m`, `entry_fresnel`, `noise_of_found` and `per_marker`. Every view in the response
 carries the exposure it was predicted at, the lights on for it when they are switched, and with
-`per_marker` every marker's levels, veil, saturation, bound and decoding chance.
+`per_marker` every marker's levels, veil, saturation, bound and decoding chance. A station's
+paths (a part's mesh, a robot's manifest) are relative to its scene's folder, as etendue reads
+them. etendue's studio runs the server and scores its open cell with it (its ADR 0014); it
+frames the app opened on a tab by `?tab=station` (any workspace tab's name).
 
 ## Exposure, switching and the yield against the marker pitch
 

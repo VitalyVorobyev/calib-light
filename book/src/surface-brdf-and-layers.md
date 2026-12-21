@@ -96,3 +96,5 @@ $$
 $$
 
 For $n = 1.51$, $d = 0.8\text{ mm}$ at $\theta_v = 30^\circ$, $\Delta x \approx 224\,\mu\text{m}$ — comparable to entire RingGrid sub-pixel tolerances. CalibLight reports this shift analytically in **Surface Lab** and can inject it directly into image synthesis (`Cover Refr.` toggle / `RenderOptions::apply_cover_parallax`) so users can quantify oblique calibration bias.
+
+**References:** [Saunderson 1942](references.md#saunderson1942); [Cook and Torrance 1981](references.md#cook1982); [Walter et al. 2007](references.md#walter2007); [Reh et al. 2014](references.md#reh2014).

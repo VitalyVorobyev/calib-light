@@ -44,3 +44,5 @@ Both `ringgrid` and `calib-targets` (`PuzzleBoardDetector`) report:
 - Radial `rms_error_px`, `p95_error_px`, and `max_error_px`.
 
 On clean 50 mm stereo `PlainOriginDots` frames with realistic shot/read noise, photometric refinement achieves **$< 0.08\text{ px}$ RMS error**. Meanwhile, intentionally enabling extreme defocus, saturation glare, or 2 mm oblique cover-glass refraction produces quantifiable, physically realistic degradation and radial bias.
+
+**References:** [Mallon and Whelan 2007](references.md#mallon2007); [Heikkilä 2000](references.md#heikkila2000); [Ahn et al. 1999](references.md#ahn1999); [Schmalz et al. 2011](references.md#schmalz2011); [Ha et al. 2015](references.md#ha2015); [Bell et al. 2016](references.md#bell2016); [Cai et al. 2017](references.md#cai2017); [Schmalenberg and Zelek 2024](references.md#schmalenberg2024).

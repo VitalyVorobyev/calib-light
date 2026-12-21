@@ -1,5 +1,19 @@
 # Illumination concepts: a first-principles comparison before tuning
 
+> **Correction, 2026-12-21.** The white cell was re-judged in etendue (etendue's `docs/measurements/p29_white_cell_rejudged.md`), and "the
+> line to stop" below is withdrawn. That verdict rested on one cell (strips in ceiling coves, a
+> dark housing) and on residuals, not on the error against the truth. With the LEDs' place, the
+> kit's colour, the floor, a 150 mm service keep-out and the machine in the render opened, every
+> rendered set-up calibrates the six-camera rig to the same model error against the truth
+> (0.089–0.091 px plain, 0.059–0.062 px with `distortion_aware`). The light changes the
+> marker-centre error, and the cover's veil drives it: the soft table 0.048 px after each view's
+> affine part, a wall-washed cell with a dark kit and a dark disc 0.063 px, one with a white kit
+> 0.099 px. The soft table stays the recommendation, for the cleanest images at the lowest power,
+> now serviceable: luminous from r 160 to 420 mm (buildable outer 360 mm), 30 mm below the
+> cameras' pupil plane, 13.0 W. The white cell is not rejected on accuracy; it loses on centre
+> error, on power (32–88 W) and on its sensitivity to the walls' reflectance (167–712 W at 0.56
+> instead of 0.90).
+
 > **Correction, 2026-12-20.** A render refuted this study's central claim (that the station is
 > under-exposed and a perfect light would find 99 % of the six-camera rig's markers at 200 DN).
 > The soft-table arm was rendered again at 2.5 × its exposure. In the views where nothing
@@ -17,7 +31,7 @@
 >
 > What still stands:
 > - the mirror map (section 3: which lights the cover mirrors into the cameras);
-> - the ranking of the poor options (the white cell and its variants are the line to stop);
+> - the ranking of the poor options (the white cell's place in it is corrected on 2026-12-21, above);
 > - precision is not an illumination problem;
 > - per-pose exposure is worth having, but only to stay below clipping.
 >
@@ -39,6 +53,7 @@ tuning, and both matter more than any parameter of the table or of the white cel
    ceiling for both rigs in prediction.
 
 The white cell (with or without a dark disc, with any wall finish) is the line to stop.
+*(Withdrawn 2026-12-21: not rejected on accuracy, see the correction at the top.)*
 Illumination cannot improve centre precision by any amount that matters: sensor noise under a
 decent light is 0.004–0.02 px against a 0.1 px goal, and what limits precision is the detector
 and the lens model, on renders and on the real captures alike.
@@ -252,7 +267,9 @@ Robustness and practicalities of the leading concept (switched side bars):
   it tests only the first.
 - **Not to pursue.** The white cell and searches built on it (reflectance of walls, floor and
   kit): its error is structure in the mirror, which the predictor gets wrong and a search would
-  exploit. HDR. A copy stand at 45°. Any light on the rig. A change of wavelength.
+  exploit. *(Corrected 2026-12-21: the white cell is not rejected on accuracy; it
+  loses to the soft table on centre error, power and the walls' reflectance. See the correction
+  at the top.)* HDR. A copy stand at 45°. Any light on the rig. A change of wavelength.
 
 ## 7. Outside illumination (not developed here)
 

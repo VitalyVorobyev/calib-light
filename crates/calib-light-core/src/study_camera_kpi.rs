@@ -316,9 +316,10 @@ impl CameraKpi {
     /// (upper bounds) under `limits` (`≥ 1` iff none is violated), capped at [`MARGIN_CAP`],
     /// with its name (empty when no limit binds).
     pub fn margin(&self, limits: &ProxyLimits, mode: ExposureMode) -> (f64, &'static str) {
-        let at_least = |v: f64, lo: f64| (lo > 0.0).then(|| if v > 0.0 { v / lo } else { 0.0 });
-        let at_most =
-            |v: f64, hi: f64| (hi < f64::MAX).then(|| if v > 0.0 { hi / v } else { f64::INFINITY });
+        let at_least = |v: f64, lo: f64| (lo > 0.0).then_some(if v > 0.0 { v / lo } else { 0.0 });
+        let at_most = |v: f64, hi: f64| {
+            (hi < f64::MAX).then_some(if v > 0.0 { hi / v } else { f64::INFINITY })
+        };
         [
             ("cnr", at_least(self.cnr(mode), limits.min_cnr)),
             (

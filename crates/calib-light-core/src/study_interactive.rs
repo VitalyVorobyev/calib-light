@@ -1205,7 +1205,7 @@ fn pose_maps(pt: &PoseTransport, kpi: &PoseKpi, exposure: ExposureMode) -> PoseE
                 map.black_diffuse_e[k] = Some(scale * db);
                 map.specular_e[k] = Some(scale * s);
                 map.gdr[k] = Some(if g.is_finite() { g } else { f64::MAX });
-                map.c_eff[k] = (db + s > 0.0).then(|| (dw + s) / (db + s));
+                map.c_eff[k] = (db + s > 0.0).then_some((dw + s) / (db + s));
             }
             map
         })

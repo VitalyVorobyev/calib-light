@@ -744,8 +744,8 @@ dependencies = [
 
 [[package]]
 name = "etendue-optics"
-version = "0.4.0"
-source = "git+https://github.com/VitalyVorobyev/etendue?rev=d95ad1969dca7343c630cc89bbf65b7cc28abab4#d95ad1969dca7343c630cc89bbf65b7cc28abab4"
+version = "0.5.0"
+source = "git+https://github.com/VitalyVorobyev/etendue?rev=6105807a0fc18e206cc1e018c1b960cbc558c80c#6105807a0fc18e206cc1e018c1b960cbc558c80c"
 dependencies = [
  "libm",
  "nalgebra 0.34.2",
@@ -753,8 +753,8 @@ dependencies = [
 
 [[package]]
 name = "etendue-radiometry"
-version = "0.4.0"
-source = "git+https://github.com/VitalyVorobyev/etendue?rev=d95ad1969dca7343c630cc89bbf65b7cc28abab4#d95ad1969dca7343c630cc89bbf65b7cc28abab4"
+version = "0.5.0"
+source = "git+https://github.com/VitalyVorobyev/etendue?rev=6105807a0fc18e206cc1e018c1b960cbc558c80c#6105807a0fc18e206cc1e018c1b960cbc558c80c"
 dependencies = [
  "libm",
  "nalgebra 0.34.2",

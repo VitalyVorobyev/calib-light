@@ -24,13 +24,13 @@ base64 = "0.22"
 calib-light-physics = { path = "crates/calib-light-physics" }
 calib-light-core = { path = "crates/calib-light-core" }
 calib-light-eval = { path = "crates/calib-light-eval" }
-calib-targets = { version = "=0.18.0", default-features = false, features = ["image"] }
-chess-corners = { version = "=2.1.1", default-features = false }
+calib-targets = { version = "=0.18.2", default-features = false, features = ["image"] }
+chess-corners = { version = "=2.2.1", default-features = false }
 # The ecosystem's single homes for formulas (ADR 0006, etendue ADR 0013): lens and blur
 # (`etendue-optics`), light transport and readout (`etendue-radiometry`). Both from one etendue
-# revision (main after PR #153) until they are published on crates.io; bump them together.
-etendue-optics = { git = "https://github.com/VitalyVorobyev/etendue", rev = "d95ad1969dca7343c630cc89bbf65b7cc28abab4" }
-etendue-radiometry = { git = "https://github.com/VitalyVorobyev/etendue", rev = "d95ad1969dca7343c630cc89bbf65b7cc28abab4" }
+# revision (0.5.0) until they are published on crates.io; bump them together.
+etendue-optics = { git = "https://github.com/VitalyVorobyev/etendue", rev = "6105807a0fc18e206cc1e018c1b960cbc558c80c" }
+etendue-radiometry = { git = "https://github.com/VitalyVorobyev/etendue", rev = "6105807a0fc18e206cc1e018c1b960cbc558c80c" }
 clap = { version = "4", features = ["derive"] }
 libm = "0.2"
 image = { version = "0.25", default-features = false, features = ["png"] }
@@ -38,7 +38,7 @@ microlp = "0.8"
 nalgebra = { version = "0.34", features = ["serde-serialize"] }
 rand = { version = "0.10", default-features = false, features = ["std_rng"] }
 rayon = "1.12"
-ringgrid = "0.20.0"
+ringgrid = "0.20.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"

@@ -38,7 +38,7 @@ jobs:
           bun run build
 
       - name: Upload built SPA bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: web-dist
           path: web/dist
@@ -71,7 +71,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Download built Web Studio into web/dist
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: web-dist
           path: web/dist
@@ -120,7 +120,7 @@ jobs:
           "ARCHIVE_PATH=$Archive" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Upload release archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}
           path: ${{ env.ARCHIVE_PATH }}
@@ -133,7 +133,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Download all platform archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: release-*
           path: release-artifacts
